@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/providers/font_list.dart';
+import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
 import 'package:dio/dio.dart';
@@ -13,8 +14,11 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 part 'fonts.g.dart';
 part 'fonts.freezed.dart';
 
-const String fontBaseUrl = 'https://fonts.anxcye.com/';
-const String fontManifestUrl = '${fontBaseUrl}fonts-manifest.json';
+String fontUrl(String path) {
+  if (!EnvVar.enableOnlineFonts) throw StateError('Font server is disabled');
+  const base = EnvVar.fontBaseUrl;
+  return base.endsWith('/') ? '$base$path' : '$base/$path';
+}
 
 @freezed
 abstract class LicenseModel with _$LicenseModel {
@@ -66,11 +70,10 @@ abstract class FontDownloadState with _$FontDownloadState {
 
 @Riverpod(keepAlive: true)
 class Fonts extends _$Fonts {
-  final Dio dio = Dio();
-
   @override
   Future<List<RemoteFontModel>> build() async {
-    final response = await http.get(Uri.parse(fontManifestUrl));
+    if (!EnvVar.enableOnlineFonts) return const [];
+    final response = await http.get(Uri.parse(fontUrl('fonts-manifest.json')));
     if (response.statusCode == 200) {
       final List<dynamic> jsonList = jsonDecode(response.body);
       return jsonList.map((json) => RemoteFontModel.fromJson(json)).toList();
@@ -88,6 +91,7 @@ class FontDownloads extends _$FontDownloads {
   }
 
   Future<void> startDownload(RemoteFontModel font) async {
+    if (!EnvVar.enableOnlineFonts) return;
     final fontId = font.id;
     final tempDir = await getAnxTempDir();
     final fontDir = getFontDir();
@@ -119,7 +123,7 @@ class FontDownloads extends _$FontDownloads {
 
       try {
         await dio.download(
-          '$fontBaseUrl$filePath',
+          fontUrl(filePath),
           tempFilePath,
           cancelToken: cancelToken,
           options: Options(

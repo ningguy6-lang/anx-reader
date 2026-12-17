@@ -8,7 +8,6 @@ import 'package:anx_reader/widgets/common/container/filled_container.dart';
 // import 'package:flex_color_scheme/flex_color_scheme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class IAPPage extends ConsumerWidget {
   const IAPPage({super.key});
@@ -130,29 +129,6 @@ class IAPPage extends ConsumerWidget {
                     Text(L10n.of(context).iapPageRestoreHint),
                   if (AnxPlatform.isAndroid)
                     Text(L10n.of(context).iapPageRestoreHintPlayStore),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        child: Text(L10n.of(context).aboutPrivacyPolicy),
-                        onPressed: () async {
-                          launchUrl(
-                            Uri.parse('https://anx.anxcye.com/privacy.html'),
-                            mode: LaunchMode.externalApplication,
-                          );
-                        },
-                      ),
-                      TextButton(
-                        child: Text(L10n.of(context).aboutTermsOfUse),
-                        onPressed: () async {
-                          launchUrl(
-                            Uri.parse('https://anx.anxcye.com/terms.html'),
-                            mode: LaunchMode.externalApplication,
-                          );
-                        },
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),

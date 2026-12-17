@@ -19,6 +19,8 @@ import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/toc_search.dart';
 import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
 import 'package:anx_reader/service/md5_service.dart';
+import 'package:anx_reader/service/vault/session.dart';
+import 'package:anx_reader/widgets/bookshelf/vault_book_actions.dart';
 import 'package:anx_reader/utils/webView/anx_headless_webview.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
@@ -38,7 +40,8 @@ AnxHeadlessWebView? headlessInAppWebView;
 final allowBookExtensions = ["epub", "mobi", "azw3", "fb2", "txt", "pdf"];
 
 /// import book list and **delete file**
-void importBookList(List<File> fileList, BuildContext context, WidgetRef ref) {
+void importBookList(List<File> fileList, BuildContext context, WidgetRef ref,
+    {int folderId = 0}) {
   AnxLog.info('importBook fileList: ${fileList.toString()}');
 
   List<File> supportedFiles = fileList.where((file) {
@@ -57,6 +60,7 @@ void importBookList(List<File> fileList, BuildContext context, WidgetRef ref) {
     fileList,
     context,
     ref,
+    folderId,
   );
 }
 
@@ -65,7 +69,8 @@ void _checkDuplicatesAndShowDialog(
     List<File> unsupportedFiles,
     List<File> fileList,
     BuildContext context,
-    WidgetRef ref) async {
+    WidgetRef ref,
+    int folderId) async {
   showDialog(
     context: context,
     barrierDismissible: false,
@@ -85,7 +90,7 @@ void _checkDuplicatesAndShowDialog(
   try {
     final filePaths = supportedFiles.map((f) => f.path).toList();
     final checkResults = await MD5Service.checkImportFiles(filePaths);
-
+    if (!context.mounted) return;
     Navigator.of(context).pop();
 
     List<File> duplicateFiles = [];
@@ -111,6 +116,7 @@ void _checkDuplicatesAndShowDialog(
       unsupportedFiles,
       fileList,
       ref,
+      folderId,
     );
   } catch (e) {
     Navigator.of(navigatorKey.currentContext!).pop();
@@ -122,6 +128,7 @@ void _checkDuplicatesAndShowDialog(
       unsupportedFiles,
       fileList,
       ref,
+      folderId,
     );
   }
 }
@@ -133,6 +140,7 @@ void _showImportDialog(
   List<File> unsupportedFiles,
   List<File> fileList,
   WidgetRef ref,
+  int folderId,
 ) {
   // delete unsupported files
   for (var file in unsupportedFiles) {
@@ -362,7 +370,7 @@ void _showImportDialog(
                           currentHandlingFile = file.path;
                         });
                         try {
-                          await importBook(file, ref);
+                          await importBook(file, ref, folderId: folderId);
                           setState(() {
                             currentHandlingFile = '';
                           });
@@ -404,7 +412,7 @@ void _showImportDialog(
       });
 }
 
-Future<void> importBook(File file, WidgetRef ref) async {
+Future<void> importBook(File file, WidgetRef ref, {int folderId = 0}) async {
   String? md5 = await MD5Service.calculateFileMd5(file.path);
 
   if (file.path.split('.').last == 'txt') {
@@ -413,7 +421,7 @@ Future<void> importBook(File file, WidgetRef ref) async {
     file = tempFile;
   }
 
-  await getBookMetadata(file, md5: md5, ref: ref);
+  await getBookMetadata(file, md5: md5, ref: ref, folderId: folderId);
   ref.read(bookListProvider.notifier).refresh();
 }
 
@@ -426,11 +434,6 @@ Future<void> pushToReadingPage(
 }) async {
   if (book.isDeleted) {
     AnxToast.show(L10n.of(context).bookDeleted);
-    return;
-  }
-
-  if (!File(book.fileFullPath).existsSync()) {
-    ref.read(syncProvider.notifier).downloadBook(book);
     return;
   }
 
@@ -449,6 +452,10 @@ Future<void> pushToReadingPage(
       );
       return;
     }
+  }
+  if (!File(book.fileFullPath).existsSync()) {
+    final ready = await runBookTransfer(context, book, BookAction.download);
+    if (!context.mounted || !ready) return;
   }
   ref.read(aiChatProvider.notifier).clear();
   final initialThemes = await themeDao.selectThemes();
@@ -477,7 +484,7 @@ Future<void> pushToReadingPage(
   ).then((_) {
     AnxLog.info('ReadingPage: poped: ${book.title}');
     currentReading.finish();
-    chapterContentBridge.state = null;
+    chapterContentBridge.attach(null);
     tocSearch.clear();
     AnxLog.info('Pop successfully ReadingPage: ${book.title}');
   });
@@ -501,6 +508,7 @@ Future<void> saveBook(
   String? md5,
   String cover, {
   Book? provideBook,
+  int folderId = 0,
 }) async {
   // Extract original filename (without extension)
   final fileNameWithoutExt = path.basenameWithoutExtension(file.path);
@@ -540,6 +548,7 @@ Future<void> saveBook(
       lastReadPosition: provideBook?.lastReadPosition ?? '',
       readingPercentage: provideBook?.readingPercentage ?? 0,
       author: provideBook?.author ?? author,
+      groupId: provideBook?.groupId ?? folderId,
       isDeleted: false,
       rating: provideBook?.rating ?? 0.0,
       md5: md5,
@@ -558,6 +567,7 @@ Future<void> getBookMetadata(
   Book? book,
   String? md5,
   WidgetRef? ref,
+  int folderId = 0,
 }) async {
   String serverFileName = Server().setTempFile(file);
 
@@ -593,7 +603,7 @@ Future<void> getBookMetadata(
             // base64 cover
             String cover = metadata['cover'] ?? '';
             String description = metadata['description'] ?? '';
-            saveBook(
+            await saveBook(
               file,
               title,
               author,
@@ -601,6 +611,7 @@ Future<void> getBookMetadata(
               md5,
               cover,
               provideBook: book,
+              folderId: folderId,
             );
             ref?.read(bookListProvider.notifier).refresh();
           });

@@ -18,9 +18,11 @@ class BookDao extends BaseDao {
 
   Future<void> updateBook(Book book) async {
     book.updateTime = DateTime.now();
+    // A reader or search result may predate a folder move. Only ShelfFolders
+    // changes membership after insertion.
     await update(
       table,
-      book.toMap(),
+      book.toMap()..remove('group_id'),
       where: 'id = ?',
       whereArgs: [book.id],
     );

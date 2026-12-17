@@ -25,8 +25,7 @@ List<AiServiceOption> buildDefaultAiServices() {
             identifier: 'openai',
             title: '通用',
             logo: 'assets/images/commonAi.png',
-            defaultUrl:
-                'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+            defaultUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
             defaultApiKey: 'YOUR_API_KEY',
             defaultModel: 'qwen-long',
           )
@@ -60,7 +59,7 @@ List<AiServiceOption> buildDefaultAiServices() {
       logo: 'assets/images/deepseek.png',
       defaultUrl: 'https://api.deepseek.com/v1/chat/completions',
       defaultApiKey: 'YOUR_API_KEY',
-      defaultModel: 'deepseek-chat',
+      defaultModel: 'deepseek-flash',
     ),
     AiServiceOption(
       identifier: 'openrouter',

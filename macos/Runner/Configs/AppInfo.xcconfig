@@ -8,7 +8,7 @@
 PRODUCT_NAME = Anx Reader
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.anxcye.anxReader
+PRODUCT_BUNDLE_IDENTIFIER = com.anxcye.anxReader.vaultNative
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2024 com.anxcye. All rights reserved.

@@ -42,7 +42,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>We need access to your photo library to save images.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Required because the in-app browser may reference the microphone API; Anx Reader does not record audio itself.</string>
+	<string>语音输入时录制你的声音，发送给你选择的语音服务转成文字。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Required because the in-app browser may reference the camera API; Anx Reader does not capture photos itself.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

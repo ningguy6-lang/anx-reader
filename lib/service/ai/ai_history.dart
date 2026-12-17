@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/utils/get_path/get_cache_dir.dart';
 import 'package:langchain_core/chat_models.dart';
 
@@ -58,12 +59,13 @@ class AiChatHistoryEntry {
     final messages = <ChatMessage>[];
     if (rawMessages is List) {
       for (final item in rawMessages) {
-        if (item is Map<String, dynamic>) {
-          messages.add(ChatMessage.fromMap(item));
-        } else if (item is Map) {
-          messages.add(ChatMessage.fromMap(
-            item.map((key, value) => MapEntry(key.toString(), value)),
-          ));
+        if (item is Map) {
+          final data = Map<String, dynamic>.from(item);
+          messages.add(
+            data['type'] == 'ai' && data['webSources'] is List
+                ? WebChatMessage.fromHistory(data)
+                : ChatMessage.fromMap(data),
+          );
         }
       }
     }
@@ -99,11 +101,13 @@ class AiHistoryStore {
       if (decoded is List) {
         return decoded
             .whereType<Map>()
-            .map((e) => Map<String, dynamic>.fromEntries(
-                  e.entries.map(
-                    (entry) => MapEntry(entry.key.toString(), entry.value),
-                  ),
-                ))
+            .map(
+              (e) => Map<String, dynamic>.fromEntries(
+                e.entries.map(
+                  (entry) => MapEntry(entry.key.toString(), entry.value),
+                ),
+              ),
+            )
             .map(AiChatHistoryEntry.fromJson)
             .toList(growable: false);
       }
@@ -116,8 +120,9 @@ class AiHistoryStore {
   static Future<void> upsertEntry(AiChatHistoryEntry entry) async {
     final file = await _resolveFile();
     final history = List<AiChatHistoryEntry>.from(await readHistory());
-    final existingIndex =
-        history.indexWhere((element) => element.id == entry.id);
+    final existingIndex = history.indexWhere(
+      (element) => element.id == entry.id,
+    );
 
     if (existingIndex >= 0) {
       history[existingIndex] = entry;
@@ -138,8 +143,9 @@ class AiHistoryStore {
   static Future<void> removeEntry(String id) async {
     final file = await _resolveFile();
     final history = List<AiChatHistoryEntry>.from(await readHistory());
-    final filtered =
-        history.where((element) => element.id != id).toList(growable: false);
+    final filtered = history
+        .where((element) => element.id != id)
+        .toList(growable: false);
     await file.writeAsString(
       json.encode(filtered.map((e) => e.toJson()).toList(growable: false)),
     );

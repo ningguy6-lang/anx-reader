@@ -18,15 +18,26 @@ class EnvVar {
 
   static bool get showIapPlaceHolder => isOhosStore;
 
+  // No default server. A build must explicitly supply each HTTPS endpoint.
+  static const updateUrl = String.fromEnvironment('ANX_UPDATE_URL');
+  static const fontBaseUrl = String.fromEnvironment('ANX_FONT_BASE_URL');
+
+  static bool _isHttpsUrl(String value) {
+    if (value.isEmpty) return false;
+    final uri = Uri.tryParse(value);
+    return uri != null &&
+        uri.isScheme('https') &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty;
+  }
+
   static bool get enableCheckUpdate =>
-      !isStoreBuild && !isFdroid && !isOhosStore;
-  static bool get enableDonation => !isStoreBuild && !isOhosStore;
+      !isStoreBuild && !isFdroid && !isOhosStore && _isHttpsUrl(updateUrl);
+  static bool get enableOnlineFonts => _isHttpsUrl(fontBaseUrl);
   static bool get enableInAppPurchase => isStoreBuild;
 
-  static bool get showBeian =>
-      (isAppStore && _isChineseMainlandLocale) || isOhosStore;
-  static bool get enableOpenAiConfig => !showBeian;
-  static bool get showTelegramLink => !showBeian;
+  static bool get enableOpenAiConfig =>
+      !(isAppStore && _isChineseMainlandLocale) && !isOhosStore;
 
   static bool get enableAIFeature => !isOhosStore;
 }

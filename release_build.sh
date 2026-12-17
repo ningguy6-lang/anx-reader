@@ -1,56 +1,39 @@
 #!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
 
-APP_PATH="build/macos/Build/Products/Release/Anx Reader.app"
+case "$*" in
+    -h|--help) echo "usage: $0 macos [-d]"; exit 0 ;;
+    macos|"macos -d") ;;
+    *) echo "usage: $0 macos [-d]" >&2; exit 1 ;;
+esac
 
-OPT_APP_FORMAT=""
-OPT_DEPLOYMENT=""
-BUILD_RESULT=0
-
-for optname in "$@"
-do
-    case $optname in
-        macos)
-            OPT_APP_FORMAT="macos"
-            ;;
-        -d)
-            OPT_DEPLOYMENT="-d"
-            ;;
-        -h)
-            echo "usage: $0 macos [-d]"
-            exit 0
-            ;;
-        *)
-            echo "Invalid argument: $optname"
-            echo "usage: $0 macos [-d]"
-            exit 1
-            ;;
-    esac
-done
-# 如果没有传递任何参数,显示帮助信息
-if [ -z "$OPT_APP_FORMAT" ] && [ -z "$OPT_DEPLOYMENT" ]; then
-    echo "usage: $0 macos [-d]"
+pin="$HOME/Library/Application Support/Anx Reader Vault/Signing/identity.sha1"
+if [[ ! -r "$pin" ]] || ! read -r identity < "$pin" || [[ ! "$identity" =~ ^[A-F0-9]{40}$ ]]; then
+    echo "Missing or invalid Vault signing certificate fingerprint: $pin" >&2
     exit 1
 fi
 
-clrecho() {
-    printf "\e[38;5;196m$1\e[0m\n"
-}
-
-if [[ "$OPT_APP_FORMAT" == "macos" ]]; then
-    # if [[ $OPT_DEPLOYMENT == "-d" ]]; then
-    #     fvm flutter clean
-    # fi
-
+if [[ -f .fvm/env.sh ]]; then
+    source .fvm/env.sh
+    flutter build macos --release
+elif command -v fvm >/dev/null; then
     fvm flutter build macos --release
-    BUILD_RESULT=$?
-
-    if [[ $BUILD_RESULT != 0 ]]; then
-        clrecho "Failed to build the $OPT_APP_FORMAT"
-    fi
+else
+    flutter build macos --release
 fi
 
-if [[ $BUILD_RESULT == 0 && $OPT_DEPLOYMENT == "-d" ]]; then
-    echo "deploy to /Applications/"
-    rm -rf /Applications/AnxReader.app
-    cp -rf "$APP_PATH" /Applications/AnxReader.app
+app="build/macos/Build/Products/Release/Anx Reader.app"
+# Flutter can refresh App.framework without updating the previous outer seal.
+# Check each embedded component first, then seal and verify the complete app.
+for component in "$app"/Contents/Frameworks/*; do
+    codesign --verify --deep --strict "$component"
+done
+# Pin the local certificate, never pick an identity by name or create a new one.
+codesign --force --sign "$identity" --timestamp=none \
+    --entitlements macos/Runner/Release.entitlements "$app"
+codesign --verify --deep --strict \
+    -R="identifier \"com.anxcye.anxReader.vaultNative\" and certificate leaf = H\"$identity\"" "$app"
+if [[ ${2:-} == -d ]]; then
+    xcrun swift scripts/install_macos.swift "$app" /Applications
 fi

@@ -1145,6 +1145,17 @@ export class Paginator extends HTMLElement {
       sel.addRange(this.#anchor)
     }
   }
+  // Use the same coordinate system as #getVisibleRange, including the
+  // leading spacer column, vertical writing, right-to-left and scroll mode.
+  getTranslationWindow() {
+    const size = this.size
+    const origin = this.scrolled ? this.start
+      : this.start - (this.#rtl ? -size : size)
+    const remaining = this.scrolled
+      ? Math.ceil((this.viewSize - this.end) / size)
+      : this.pages - this.page - 2
+    return { origin, size, mapRect: this.#getRectMapper(), remaining: Math.max(0, remaining) }
+  }
   #getVisibleRange() {
     if (this.scrolled) return getVisibleRange(this.#view.document,
       this.start + this.#margin, this.end - this.#margin, this.#getRectMapper())

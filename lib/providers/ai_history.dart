@@ -1,16 +1,12 @@
 import 'package:anx_reader/service/ai/ai_history.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-final aiHistoryProvider = StateNotifierProvider<AiHistoryNotifier,
-    AsyncValue<List<AiChatHistoryEntry>>>((ref) {
-  return AiHistoryNotifier();
-});
+final aiHistoryProvider = AsyncNotifierProvider<AiHistoryNotifier,
+    List<AiChatHistoryEntry>>(AiHistoryNotifier.new);
 
-class AiHistoryNotifier
-    extends StateNotifier<AsyncValue<List<AiChatHistoryEntry>>> {
-  AiHistoryNotifier() : super(const AsyncValue.loading()) {
-    _load();
-  }
+class AiHistoryNotifier extends AsyncNotifier<List<AiChatHistoryEntry>> {
+  @override
+  Future<List<AiChatHistoryEntry>> build() => AiHistoryStore.readHistory();
 
   Future<void> _load() async {
     try {

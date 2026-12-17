@@ -12,7 +12,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 part 'bgimg.g.dart';
 
 final bgimgTimestampProvider =
-    StateProvider<int>((ref) => DateTime.now().millisecondsSinceEpoch);
+    Provider<int>((ref) => DateTime.now().millisecondsSinceEpoch);
 
 @Riverpod(keepAlive: true)
 class Bgimg extends _$Bgimg {
@@ -175,8 +175,7 @@ class Bgimg extends _$Bgimg {
       nightFile.renameSync(dayPath);
       File(tempPath).renameSync(nightPath);
 
-      ref.read(bgimgTimestampProvider.notifier).state =
-          DateTime.now().millisecondsSinceEpoch;
+      ref.invalidate(bgimgTimestampProvider);
       ref.invalidateSelf();
     }
   }

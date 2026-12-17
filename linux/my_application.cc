@@ -46,6 +46,52 @@ static gboolean my_application_reapply_window_icon(gpointer user_data) {
 }
 
 
+struct VoiceShortcut {
+  guint key = 0;
+  guint modifiers = 0;
+};
+
+static void configure_voice_shortcut(FlMethodChannel*, FlMethodCall* call, gpointer data) {
+  FlValue* arg = fl_method_call_get_args(call);
+  if (g_strcmp0(fl_method_call_get_name(call), "set") != 0 ||
+      fl_value_get_type(arg) != FL_VALUE_TYPE_STRING) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  g_auto(GStrv) parts = g_strsplit(fl_value_get_string(arg), "+", -1);
+  VoiceShortcut shortcut;
+  for (guint i = 0; parts[i] != nullptr; ++i) {
+    if (g_str_equal(parts[i], "control")) {
+      shortcut.modifiers |= GDK_CONTROL_MASK;
+    } else if (g_str_equal(parts[i], "alt")) {
+      shortcut.modifiers |= GDK_MOD1_MASK;
+    } else if (g_str_equal(parts[i], "shift")) {
+      shortcut.modifiers |= GDK_SHIFT_MASK;
+    } else {
+      g_autofree gchar* key = g_ascii_strup(parts[i], -1);
+      shortcut.key = gdk_keyval_to_lower(gdk_keyval_from_name(key));
+    }
+  }
+  if (shortcut.key == 0 || shortcut.key == GDK_KEY_VoidSymbol) {
+    fl_method_call_respond_error(call, "shortcut", "Invalid shortcut", nullptr, nullptr);
+    return;
+  }
+  *static_cast<VoiceShortcut*>(data) = shortcut;
+  fl_method_call_respond_success(call, nullptr, nullptr);
+}
+
+// Keep application shortcuts available even when the book has CEF focus.
+static gboolean forward_key_to_cef(GtkWidget* widget, GdkEventKey* event, gpointer data) {
+  const auto& voice = *static_cast<VoiceShortcut*>(data);
+  const auto key = gdk_keyval_to_lower(event->keyval);
+  const guint modifiers = event->state & gtk_accelerator_get_default_mod_mask();
+  if ((key == GDK_KEY_w && modifiers == GDK_CONTROL_MASK) ||
+      (key == voice.key && modifiers == voice.modifiers)) {
+    return FALSE;
+  }
+  return processKeyEventForCEF(widget, event, nullptr);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -89,8 +135,16 @@ static void my_application_activate(GApplication* application) {
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
-  g_signal_connect(view, "key_press_event", G_CALLBACK(processKeyEventForCEF), nullptr);
-  g_signal_connect(view, "key_release_event", G_CALLBACK(processKeyEventForCEF), nullptr);
+  auto* voice = new VoiceShortcut();
+  g_object_set_data_full(G_OBJECT(view), "voice-shortcut", voice,
+                         [](gpointer p) { delete static_cast<VoiceShortcut*>(p); });
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  g_autoptr(FlMethodChannel) binding = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "anx/voice/binding",
+      FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(binding, configure_voice_shortcut, voice, nullptr);
+  g_signal_connect(view, "key_press_event", G_CALLBACK(forward_key_to_cef), voice);
+  g_signal_connect(view, "key_release_event", G_CALLBACK(forward_key_to_cef), voice);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 

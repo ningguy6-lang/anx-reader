@@ -9,6 +9,7 @@ import 'package:anx_reader/service/book.dart';
 import 'package:anx_reader/utils/error_handler.dart';
 import 'package:anx_reader/widgets/book_notes/book_note_tile.dart';
 import 'package:anx_reader/widgets/bookshelf/book_item.dart';
+import 'package:anx_reader/widgets/voice/recording.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,7 +36,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ref.read(searchQueryProvider.notifier).state = '';
+      ref.read(searchQueryProvider.notifier).setQuery('');
       FocusScope.of(context).requestFocus(_focusNode);
     });
   }
@@ -51,13 +52,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _onQueryChanged(String value) {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 300), () {
-      ref.read(searchQueryProvider.notifier).state = value;
+      ref.read(searchQueryProvider.notifier).setQuery(value);
     });
   }
 
   void _clearQuery() {
     _controller.clear();
-    ref.read(searchQueryProvider.notifier).state = '';
+    ref.read(searchQueryProvider.notifier).setQuery('');
   }
 
   @override
@@ -76,12 +77,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           decoration: InputDecoration(
             hintText: L10n.of(context).searchBooksOrNotes,
             prefixIcon: const Icon(Icons.search),
-            suffixIcon: _controller.text.isEmpty
-                ? null
-                : IconButton(
+            suffixIcon: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DictationButton(controller: _controller, onChanged: _onQueryChanged),
+                if (_controller.text.isNotEmpty)
+                  IconButton(
                     icon: const Icon(Icons.clear),
                     onPressed: _clearQuery,
                   ),
+              ],
+            ),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(32)),
             contentPadding: const EdgeInsets.symmetric(horizontal: 12),
           ),
@@ -89,7 +95,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           onChanged: _onQueryChanged,
           onSubmitted: (value) {
             _debounce?.cancel();
-            ref.read(searchQueryProvider.notifier).state = value;
+            ref.read(searchQueryProvider.notifier).setQuery(value);
           },
         ),
       ),

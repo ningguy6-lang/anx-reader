@@ -20,8 +20,8 @@ class FontsSettingPage extends ConsumerWidget {
       body: fontList.when(
         data: (fonts) {
           if (fonts.isEmpty) {
-            return const Center(
-              child: CircularProgressIndicator(),
+            return Center(
+              child: Text(L10n.of(context).fontFailedToLoadFonts),
             );
           }
 
@@ -37,7 +37,7 @@ class FontsSettingPage extends ConsumerWidget {
                     if (font.preview.isNotEmpty)
                       CachedNetworkImage(
                         color: Theme.of(context).colorScheme.onSurface,
-                        imageUrl: 'https://fonts.anxcye.com/${font.preview}',
+                        imageUrl: fontUrl(font.preview),
                         width: MediaQuery.of(context).size.width,
                         fit: BoxFit.cover,
                         placeholder: (context, url) => const Center(

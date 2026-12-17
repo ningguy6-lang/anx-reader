@@ -5,11 +5,15 @@ import 'package:anx_reader/enums/hint_key.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/ai_provider.dart';
+import 'package:anx_reader/widgets/voice/recording.dart';
 import 'package:anx_reader/providers/ai_chat.dart';
 import 'package:anx_reader/providers/ai_history.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/ai_services.dart';
 import 'package:anx_reader/service/ai/ai_history.dart';
+import 'package:anx_reader/service/ai/hosted_search.dart';
+import 'package:anx_reader/service/ai/web_answer.dart';
+import 'package:anx_reader/widgets/ai/web_search.dart';
 import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/toast/common.dart';
@@ -57,6 +61,8 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
   StreamSubscription<List<ChatMessage>>? _messageSubscription;
   final ScrollController _scrollController = ScrollController();
   bool _isStreaming = false;
+  HostedSearch? _search;
+  SearchChoice? _searchChoice;
   late List<String> _suggestedPrompts;
   late List<String> _starterPrompts;
   double _fontSize = 14.0;
@@ -114,6 +120,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
   @override
   void dispose() {
+    _search?.cancel();
     inputController.dispose();
     _messageSubscription?.cancel();
     _messageController?.close();
@@ -143,6 +150,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
   void _onProviderSelected(String providerId) {
     if (_isStreaming) return;
+    _searchChoice = null;
     ref.read(aiProvidersProvider.notifier).setSelectedProvider(providerId);
   }
 
@@ -201,9 +209,8 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, stack) => Center(
-                child: Text(L10n.of(context).failedToLoadHistoryTip),
-              ),
+              error: (error, stack) =>
+                  Center(child: Text(L10n.of(context).failedToLoadHistoryTip)),
             ),
           ),
         ],
@@ -214,8 +221,9 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
   Widget _buildHistoryTile(BuildContext context, AiChatHistoryEntry entry) {
     final allProviders = ref.watch(aiProvidersProvider);
     final provider = _providerById(allProviders, entry.serviceId);
-    final statusColor =
-        entry.completed ? Colors.green : Theme.of(context).colorScheme.tertiary;
+    final statusColor = entry.completed
+        ? Colors.green
+        : Theme.of(context).colorScheme.tertiary;
     final title = _deriveTitle(entry);
     final subtitle = _buildHistorySubtitle(provider, entry);
 
@@ -228,11 +236,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
+            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
             Row(
               children: [
                 Column(
@@ -257,7 +261,8 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                   children: [
                     Icon(Icons.circle, size: 10, color: statusColor),
                     DeleteConfirm(
-                        delete: () => _confirmDeleteHistory(context, entry)),
+                      delete: () => _confirmDeleteHistory(context, entry),
+                    ),
                   ],
                 ),
               ],
@@ -327,11 +332,12 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     }
     _messageController = null;
 
+    if (!mounted || !context.mounted) return;
     ref.read(aiChatProvider.notifier).loadHistoryEntry(entry);
 
     setState(() {
       _messageStream = null;
-      // reset state when switching service
+      _searchChoice = null;
     });
 
     Navigator.of(context).pop();
@@ -349,7 +355,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       ref.read(aiChatProvider.notifier).clear();
       setState(() {
         _messageStream = null;
-        // reset state when conversation changes
+        _searchChoice = null;
       });
     }
   }
@@ -359,6 +365,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     ref.read(aiChatProvider.notifier).clear();
     setState(() {
       _messageStream = null;
+      _searchChoice = null;
     });
   }
 
@@ -368,6 +375,15 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     }
 
     if (inputController.text.trim().isEmpty) return;
+    final provider = _currentProvider(
+      ref.read(aiProvidersProvider).where((p) => p.enabled).toList(),
+    );
+    final mode = provider?.searchMode(_searchChoice) ?? SearchMode.off;
+    if (mode != SearchMode.off && provider?.hasValidKey != true) {
+      AnxToast.show(L10n.of(context).aiServiceNotConfigured);
+      return;
+    }
+    _search = mode == SearchMode.off ? null : HostedSearch(provider!, mode);
     final message = inputController.text.trim();
     inputController.clear();
 
@@ -375,11 +391,9 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     _messageController?.close();
 
     final controller = StreamController<List<ChatMessage>>();
-    final stream = ref.read(aiChatProvider.notifier).sendMessageStream(
-          message,
-          ref,
-          isRegenerate,
-        );
+    final stream = ref
+        .read(aiChatProvider.notifier)
+        .sendMessageStream(message, ref, isRegenerate, search: _search);
 
     setState(() {
       _messageController = controller;
@@ -393,17 +407,28 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
         _scrollToBottom();
       },
       onError: (error, stack) {
-        controller.addError(error, stack);
+        if (_search != null && mounted) {
+          final status = error is SearchFailure ? error.status : null;
+          AnxToast.show(
+            '${L10n.of(context).aiWebFailed}${status == null ? '' : ' (HTTP $status)'}',
+          );
+          if (inputController.text.isEmpty) inputController.text = message;
+        } else {
+          controller.addError(error, stack);
+        }
         if (!controller.isClosed) {
           controller.close();
         }
         if (mounted) {
           setState(() {
+            if (_search != null) _messageStream = null;
+            _search = null;
             _isStreaming = false;
           });
         }
       },
       onDone: () {
+        _search = null;
         if (!controller.isClosed) {
           controller.close();
         }
@@ -419,8 +444,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
   void _useQuickPrompt(String prompt, {bool sendImmediately = false}) {
     final existing = inputController.text.trim();
-    inputController.text =
-        existing.isEmpty ? prompt : '$prompt $existing';
+    inputController.text = existing.isEmpty ? prompt : '$prompt $existing';
     inputController.selection = TextSelection.collapsed(
       offset: inputController.text.length,
     );
@@ -439,6 +463,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     _messageController = null;
     setState(() {
       ref.read(aiChatProvider.notifier).clear();
+      _searchChoice = null;
       _messageStream = null;
       _suggestedPrompts = _pickSuggestedPrompts();
     });
@@ -476,7 +501,12 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
   void _cancelStreaming() {
     if (!_isStreaming) return;
-    cancelActiveAiRequest();
+    if (_search != null) {
+      _search!.cancel();
+      _search = null;
+    } else {
+      cancelActiveAiRequest();
+    }
     _messageSubscription?.cancel();
     _messageSubscription = null;
     _messageController?.close();
@@ -572,29 +602,31 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       enabled: !_isStreaming,
       onSelected: _onProviderSelected,
       itemBuilder: (context) {
-        return enabledProviders.map((provider) {
-          final isSelected = provider.id == selectedId;
-          final label = _modelLabel(provider);
-          final logo = _providerLogo(provider);
-          return PopupMenuItem<String>(
-            value: provider.id,
-            child: Row(
-              children: [
-                if (logo != null) logo else const SizedBox(width: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    label.isNotEmpty
-                        ? '${provider.title} · $label'
-                        : provider.title,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+        return enabledProviders
+            .map((provider) {
+              final isSelected = provider.id == selectedId;
+              final label = _modelLabel(provider);
+              final logo = _providerLogo(provider);
+              return PopupMenuItem<String>(
+                value: provider.id,
+                child: Row(
+                  children: [
+                    if (logo != null) logo else const SizedBox(width: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        label.isNotEmpty
+                            ? '${provider.title} · $label'
+                            : provider.title,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (isSelected) const Icon(Icons.check, size: 16),
+                  ],
                 ),
-                if (isSelected) const Icon(Icons.check, size: 16),
-              ],
-            ),
-          );
-        }).toList(growable: false);
+              );
+            })
+            .toList(growable: false);
       },
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -630,7 +662,17 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                SizedBox.shrink(),
+                if (currentProvider != null)
+                  WebSearchButton(
+                    provider: currentProvider,
+                    enabled: !_isStreaming,
+                    choice: _searchChoice,
+                    onChanged: (choice) =>
+                        setState(() => _searchChoice = choice),
+                    switchModel: (model) => ref
+                        .read(aiProvidersProvider.notifier)
+                        .updateProvider(currentProvider.copyWith(model: model)),
+                  ),
                 Expanded(
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
@@ -676,25 +718,32 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () async {
-                            final selected = await showModelPickerDialog(
-                              context: context,
-                              provider: currentProvider,
-                              currentModel: currentProvider.model,
-                            );
-                            if (selected != null &&
-                                selected != currentProvider.model) {
-                              ref
-                                  .read(aiProvidersProvider.notifier)
-                                  .updateProvider(
-                                    currentProvider.copyWith(model: selected),
+                          onPressed: _isStreaming
+                              ? null
+                              : () async {
+                                  final selected = await showModelPickerDialog(
+                                    context: context,
+                                    provider: currentProvider,
+                                    currentModel: currentProvider.model,
                                   );
-                            }
-                          },
+                                  if (mounted &&
+                                      selected != null &&
+                                      selected != currentProvider.model) {
+                                    _searchChoice = null;
+                                    ref
+                                        .read(aiProvidersProvider.notifier)
+                                        .updateProvider(
+                                          currentProvider.copyWith(
+                                            model: selected,
+                                          ),
+                                        );
+                                  }
+                                },
                         ),
                     ],
                   ),
                 ),
+                DictationButton(controller: inputController),
                 IconButton(
                   icon: Icon(_isStreaming ? Icons.stop : Icons.send, size: 18),
                   onPressed: _isStreaming ? _cancelStreaming : _sendMessage,
@@ -740,10 +789,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
             height: MediaQuery.of(context).size.height * 0.3,
             child: SingleChildScrollView(
               // scrollDirection: Axis.horizontal,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: chips,
-              ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: chips),
             ),
           ),
         );
@@ -768,10 +814,8 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                     children: _suggestedPrompts
                         .map(
                           (prompt) => GestureDetector(
-                            onLongPress: () => _useQuickPrompt(
-                              prompt,
-                              sendImmediately: true,
-                            ),
+                            onLongPress: () =>
+                                _useQuickPrompt(prompt, sendImmediately: true),
                             child: ActionChip(
                               label: Text(prompt),
                               onPressed: () => _useQuickPrompt(prompt),
@@ -812,10 +856,9 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
           if (widget.trailing != null) ...widget.trailing!,
         ],
       ),
-      drawer: Drawer(
-        child: _buildHistoryDrawer(context),
-      ),
-      body: EnvVar.isAppStore &&
+      drawer: Drawer(child: _buildHistoryDrawer(context)),
+      body:
+          EnvVar.isAppStore &&
               Prefs().shouldShowHint(HintKey.aiDataSharingConsent)
           ? _buildDataSharingConsent(context)
           : Column(
@@ -837,19 +880,21 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                             return _buildMessageList(messages);
                           },
                         )
-                      : ref.watch(aiChatProvider).when(
-                            data: (messages) {
-                              if (messages.isEmpty) {
-                                return buildEmptyState();
-                              }
+                      : ref
+                            .watch(aiChatProvider)
+                            .when(
+                              data: (messages) {
+                                if (messages.isEmpty) {
+                                  return buildEmptyState();
+                                }
 
-                              return _buildMessageList(messages);
-                            },
-                            loading: () =>
-                                Skeletonizer.zone(child: Bone.multiText()),
-                            error: (error, stack) =>
-                                Center(child: Text('error: $error')),
-                          ),
+                                return _buildMessageList(messages);
+                              },
+                              loading: () =>
+                                  Skeletonizer.zone(child: Bone.multiText()),
+                              error: (error, stack) =>
+                                  Center(child: Text('error: $error')),
+                            ),
                 ),
                 inputBox,
               ],
@@ -924,14 +969,12 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     );
   }
 
-  Widget _buildMessageItem(
-    ChatMessage message,
-    int index,
-    bool isStreaming,
-  ) {
+  Widget _buildMessageItem(ChatMessage message, int index, bool isStreaming) {
     final isUser = message is HumanChatMessage;
     final content = chatMessageDisplayContent(message);
-    final parsed = parseReasoningContent(content);
+    final parsed = message is WebChatMessage
+        ? null
+        : parseReasoningContent(content);
     final isLongMessage = content.length > 300;
     final lastAssistantMessage = _getLastAssistantMessage();
 
@@ -942,8 +985,9 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
         right: isUser ? 0 : 8.0,
       ),
       child: Row(
-        mainAxisAlignment:
-            isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+        mainAxisAlignment: isUser
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(width: 8),
@@ -964,9 +1008,12 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  isUser
-                      ? _buildCollapsibleText(content, isLongMessage)
-                      : _buildAssistantTimeline(parsed, isStreaming),
+                  if (message is WebChatMessage)
+                    WebAnswerView(message.answer, fontSize: _fontSize)
+                  else
+                    isUser
+                        ? _buildCollapsibleText(content, isLongMessage)
+                        : _buildAssistantTimeline(parsed!, isStreaming),
                   if (!isUser)
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
@@ -977,7 +1024,14 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                             child: Text(L10n.of(context).aiRegenerate),
                           ),
                         TextButton(
-                          onPressed: () => _copyMessageContent(content),
+                          onPressed: () {
+                            if (message is WebChatMessage) {
+                              Clipboard.setData(ClipboardData(text: content));
+                              AnxToast.show(L10n.of(context).notesPageCopied);
+                            } else {
+                              _copyMessageContent(content);
+                            }
+                          },
                           child: Text(L10n.of(context).commonCopy),
                         ),
                       ],
@@ -1230,9 +1284,7 @@ class _CollapsibleTextState extends State<_CollapsibleText> {
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        Theme.of(context)
-                            .colorScheme
-                            .surfaceContainer
+                        Theme.of(context).colorScheme.surfaceContainer
                             .withValues(alpha: 0),
                         Theme.of(context).colorScheme.surfaceContainer,
                       ],
@@ -1248,9 +1300,11 @@ class _CollapsibleTextState extends State<_CollapsibleText> {
               _isExpanded = !_isExpanded;
             });
           },
-          child: Text(_isExpanded
-              ? L10n.of(context).aiHintCollapse
-              : L10n.of(context).aiHintExpand),
+          child: Text(
+            _isExpanded
+                ? L10n.of(context).aiHintCollapse
+                : L10n.of(context).aiHintExpand,
+          ),
         ),
       ],
     );

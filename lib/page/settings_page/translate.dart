@@ -1,8 +1,11 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
 import 'package:anx_reader/service/translate/index.dart';
+import 'package:anx_reader/service/translate/reading_translation.dart';
 import 'package:anx_reader/utils/toast/common.dart';
+import 'package:anx_reader/widgets/ai/selection_prompt_dialog.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/settings/service_config_form.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
@@ -48,9 +51,7 @@ class _TranslateSettingState extends State<TranslateSetting> {
                   padding: EdgeInsets.all(8.0),
                   child: Column(
                     children: [
-                      TranslationConfig(
-                        setState: () => setState(() {}),
-                      ),
+                      TranslationConfig(setState: () => setState(() {})),
                       Row(
                         children: [
                           Icon(Icons.info_outline, color: Colors.blue),
@@ -120,9 +121,7 @@ class _TranslateSettingState extends State<TranslateSetting> {
           title: Text(L10n.of(context).translationServiceConfiguration),
           tiles: [
             for (var service in TranslateService.activeValues)
-              CustomSettingsTile(
-                child: TranslateSettingItem(service: service),
-              ),
+              CustomSettingsTile(child: TranslateSettingItem(service: service)),
           ],
         ),
       ],
@@ -157,7 +156,9 @@ class TranslationConfig extends StatelessWidget {
                 });
               },
               child: Text(
-                Prefs().translateService.getLabel(context),
+                Prefs().translateService == TranslateService.ai
+                    ? L10n.of(context).selectionAiTranslate
+                    : Prefs().translateService.getLabel(context),
                 style: currentServiceTextStyle,
               ),
             ),
@@ -174,7 +175,9 @@ class TranslationConfig extends StatelessWidget {
                   showModalBottomSheet(
                     context: context,
                     builder: (context) => const TranslateLangPicker(
-                        isFrom: true, isWebView: false),
+                      isFrom: true,
+                      isWebView: false,
+                    ),
                   ).then((value) {
                     setState();
                   });
@@ -189,7 +192,9 @@ class TranslationConfig extends StatelessWidget {
                   showModalBottomSheet(
                     context: context,
                     builder: (context) => const TranslateLangPicker(
-                        isFrom: false, isWebView: false),
+                      isFrom: false,
+                      isWebView: false,
+                    ),
                   ).then((value) {
                     setState();
                   });
@@ -202,6 +207,37 @@ class TranslationConfig extends StatelessWidget {
             ),
           ],
         ),
+        if (Prefs().translateService == TranslateService.ai) ...[
+          const Divider(),
+          Wrap(
+            alignment: WrapAlignment.center,
+            children: [
+              TextButton.icon(
+                icon: const Icon(Icons.tune),
+                label: Text(L10n.of(context).selectionPrompt),
+                onPressed: () => editSelectionPrompt(context),
+              ),
+              TextButton.icon(
+                icon: const Icon(Icons.hub_outlined),
+                label: Text(L10n.of(context).settingsAiServices),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const AiProviderListPage()),
+                ),
+              ),
+            ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(L10n.of(context).selectionDefaultContext),
+            subtitle: Text(L10n.of(context).selectionNearbyHint),
+            value: Prefs().translateWithContext,
+            onChanged: (value) {
+              Prefs().translateWithContext = value;
+              setState();
+            },
+          ),
+        ],
       ],
     );
   }
@@ -234,7 +270,11 @@ class FullTextTranslationConfig extends StatelessWidget {
                 });
               },
               child: Text(
-                Prefs().fullTextTranslateService.getLabel(context),
+                ReadingTranslationOptions.defaultService == TranslateService.ai
+                    ? L10n.of(context).selectionAiTranslate
+                    : ReadingTranslationOptions.defaultService.getLabel(
+                        context,
+                      ),
                 style: currentServiceTextStyle,
               ),
             ),
@@ -251,7 +291,9 @@ class FullTextTranslationConfig extends StatelessWidget {
                   showModalBottomSheet(
                     context: context,
                     builder: (context) => const TranslateLangPicker(
-                        isFrom: true, isWebView: true),
+                      isFrom: true,
+                      isWebView: true,
+                    ),
                   ).then((value) {
                     setState();
                   });
@@ -266,7 +308,9 @@ class FullTextTranslationConfig extends StatelessWidget {
                   showModalBottomSheet(
                     context: context,
                     builder: (context) => const TranslateLangPicker(
-                        isFrom: false, isWebView: true),
+                      isFrom: false,
+                      isWebView: true,
+                    ),
                   ).then((value) {
                     setState();
                   });
@@ -289,12 +333,21 @@ class TranslateServicePicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final services = TranslateService.activeValues;
+    if (services.remove(TranslateService.ai)) {
+      services.insert(0, TranslateService.ai);
+    }
     return ListView.builder(
-      itemCount: TranslateService.activeValues.length,
+      itemCount: services.length,
       itemBuilder: (context, index) {
-        final service = TranslateService.activeValues.elementAt(index);
+        final service = services[index];
         return ListTile(
-          title: Text(service.getLabel(context)),
+          title: Text(
+            service == TranslateService.ai
+                ? L10n.of(context).selectionAiTranslate
+                : service.getLabel(context),
+          ),
+          selected: service == Prefs().translateService,
           onTap: () {
             Prefs().translateService = service;
             Navigator.pop(context);
@@ -310,13 +363,17 @@ class FullTextTranslateServicePicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final services =
-        TranslateService.activeValues.where((s) => !s.isWebView).toList();
+    final services = ReadingTranslationOptions.services;
 
     return ListView.builder(
       itemCount: services.length,
       itemBuilder: (context, index) => ListTile(
-        title: Text(services[index].getLabel(context)),
+        selected: services[index] == ReadingTranslationOptions.defaultService,
+        title: Text(
+          services[index] == TranslateService.ai
+              ? L10n.of(context).selectionAiTranslate
+              : services[index].getLabel(context),
+        ),
         onTap: () {
           Prefs().fullTextTranslateService = services[index];
           Navigator.pop(context);
@@ -327,32 +384,40 @@ class FullTextTranslateServicePicker extends StatelessWidget {
 }
 
 class TranslateLangPicker extends StatelessWidget {
-  const TranslateLangPicker(
-      {super.key, required this.isFrom, this.isWebView = false});
+  const TranslateLangPicker({
+    super.key,
+    required this.isFrom,
+    this.isWebView = false,
+  });
 
   final bool isFrom;
   final bool isWebView;
 
   @override
   Widget build(BuildContext context) {
+    final languages = LangListEnum.values
+        .where((lang) => isFrom || lang != LangListEnum.auto)
+        .toList();
     return ListView.builder(
-      itemCount: LangListEnum.values.length,
+      itemCount: languages.length,
       itemBuilder: (context, index) => ListTile(
-        title: Text(LangListEnum.values[index].getNative(context)),
-        subtitle: Text(LangListEnum.values[index].name[0].toUpperCase() +
-            LangListEnum.values[index].name.substring(1)),
+        title: Text(languages[index].getNative(context)),
+        subtitle: Text(
+          languages[index].name[0].toUpperCase() +
+              languages[index].name.substring(1),
+        ),
         onTap: () {
           if (isWebView) {
             if (isFrom) {
-              Prefs().fullTextTranslateFrom = LangListEnum.values[index];
+              Prefs().fullTextTranslateFrom = languages[index];
             } else {
-              Prefs().fullTextTranslateTo = LangListEnum.values[index];
+              Prefs().fullTextTranslateTo = languages[index];
             }
           } else {
             if (isFrom) {
-              Prefs().translateFrom = LangListEnum.values[index];
+              Prefs().translateFrom = languages[index];
             } else {
-              Prefs().translateTo = LangListEnum.values[index];
+              Prefs().translateTo = languages[index];
             }
           }
           Navigator.pop(context);
@@ -394,11 +459,7 @@ class _TranslateSettingItemState extends State<TranslateSettingItem> {
 
   Widget languageText(String text) {
     return Expanded(
-      child: Text(
-        text,
-        style: languageTextStyle,
-        textAlign: TextAlign.center,
-      ),
+      child: Text(text, style: languageTextStyle, textAlign: TextAlign.center),
     );
   }
 
@@ -473,23 +534,25 @@ class _TranslateSettingItemState extends State<TranslateSettingItem> {
                                               MainAxisAlignment.center,
                                           children: [
                                             languageText(
-                                              Prefs()
-                                                  .translateFrom
-                                                  .getNative(context),
+                                              Prefs().translateFrom.getNative(
+                                                context,
+                                              ),
                                             ),
                                             const Icon(Icons.arrow_forward_ios),
                                             languageText(
-                                              Prefs()
-                                                  .translateTo
-                                                  .getNative(context),
+                                              Prefs().translateTo.getNative(
+                                                context,
+                                              ),
                                             ),
                                           ],
                                         ),
                                         const Divider(),
                                         const Text(testText),
                                         const Icon(Icons.arrow_downward),
-                                        translateText(testText,
-                                            service: widget.service),
+                                        translateText(
+                                          testText,
+                                          service: widget.service,
+                                        ),
                                       ],
                                     ),
                                   ),

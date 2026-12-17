@@ -1,6 +1,3 @@
-import 'package:anx_reader/dao/book.dart';
-import 'package:anx_reader/models/book.dart';
-import 'package:anx_reader/models/tb_group.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/tb_groups.dart';
 import 'package:anx_reader/service/ai/tools/models/bookshelf_organize_plan.dart';
@@ -12,74 +9,41 @@ class BookshelfOrganizeService {
   final Ref _ref;
 
   Future<void> applyPlan(BookshelfOrganizePlan plan) async {
-    final bookIds = plan.affectedBookIds.toSet().toList();
-    if (bookIds.isEmpty && plan.cleanupGroupIds.isEmpty) {
-      return;
-    }
-
-    final books = await bookDao.selectBooksByIds(bookIds);
-    final bookMap = {for (final book in books) book.id: book};
-    final groupNotifier = _ref.read(groupDaoProvider.notifier);
-
-    Book requireBook(int id) {
-      final book = bookMap[id];
-      if (book == null) {
-        throw StateError('Book $id not found while applying organize plan.');
-      }
-      return book;
-    }
-
-    for (final group in plan.groups) {
-      if (group.createNew) {
-        await groupNotifier.insertGroup(group.groupId);
-      }
-
-      final existingGroup = await groupNotifier.getGroup(group.groupId);
-      final targetName = group.proposedName ?? group.currentName ?? 'New group';
-
-      if (targetName.trim().isNotEmpty) {
-        final payload = (existingGroup ??
-                TbGroup(
-                  id: group.groupId,
-                  name: targetName,
-                  parentId: 0,
-                  isDeleted: 0,
-                  createTime: null,
-                  updateTime: null,
-                ))
-            .copyWith(name: targetName.trim());
-        await groupNotifier.updateGroup(payload);
-      }
-
-      for (final bookInfo in group.books) {
-        final current = requireBook(bookInfo.bookId);
-        if (current.groupId == group.groupId) {
-          continue;
+    final folders = _ref.read(shelfFoldersProvider);
+    await folders.batch((store) async {
+      for (final group in plan.groups) {
+        final ids = group.books.map((book) => book.bookId);
+        final name = group.proposedName?.trim();
+        if (group.createNew) {
+          // A proposed ID is local to the plan. SQLite allocates the folder ID.
+          await store.create(
+            0,
+            name == null || name.isEmpty ? 'New group' : name,
+            books: ids,
+          );
+        } else {
+          if (name != null && name.isNotEmpty && group.willRename) {
+            await store.rename(group.groupId, name);
+          }
+          await store.moveBooks(ids, group.groupId);
         }
-        final updated = current.copyWith(groupId: group.groupId);
-        await bookDao.updateBook(updated);
-        bookMap[current.id] = updated;
       }
-    }
-
-    for (final bookInfo in plan.ungroupedBooks) {
-      final current = requireBook(bookInfo.bookId);
-      if (current.groupId == 0) {
-        continue;
+      if (plan.ungroupedBooks.isNotEmpty) {
+        await store.moveBooks(
+          plan.ungroupedBooks.map((book) => book.bookId),
+          0,
+        );
       }
-      final updated = current.copyWith(groupId: 0);
-      await bookDao.updateBook(updated);
-      bookMap[current.id] = updated;
-    }
-
-    for (final groupId in plan.cleanupGroupIds.where((id) => id > 0)) {
-      await groupNotifier.hardDeleteGroup(groupId);
-    }
-
-    await _ref.read(bookListProvider.notifier).refresh();
-    await groupNotifier.refresh();
+      for (final id in plan.cleanupGroupIds) {
+        await store.removeIfEmpty(id);
+      }
+    });
+    if (!_ref.mounted) return;
+    _ref.invalidate(bookListProvider);
+    _ref.invalidate(groupDaoProvider);
   }
 }
 
-final bookshelfOrganizeServiceProvider =
-    Provider<BookshelfOrganizeService>((ref) => BookshelfOrganizeService(ref));
+final bookshelfOrganizeServiceProvider = Provider<BookshelfOrganizeService>(
+  (ref) => BookshelfOrganizeService(ref),
+);

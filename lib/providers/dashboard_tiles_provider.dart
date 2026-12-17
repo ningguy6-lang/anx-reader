@@ -31,14 +31,15 @@ class DashboardTilesState {
   }
 }
 
-class DashboardTilesNotifier extends StateNotifier<DashboardTilesState> {
-  DashboardTilesNotifier()
-      : _prefs = Prefs(),
-        super(_initialState()) {
-    _prefs.addListener(_handlePrefsChange);
-  }
+class DashboardTilesNotifier extends Notifier<DashboardTilesState> {
+  final Prefs _prefs = Prefs();
 
-  final Prefs _prefs;
+  @override
+  DashboardTilesState build() {
+    _prefs.addListener(_handlePrefsChange);
+    ref.onDispose(() => _prefs.removeListener(_handlePrefsChange));
+    return _initialState();
+  }
 
   static DashboardTilesState _initialState() {
     final prefs = Prefs();
@@ -161,14 +162,8 @@ class DashboardTilesNotifier extends StateNotifier<DashboardTilesState> {
       state = state.copyWith(isEditing: true);
     }
   }
-
-  @override
-  void dispose() {
-    _prefs.removeListener(_handlePrefsChange);
-    super.dispose();
-  }
 }
 
 final dashboardTilesProvider =
-    StateNotifierProvider<DashboardTilesNotifier, DashboardTilesState>(
-        (ref) => DashboardTilesNotifier());
+    NotifierProvider<DashboardTilesNotifier, DashboardTilesState>(
+        DashboardTilesNotifier.new);

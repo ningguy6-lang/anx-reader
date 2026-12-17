@@ -46,12 +46,14 @@ Future<void> showContextMenu(
     );
 
     final id = await bookNoteDao.save(bookNote);
+    if (!context.mounted || !playerKey.mounted) return;
     bookNote.setId(id);
     playerKey.addAnnotation(bookNote);
     annoId = id;
     isNewNote = true;
   }
 
+  if (!context.mounted) return;
   final renderBox =
       epubPlayerKey.currentContext?.findRenderObject() as RenderBox?;
   final renderBoxSize = renderBox?.size;
@@ -112,6 +114,7 @@ Future<void> showContextMenu(
   );
 
   playerKey.removeOverlay();
+  playerKey.selectedExcerpt = annoContent;
 
   void onClose() {
     playerKey.webViewController.execute('clearSelection()');
@@ -429,6 +432,10 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
   void _toggleTranslationMenu() {
     setState(() {
       _showTranslationMenu = !_showTranslationMenu;
+      if (_showTranslationMenu && _showSearchMenu) {
+        _showSearchMenu = false;
+        epubPlayerKey.currentState?.setSelectionClearLocked(_showReaderNoteMenu);
+      }
     });
     _scheduleRecalculate();
   }
@@ -451,6 +458,7 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
     epubPlayerKey.currentState?.setSelectionClearLocked(target);
     setState(() {
       _showSearchMenu = target;
+      if (target) _showTranslationMenu = false;
       if (query != null) _searchQuery = query;
     });
     _scheduleRecalculate(
@@ -518,6 +526,7 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         AxisFlex(
+                          key: const ValueKey('selection-actions'),
                           axis: flipAxis(widget.axis),
                           reverse: _reverse,
                           children: [
@@ -563,16 +572,20 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
                         ],
                         if (_showTranslationMenu) ...[
                           const SizedBox.square(dimension: 10),
-                          AxisFlex(
-                            axis: widget.axis,
-                            children: [
-                              TranslationMenu(
-                                content: widget.annoContent,
-                                decoration: widget.decoration,
-                                axis: widget.axis,
-                                contextText: widget.contextText,
-                              ),
-                            ],
+                          Flexible(
+                            key: const ValueKey('selection-translation-panel'),
+                            child: TranslationMenu(
+                              content: widget.annoContent,
+                              decoration: widget.decoration,
+                              axis: widget.axis,
+                              contextText: widget.contextText,
+                              onModalChanged: (open) {
+                                epubPlayerKey.currentState?.setSelectionClearLocked(
+                                  open || _showReaderNoteMenu,
+                                  keepOverlay: true,
+                                );
+                              },
+                            ),
                           ),
                         ],
                         if (_showSearchMenu) ...[

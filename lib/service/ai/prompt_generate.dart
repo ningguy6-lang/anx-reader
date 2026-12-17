@@ -89,7 +89,8 @@ PromptTemplatePayload generatePromptMindmap() {
 }
 
 PromptTemplatePayload generatePromptSummaryThePreviousContent(
-    String previousContent) {
+  String previousContent,
+) {
   final prompt = Prefs().getAiPrompt(AiPrompts.summaryThePreviousContent);
   final normalized = _normalizePrompt(prompt);
   final template = ChatPromptTemplate.fromPromptMessages([
@@ -97,48 +98,85 @@ PromptTemplatePayload generatePromptSummaryThePreviousContent(
   ]);
   return PromptTemplatePayload(
     template: template,
-    variables: {
-      'previous_content': previousContent.trim(),
-    },
+    variables: {'previous_content': previousContent.trim()},
     identifier: AiPrompts.summaryThePreviousContent,
   );
 }
 
 PromptTemplatePayload generatePromptTranslate(
-    String text, String toLocale, String fromLocale,
-    {String? contextText}) {
-  final prompt = Prefs().getAiPrompt(AiPrompts.translate);
-  final normalized = _normalizePrompt(prompt);
+  String text,
+  String toLocale,
+  String fromLocale, {
+  String? contextText,
+}) {
+  return _translationPrompt(
+    AiPrompts.translate,
+    text,
+    toLocale,
+    fromLocale,
+    contextText: contextText,
+  );
+}
+
+PromptTemplatePayload _translationPrompt(
+  AiPrompts identifier,
+  String text,
+  String toLocale,
+  String fromLocale, {
+  String? contextText,
+  String? instruction,
+}) {
+  final saved = (instruction ?? Prefs().getAiPrompt(identifier)).trim();
+  final prompt = saved.isEmpty ? identifier.getPrompt() : saved;
+  final values = {
+    'text': text.trim(),
+    'to_locale': toLocale,
+    'from_locale': fromLocale,
+    'contextText': (contextText ?? '').trim(),
+  };
+  // Expand only known variables, once. Literal braces in a custom prompt,
+  // book text or JSON example must never be parsed as another template.
+  const names = 'text|to_locale|from_locale|contextText';
+  final slots = RegExp('{{($names)}}|{($names)}');
+  final used = <String>{};
+  final rendered = prompt.replaceAllMapped(slots, (match) {
+    final name = match[1] ?? match[2]!;
+    used.add(name);
+    return values[name]!;
+  });
+  final request = [
+    rendered,
+    if (!used.contains('from_locale') && fromLocale != 'Auto')
+      'Source language\n$fromLocale',
+    if (!used.contains('to_locale')) 'Translate into $toLocale.',
+    if (!used.contains('contextText') && values['contextText']!.isNotEmpty)
+      'Reference passages\n${values['contextText']}',
+    if (!used.contains('text')) 'Selected passage\n${values['text']}',
+  ].join('\n\n');
   final template = ChatPromptTemplate.fromPromptMessages([
-    HumanChatMessagePromptTemplate.fromTemplate(normalized),
+    HumanChatMessagePromptTemplate.fromTemplate('{request}'),
   ]);
   return PromptTemplatePayload(
     template: template,
-    variables: {
-      'text': text.trim(),
-      'to_locale': toLocale,
-      'from_locale': fromLocale,
-      'contextText': (contextText ?? '').trim(),
-    },
-    identifier: AiPrompts.translate,
+    variables: {'request': request},
+    identifier: identifier,
   );
 }
 
 PromptTemplatePayload generatePromptFullTextTranslate(
-    String text, String toLocale, String fromLocale) {
-  final prompt = Prefs().getAiPrompt(AiPrompts.fullTextTranslate);
-  final normalized = _normalizePrompt(prompt);
-  final template = ChatPromptTemplate.fromPromptMessages([
-    HumanChatMessagePromptTemplate.fromTemplate(normalized),
-  ]);
-  return PromptTemplatePayload(
-    template: template,
-    variables: {
-      'text': text.trim(),
-      'to_locale': toLocale,
-      'from_locale': fromLocale,
-    },
-    identifier: AiPrompts.fullTextTranslate,
+  String text,
+  String toLocale,
+  String fromLocale, {
+  String? contextText,
+  String? instruction,
+}) {
+  return _translationPrompt(
+    AiPrompts.fullTextTranslate,
+    text,
+    toLocale,
+    fromLocale,
+    contextText: contextText,
+    instruction: instruction,
   );
 }
 

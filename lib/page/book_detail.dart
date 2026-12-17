@@ -5,19 +5,17 @@ import 'dart:ui';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/reading_time.dart';
 import 'package:anx_reader/enums/hint_key.dart';
-import 'package:anx_reader/enums/sync_direction.dart';
-import 'package:anx_reader/enums/sync_trigger.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/reading_time.dart';
 import 'package:anx_reader/models/tag.dart';
-import 'package:anx_reader/providers/sync.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/tags.dart';
 import 'package:anx_reader/service/book.dart';
 import 'package:anx_reader/utils/date/convert_seconds.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
-import 'package:anx_reader/utils/log/common.dart';
+import 'package:anx_reader/service/book_cover.dart';
 import 'package:anx_reader/utils/color/hash_color.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
@@ -193,43 +191,23 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                     return;
                   }
 
-                  File image = File(result.files.single.path!);
-
-                  AnxLog.info('BookDetail: Image path: ${image.path}');
-                  // Delete the existing cover image file
-                  final File oldCoverImageFile =
-                      File(widget.book.coverFullPath);
-                  if (await oldCoverImageFile.exists()) {
-                    await oldCoverImageFile.delete();
-                  }
-
-                  String oldName = widget.book.coverPath
-                      .split('-')
-                      .sublist(0, widget.book.coverPath.split('-').length - 1)
-                      .join('');
-                  if (!oldName.startsWith('cover/')) {
-                    oldName = 'cover/$oldName';
-                  }
-
-                  String newPath =
-                      '$oldName-${DateTime.now().millisecondsSinceEpoch.toString()}.png'
-                          .trim();
-
-                  AnxLog.info('BookDetail: New path: $newPath');
-                  String newFullPath = getBasePath(newPath);
-
-                  final File newCoverImageFile = File(newFullPath);
-                  await newCoverImageFile
-                      .writeAsBytes(await image.readAsBytes());
-                  widget.book.coverPath = newPath;
-
-                  setState(() {
-                    widget.book.coverPath = newPath;
-                    bookDao.updateBook(widget.book);
-                    Sync().syncData(SyncDirection.upload, ref,
-                        trigger: SyncTrigger.auto);
+                  final imagePath = result.files.single.path;
+                  if (imagePath == null || !mounted) return;
+                  try {
+                    final newPath = await replaceBookCover(
+                      await bookDao.database,
+                      getCoverDir(),
+                      widget.book.id,
+                      widget.book.coverPath,
+                      File(imagePath),
+                    );
+                    VaultSession.device.schedule();
+                    if (!mounted) return;
+                    setState(() => widget.book.coverPath = newPath);
                     ref.read(bookListProvider.notifier).refresh();
-                  });
+                  } catch (_) {
+                    if (mounted) AnxToast.show('封面更新失败，请重新打开书籍详情后再试');
+                  }
                 },
                 child: Container(
                   decoration: BoxDecoration(
@@ -348,14 +326,11 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                       Text(L10n.of(context).bookDetailSave),
                     ],
                   ),
-                  onPressed: () {
-                    setState(() {
-                      isEditing = false;
-                      bookDao.updateBook(widget.book);
-                      Sync().syncData(SyncDirection.upload, ref,
-                          trigger: SyncTrigger.manual);
-                      ref.read(bookListProvider.notifier).refresh();
-                    });
+                  onPressed: () async {
+                    setState(() => isEditing = false);
+                    await bookDao.updateBook(widget.book);
+                    VaultSession.device.schedule();
+                    if (mounted) ref.read(bookListProvider.notifier).refresh();
                   },
                 )
               : OutlinedButton(

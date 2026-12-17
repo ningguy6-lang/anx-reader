@@ -1,469 +1,282 @@
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:url_launcher/url_launcher.dart';
-
-import 'package:anx_reader/dao/database.dart';
-import 'package:anx_reader/enums/sync_protocol.dart';
-import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/main.dart';
-import 'package:anx_reader/providers/sync.dart';
-import 'package:anx_reader/service/sync/sync_client_factory.dart';
-import 'package:anx_reader/utils/platform_utils.dart';
-import 'package:anx_reader/utils/save_file_to_download.dart';
-import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
-import 'package:anx_reader/utils/get_path/databases_path.dart';
-import 'package:anx_reader/utils/get_path/get_base_path.dart';
-import 'package:anx_reader/utils/log/common.dart';
-import 'package:anx_reader/utils/sync_test_helper.dart';
-import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
-import 'package:anx_reader/utils/webdav/test_webdav.dart';
-import 'package:anx_reader/widgets/settings/settings_title.dart';
-import 'package:anx_reader/widgets/settings/webdav_switch.dart';
-import 'package:archive/archive_io.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
+import 'package:anx_reader/service/vault/key.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
-import 'package:path/path.dart' as path;
-import 'package:anx_reader/widgets/settings/settings_section.dart';
-import 'package:anx_reader/widgets/settings/settings_tile.dart';
 
-const String _prefsBackupFileName = 'anx_shared_prefs.json';
-
-class SyncSetting extends ConsumerStatefulWidget {
-  const SyncSetting({super.key});
-
+class SyncSetting extends StatefulWidget {
+  const SyncSetting({super.key, this.session});
+  final VaultSession? session;
   @override
-  ConsumerState<SyncSetting> createState() => _SyncSettingState();
+  State<SyncSetting> createState() => _SyncSettingState();
 }
 
-class _SyncSettingState extends ConsumerState<SyncSetting> {
+class _SyncSettingState extends State<SyncSetting> {
+  late final VaultSession session = widget.session ?? VaultSession.device;
+  bool get busy => session.busy;
+
   @override
-  Widget build(BuildContext context) {
-    return settingsSections(
-      sections: [
-        SettingsSection(
-          title: Text(L10n.of(context).settingsSyncWebdav),
-          tiles: [
-            webdavSwitch(context, setState, ref),
-            SettingsTile.navigation(
-                title: Text(L10n.of(context).settingsSyncWebdav),
-                leading: const Icon(Icons.cloud),
-                value: Text(Prefs().getSyncInfo(SyncProtocol.webdav)['url'] ??
-                    'Not set'),
-                // enabled: Prefs().webdavStatus,
-                onPressed: (context) async {
-                  showWebdavDialog(context);
-                }),
-            CustomSettingsTile(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(40, 0, 20, 10),
-                child: GestureDetector(
-                  onTap: () async {
-                    if (!await launchUrl(
-                        Uri.parse('https://anx.anxcye.com/docs/sync/webdav'),
-                        mode: LaunchMode.externalApplication)) {
-                      AnxToast.show(L10n.of(context).commonFailed);
-                    }
-                  },
-                  child: Text(
-                    L10n.of(context).settingsNarrateClickForHelp,
-                    style: TextStyle(
-                      color: Theme.of(context).primaryColor,
-                      decoration: TextDecoration.underline,
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            SettingsTile.navigation(
-                title: Text(L10n.of(context).settingsSyncWebdavSyncNow),
-                leading: const Icon(Icons.sync_alt),
-                // value: Text(Prefs().syncDirection),
-                enabled: Prefs().webdavStatus,
-                onPressed: (context) {
-                  chooseDirection(ref);
-                }),
-            SettingsTile.switchTile(
-                title: Text(L10n.of(context).webdavOnlyWifi),
-                leading: const Icon(Icons.wifi),
-                initialValue: Prefs().onlySyncWhenWifi,
-                onToggle: (bool value) {
-                  setState(() {
-                    Prefs().onlySyncWhenWifi = value;
-                  });
-                }),
-            SettingsTile.switchTile(
-                title: Text(L10n.of(context).settingsSyncCompletedToast),
-                leading: const Icon(Icons.notifications),
-                initialValue: Prefs().syncCompletedToast,
-                onToggle: (bool value) {
-                  setState(() {
-                    Prefs().syncCompletedToast = value;
-                  });
-                }),
-            SettingsTile.switchTile(
-                title: Text(L10n.of(context).settingsSyncAutoSync),
-                leading: const Icon(Icons.sync),
-                initialValue: Prefs().autoSync,
-                enabled: Prefs().webdavStatus,
-                onToggle: (bool value) {
-                  setState(() {
-                    Prefs().autoSync = value;
-                  });
-                }),
-            SettingsTile.navigation(
-                title: Text(L10n.of(context).restoreBackup),
-                leading: const Icon(Icons.restore),
-                onPressed: (context) {
-                  ref.read(syncProvider.notifier).showBackupManagementDialog();
-                })
-          ],
-        ),
-        SettingsSection(
-          title: Text(L10n.of(context).exportAndImport),
-          tiles: [
-            SettingsTile.navigation(
-                title: Text(L10n.of(context).exportAndImportExport),
-                leading: const Icon(Icons.cloud_upload),
-                onPressed: (context) {
-                  exportData(context);
-                }),
-            SettingsTile.navigation(
-                title: Text(L10n.of(context).exportAndImportImport),
-                leading: const Icon(Icons.cloud_download),
-                onPressed: (context) {
-                  importData();
-                }),
-          ],
-        ),
+  void initState() {
+    super.initState();
+    session.initialize();
+    session.addListener(_status);
+  }
+
+  void _status() {
+    if (mounted) setState(() => message = '');
+  }
+
+  final _form = GlobalKey<FormState>();
+  final url = TextEditingController(),
+      user = TextEditingController(),
+      password = TextEditingController(),
+      secret = TextEditingController(),
+      confirmation = TextEditingController();
+  bool visible = false, confirmVisible = false;
+  String message = '';
+  String? secretEditError, confirmationEditError;
+  @override
+  void dispose() {
+    session.removeListener(_status);
+    for (final field in [url, user, password, secret, confirmation]) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  void _clearSecrets() {
+    password.clear();
+    secret.clear();
+    confirmation.clear();
+    secretEditError = confirmationEditError = null;
+    visible = confirmVisible = false;
+  }
+
+  Future<void> _run() async {
+    if (busy) return;
+    if (session.unlocked) {
+      await session.synchronize();
+      return;
+    }
+    if (!_form.currentState!.validate()) return;
+    final existing = session.account;
+    final target = existing ?? (address: url.text.trim(), user: user.text);
+    if (target.address.isEmpty ||
+        target.user.trim().isEmpty ||
+        (existing == null && password.text.isEmpty)) {
+      setState(() => message = '请填写 WebDAV 地址、用户名和应用专用密码');
+      return;
+    }
+    final appToken = password.text;
+    final input = secret.text;
+    _clearSecrets();
+    await session.synchronize(
+      endpoint: target,
+      appToken: appToken.isEmpty ? null : appToken,
+      password: input,
+    );
+  }
+
+  Future<void> _lock() async {
+    _clearSecrets();
+    url.clear();
+    user.clear();
+    await session.lock();
+  }
+
+  Widget field(
+    TextEditingController controller,
+    String label, {
+    String? hint,
+    bool obscure = false,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      controller: controller,
+      onChanged: (_) => setState(() {
+        message = '';
+      }),
+      enabled: !busy,
+      obscureText: obscure,
+      autocorrect: false,
+      enableSuggestions: false,
+      enableIMEPersonalizedLearning: false,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        border: const OutlineInputBorder(),
+      ),
+    ),
+  );
+
+  Widget _passwordField({required bool confirm}) {
+    final show = confirm ? confirmVisible : visible;
+    final label = confirm ? '确认加密密码' : '加密密码';
+    return TextFormField(
+      controller: confirm ? confirmation : secret,
+      enabled: !busy,
+      obscureText: !show,
+      autocorrect: false,
+      enableSuggestions: false,
+      enableIMEPersonalizedLearning: false,
+      smartDashesType: SmartDashesType.disabled,
+      smartQuotesType: SmartQuotesType.disabled,
+      textInputAction: confirm ? TextInputAction.done : TextInputAction.next,
+      keyboardType: TextInputType.visiblePassword,
+      inputFormatters: [
+        TextInputFormatter.withFunction((oldValue, newValue) {
+          final error = passwordEditError(newValue.text);
+          if (error != (confirm ? confirmationEditError : secretEditError)) {
+            setState(() {
+              message = '';
+              if (confirm) {
+                confirmationEditError = error;
+              } else {
+                secretEditError = error;
+              }
+            });
+          }
+          return error == null ? newValue : oldValue;
+        }),
       ],
-    );
-  }
-
-  void _showDataDialog(String title) {
-    Future.microtask(() {
-      SmartDialog.show(
-        builder: (BuildContext context) => SimpleDialog(
-          title: Center(child: Text(title)),
-          children: const [
-            Center(
-              child: CircularProgressIndicator(),
-            ),
-          ],
-        ),
-      );
-    });
-  }
-
-  Future<void> exportData(BuildContext context) async {
-    AnxLog.info('exportData: start');
-    if (!mounted) return;
-
-    _showDataDialog(L10n.of(context).exporting);
-
-    final File prefsBackupFile = await _createPrefsBackupFile();
-
-    RootIsolateToken token = RootIsolateToken.instance!;
-    final zipPath = await compute(createZipFile, {
-      'token': token,
-      'prefsBackupFilePath': prefsBackupFile.path,
-    });
-
-    final file = File(zipPath);
-    SmartDialog.dismiss();
-    if (await file.exists()) {
-      // SaveFileDialogParams params = SaveFileDialogParams(
-      //   sourceFilePath: file.path,
-      //   mimeTypesFilter: ['application/zip'],
-      // );
-      // final filePath = await FlutterFileDialog.saveFile(params: params);
-      String fileName =
-          'AnxReader-Backup-${DateTime.now().year}-${DateTime.now().month}-${DateTime.now().day}-v3.zip';
-
-      String? filePath = await saveFileToDownload(
-          sourceFilePath: file.path,
-          fileName: fileName,
-          mimeType: 'application/zip');
-
-      await file.delete();
-
-      if (filePath != null) {
-        AnxLog.info('exportData: Saved to: $filePath');
-        AnxToast.show(L10n.of(navigatorKey.currentContext!).exportTo(filePath));
-      } else {
-        AnxLog.info('exportData: Cancelled');
-        AnxToast.show(L10n.of(navigatorKey.currentContext!).commonCanceled);
-      }
-    }
-  }
-
-  Future<void> importData() async {
-    AnxLog.info('importData: start');
-    if (!mounted) return;
-
-    FilePickerResult? result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['zip'],
-    );
-
-    if (result == null) {
-      return;
-    }
-
-    String? filePath = result.files.single.path;
-    if (filePath == null) {
-      AnxLog.info('importData: cannot get file path');
-      AnxToast.show(
-          L10n.of(navigatorKey.currentContext!).importCannotGetFilePath);
-      return;
-    }
-
-    File zipFile = File(filePath);
-    if (!await zipFile.exists()) {
-      AnxLog.info('importData: zip file not found');
-      AnxToast.show(
-          L10n.of(navigatorKey.currentContext!).importCannotGetFilePath);
-      return;
-    }
-    _showDataDialog(L10n.of(navigatorKey.currentContext!).importing);
-
-    String pathSeparator = Platform.pathSeparator;
-
-    Directory cacheDir = await getAnxTempDir();
-    String cachePath = cacheDir.path;
-    String extractPath = '$cachePath${pathSeparator}anx_reader_import';
-
-    try {
-      await Directory(extractPath).create(recursive: true);
-
-      await compute(extractZipFile, {
-        'zipFilePath': zipFile.path,
-        'destinationPath': extractPath,
-      });
-
-      String docPath = await getAnxDocumentsPath();
-      _copyDirectorySync(Directory('$extractPath${pathSeparator}file'),
-          getFileDir(path: docPath));
-      _copyDirectorySync(Directory('$extractPath${pathSeparator}cover'),
-          getCoverDir(path: docPath));
-      _copyDirectorySync(Directory('$extractPath${pathSeparator}font'),
-          getFontDir(path: docPath));
-      _copyDirectorySync(Directory('$extractPath${pathSeparator}bgimg'),
-          getBgimgDir(path: docPath));
-
-      DBHelper.close();
-      _copyDirectorySync(Directory('$extractPath${pathSeparator}databases'),
-          await getAnxDataBasesDir());
-      DBHelper().initDB();
-
-      await _restorePrefsFromBackup(extractPath);
-
-      AnxLog.info('importData: import success');
-      AnxToast.show(
-          L10n.of(navigatorKey.currentContext!).importSuccessRestartApp);
-    } catch (e) {
-      AnxLog.info('importData: error while unzipping or copying files: $e');
-      AnxToast.show(
-          L10n.of(navigatorKey.currentContext!).importFailed(e.toString()));
-    } finally {
-      SmartDialog.dismiss();
-      await Directory(extractPath).delete(recursive: true);
-    }
-  }
-
-  void _copyDirectorySync(Directory source, Directory destination) {
-    if (!source.existsSync()) {
-      return;
-    }
-    if (destination.existsSync()) {
-      destination.deleteSync(recursive: true);
-    }
-    destination.createSync(recursive: true);
-    source.listSync(recursive: false).forEach((entity) {
-      final newPath = destination.path +
-          Platform.pathSeparator +
-          path.basename(entity.path);
-      if (entity is File) {
-        entity.copySync(newPath);
-      } else if (entity is Directory) {
-        _copyDirectorySync(entity, Directory(newPath));
-      }
-    });
-  }
-}
-
-Future<String> createZipFile(Map<String, dynamic> params) async {
-  RootIsolateToken token = params['token'];
-  final String prefsBackupFilePath = params['prefsBackupFilePath'];
-  final File prefsBackupFile = File(prefsBackupFilePath);
-  BackgroundIsolateBinaryMessenger.ensureInitialized(token);
-  final date =
-      '${DateTime.now().year}-${DateTime.now().month}-${DateTime.now().day}';
-  final zipPath = '${(await getAnxTempDir()).path}/AnxReader-Backup-$date.zip';
-  final docPath = await getAnxDocumentsPath();
-  final directoryList = [
-    getFileDir(path: docPath),
-    getCoverDir(path: docPath),
-    getFontDir(path: docPath),
-    getBgimgDir(path: docPath),
-    if (!AnxPlatform.isOhos) await getAnxDataBasesDir(),
-    // await getAnxSharedPrefsDir(),
-    // await getAnxShredPrefsFile(),
-    prefsBackupFile,
-  ];
-
-  AnxLog.info('exportData: directoryList: $directoryList');
-
-  final encoder = ZipFileEncoder();
-  encoder.create(zipPath);
-
-  if (AnxPlatform.isOhos) {
-    final dbDir = await getAnxDataBasesDir();
-    final dbFile = File('${dbDir.path}/app_database.db');
-    if (await dbFile.exists()) {
-      await encoder.addFile(dbFile, 'databases/app_database.db');
-    }
-  } else {
-    final dbDir = await getAnxDataBasesDir();
-    await encoder.addDirectory(dbDir);
-  }
-
-  for (final dir in directoryList) {
-    if (dir is Directory) {
-      await encoder.addDirectory(dir);
-    } else if (dir is File) {
-      await encoder.addFile(dir);
-    }
-  }
-  encoder.close();
-  if (await prefsBackupFile.exists()) {
-    await prefsBackupFile.delete();
-  }
-  return zipPath;
-}
-
-Future<void> extractZipFile(Map<String, String> params) async {
-  final zipFilePath = params['zipFilePath']!;
-  final destinationPath = params['destinationPath']!;
-
-  final input = InputFileStream(zipFilePath);
-  try {
-    final archive = ZipDecoder().decodeBuffer(input);
-    extractArchiveToDiskSync(archive, destinationPath);
-    archive.clearSync();
-  } finally {
-    await input.close();
-  }
-}
-
-Future<File> _createPrefsBackupFile() async {
-  final Directory tempDir = await getAnxTempDir();
-  final File backupFile = File('${tempDir.path}/$_prefsBackupFileName');
-  final Map<String, dynamic> prefsMap = await Prefs().buildPrefsBackupMap();
-  await backupFile.writeAsString(jsonEncode(prefsMap));
-  return backupFile;
-}
-
-Future<bool> _restorePrefsFromBackup(String extractPath) async {
-  final File backupFile = File('$extractPath/$_prefsBackupFileName');
-  if (!await backupFile.exists()) {
-    return false;
-  }
-  try {
-    final dynamic decoded = jsonDecode(await backupFile.readAsString());
-    if (decoded is Map<String, dynamic>) {
-      await Prefs().applyPrefsBackupMap(decoded);
-      return true;
-    }
-    AnxLog.info('importData: prefs backup has unexpected format');
-  } catch (e) {
-    AnxLog.info('importData: failed to restore prefs backup: $e');
-  }
-  return false;
-}
-
-void showWebdavDialog(BuildContext context) {
-  final title = L10n.of(context).settingsSyncWebdav;
-  // final prefs = Prefs().saveWebdavInfo;
-  final webdavInfo = Prefs().getSyncInfo(SyncProtocol.webdav);
-  final webdavUrlController = TextEditingController(text: webdavInfo['url']);
-  final webdavUsernameController =
-      TextEditingController(text: webdavInfo['username']);
-  final webdavPasswordController =
-      TextEditingController(text: webdavInfo['password']);
-  Widget buildTextField(String labelText, TextEditingController controller) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
-        obscureText: labelText == L10n.of(context).settingsSyncWebdavPassword
-            ? true
-            : false,
-        controller: controller,
-        decoration: InputDecoration(
-          border: const OutlineInputBorder(),
-          labelText: labelText,
+      forceErrorText: confirm ? confirmationEditError : secretEditError,
+      maxLength: maxPasswordLength,
+      maxLengthEnforcement: MaxLengthEnforcement.none,
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      validator: (input) {
+        final value = input ?? '';
+        if (!confirm) return passwordError(value);
+        if (value.isEmpty) return '请再次输入加密密码';
+        if (value != secret.text) {
+          return '两次输入的加密密码不一致';
+        }
+        return null;
+      },
+      onChanged: (_) {
+        if (message.isNotEmpty) setState(() => message = '');
+      },
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: confirm ? null : '12 到 128 位，仅限英文字母、数字和英文半角符号，不含空格',
+        helperMaxLines: 2,
+        errorMaxLines: 2,
+        border: const OutlineInputBorder(),
+        suffixIcon: IconButton(
+          tooltip: show ? '隐藏$label' : '显示$label',
+          onPressed: busy
+              ? null
+              : () => setState(() {
+                  if (confirm) {
+                    confirmVisible = !confirmVisible;
+                  } else {
+                    visible = !visible;
+                  }
+                }),
+          icon: Icon(
+            show ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+          ),
         ),
       ),
     );
   }
 
-  showDialog(
-    context: context,
-    builder: (context) {
-      return SimpleDialog(
-        title: Text(title),
-        contentPadding: const EdgeInsets.all(20),
-        children: [
-          buildTextField(
-              L10n.of(context).settingsSyncWebdavUrl, webdavUrlController),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(
-              L10n.of(context).settingsSyncWebdavUrlHint,
-              style: Theme.of(context).textTheme.bodySmall,
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: const EdgeInsets.all(18),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('WebDAV 加密同步', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        const Text('先同步书架、封面、笔记、阅读进度和时长，打开书籍时再下载原书。所有设备使用相同的加密密码。'),
+        const SizedBox(height: 20),
+        if (session.account case final account?) ...[
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              session.paused
+                  ? Icons.lock_outline
+                  : Icons.verified_user_outlined,
+            ),
+            title: Text(account.user),
+            subtitle: Text(account.address),
+          ),
+        ] else ...[
+          field(url, 'WebDAV 地址', hint: 'https://…'),
+          field(user, '用户名'),
+        ],
+        if (!session.unlocked) ...[
+          field(
+            password,
+            'WebDAV 密码',
+            hint: session.account == null ? '请使用应用专用密码' : '留空沿用已保存的应用凭据',
+            obscure: true,
+          ),
+          const SizedBox(height: 8),
+          Form(
+            key: _form,
+            child: Column(
+              children: [
+                _passwordField(confirm: false),
+                const SizedBox(height: 12),
+                _passwordField(confirm: true),
+              ],
             ),
           ),
-          buildTextField(L10n.of(context).settingsSyncWebdavUsername,
-              webdavUsernameController),
-          buildTextField(L10n.of(context).settingsSyncWebdavPassword,
-              webdavPasswordController),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton.icon(
-                onPressed: () => SyncTestHelper.handleFullTestConnection(
-                  context,
-                  protocol: SyncProtocol.webdav,
-                  config: {
-                    'url': webdavUrlController.text.trim(),
-                    'username': webdavUsernameController.text,
-                    'password': webdavPasswordController.text,
-                  },
-                ),
-                icon: const Icon(Icons.wifi_find),
-                label: Text(L10n.of(context).settingsSyncWebdavTestConnection),
-              ),
-              TextButton(
-                onPressed: () {
-                  webdavInfo['url'] = webdavUrlController.text.trim();
-                  webdavInfo['username'] = webdavUsernameController.text;
-                  webdavInfo['password'] = webdavPasswordController.text;
-                  Prefs().setSyncInfo(SyncProtocol.webdav, webdavInfo);
-                  SyncClientFactory.initializeCurrentClient();
-                  Navigator.pop(context);
-                },
-                child: Text(L10n.of(context).commonSave),
-              ),
-            ],
-          ),
+          const Text('请单独保存加密密码，忘记后无法找回。WebDAV 请使用可撤销的应用专用密码。'),
         ],
-      );
-    },
+        const SizedBox(height: 12),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('在此设备上记住密码'),
+          subtitle: Text(
+            session.remember
+                ? '系统安全存储仅保存派生密钥和加密的 WebDAV 应用凭据。'
+                : '仅本次运行有效，退出应用后需重新输入。',
+          ),
+          value: session.remember,
+          onChanged: busy ? null : session.setRemember,
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('自动同步'),
+          subtitle: Text(session.paused ? '已暂停，请重新验证凭据。' : '启动、回到前台和结束阅读时同步。'),
+          value: session.auto,
+          onChanged: busy ? null : session.setAuto,
+        ),
+        const SizedBox(height: 20),
+        FilledButton(
+          onPressed: busy ? null : _run,
+          child: Text(busy ? '正在同步…' : '立即同步'),
+        ),
+        if (busy) const LinearProgressIndicator(),
+        if (session.canClear)
+          TextButton.icon(
+            onPressed: busy ? null : _lock,
+            icon: const Icon(Icons.lock_outline),
+            label: const Text('锁定并清除本机保存的密钥'),
+          ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('删除本地文件前询问是否核验云端副本'),
+          subtitle: const Text('关闭后仍需确认删除，但不会访问网盘核验原书。'),
+          value: Prefs().askBeforeRemovingLocalBook,
+          onChanged: (value) async {
+            await Prefs().setAskBeforeRemovingLocalBook(value);
+            if (mounted) setState(() {});
+          },
+        ),
+        if (message.isNotEmpty || session.message.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: SelectableText(message.isEmpty ? session.message : message),
+          ),
+        const SizedBox(height: 16),
+        Text(
+          '请使用专用 HTTPS 目录。同步不会清除旧备份、历史版本或回收站中的明文。AI 请求需单独授权。',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    ),
   );
 }

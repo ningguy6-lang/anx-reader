@@ -1,6 +1,9 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/providers/ai_history.dart';
+import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/ai_history.dart';
+import 'package:anx_reader/service/ai/hosted_search.dart';
+import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/utils/ai_reasoning_parser.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -36,12 +39,14 @@ class AiChat extends _$AiChat {
   Stream<List<ChatMessage>> sendMessageStream(
     String message,
     WidgetRef widgetRef,
-    bool isRegenerate,
-  ) async* {
+    bool isRegenerate, {
+    HostedSearch? search,
+  }) async* {
     final sessionId = _ensureSessionId();
-    final serviceId = Prefs().selectedAiService;
-    final config = Prefs().getAiConfig(serviceId);
-    final model = (config['model'])?.trim() ?? '';
+    final providers = widgetRef.read(aiProvidersProvider.notifier);
+    final provider = search?.provider ?? providers.getSelectedProvider();
+    final serviceId = provider?.id ?? Prefs().selectedAiService;
+    final model = provider?.model.trim() ?? '';
     final historyNotifier = widgetRef.read(aiHistoryProvider.notifier);
     final initialHistoryState = widgetRef
         .read(aiHistoryProvider)
@@ -55,34 +60,30 @@ class AiChat extends _$AiChat {
     }
     final now = DateTime.now().millisecondsSinceEpoch;
 
-    List<ChatMessage> messages = [
-      ...state.whenOrNull(data: (data) => data) ?? [],
-      ChatMessage.humanText(message),
-    ];
+    final before = state.value ?? const <ChatMessage>[];
+    List<ChatMessage> messages = [...before, ChatMessage.humanText(message)];
 
     state = AsyncData(messages);
 
-    List<ChatMessage> updatedMessages = [
-      ...messages,
-      ChatMessage.ai(''),
-    ];
+    List<ChatMessage> updatedMessages = [...messages, ChatMessage.ai('')];
 
-    final draftEntry = (entry ??
-            AiChatHistoryEntry(
-              id: sessionId,
-              serviceId: serviceId,
-              model: model,
-              createdAt: entry?.createdAt ?? now,
-              updatedAt: now,
+    final draftEntry =
+        (entry ??
+                AiChatHistoryEntry(
+                  id: sessionId,
+                  serviceId: serviceId,
+                  model: model,
+                  createdAt: entry?.createdAt ?? now,
+                  updatedAt: now,
+                  messages: List<ChatMessage>.from(updatedMessages),
+                  completed: false,
+                ))
+            .copyWith(
               messages: List<ChatMessage>.from(updatedMessages),
+              updatedAt: now,
               completed: false,
-            ))
-        .copyWith(
-      messages: List<ChatMessage>.from(updatedMessages),
-      updatedAt: now,
-      completed: false,
-      model: model,
-    );
+              model: model,
+            );
 
     await historyNotifier.upsert(draftEntry);
 
@@ -90,22 +91,34 @@ class AiChat extends _$AiChat {
 
     String assistantResponse = "";
     try {
-      await for (final chunk in aiGenerateStream(
-        messages,
-        regenerate: isRegenerate,
-        useAgent: true,
-        ref: widgetRef,
-      )) {
-        assistantResponse = chunk;
+      if (search != null) {
+        final answer = await search.ask(messages);
+        if (search.cancelled || _currentSessionId != sessionId) return;
+        if (search.provider.apiKeys.length > 1) {
+          providers.advanceKeyIndex(serviceId);
+        }
+        final result = [...messages, WebChatMessage(answer)];
+        state = AsyncData(result);
+        yield result;
+      } else {
+        await for (final chunk in aiGenerateStream(
+          messages,
+          regenerate: isRegenerate,
+          useAgent: true,
+          ref: widgetRef,
+        )) {
+          assistantResponse = chunk;
 
-        final updatedMessagesWithResponse =
-            List<ChatMessage>.from(updatedMessages);
-        updatedMessagesWithResponse[updatedMessagesWithResponse.length - 1] =
-            assistantMessageFromDisplayContent(assistantResponse);
+          final updatedMessagesWithResponse = List<ChatMessage>.from(
+            updatedMessages,
+          );
+          updatedMessagesWithResponse[updatedMessagesWithResponse.length - 1] =
+              assistantMessageFromDisplayContent(assistantResponse);
 
-        yield updatedMessagesWithResponse;
+          yield updatedMessagesWithResponse;
 
-        state = AsyncData(updatedMessagesWithResponse);
+          state = AsyncData(updatedMessagesWithResponse);
+        }
       }
       final completedEntry = draftEntry.copyWith(
         messages: List<ChatMessage>.from(state.value ?? updatedMessages),
@@ -114,7 +127,13 @@ class AiChat extends _$AiChat {
         model: model,
       );
       await historyNotifier.upsert(completedEntry);
-    } catch (_) {
+    } catch (error) {
+      if (error is SearchFailure &&
+          _currentSessionId == sessionId &&
+          identical(state.value, messages)) {
+        state = AsyncData(before);
+      }
+      if (search?.cancelled == true || _currentSessionId != sessionId) return;
       final failedEntry = draftEntry.copyWith(
         messages: List<ChatMessage>.from(state.value ?? updatedMessages),
         updatedAt: DateTime.now().millisecondsSinceEpoch,

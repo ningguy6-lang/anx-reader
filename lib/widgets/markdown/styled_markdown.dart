@@ -1,3 +1,4 @@
+import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/widgets/markdown/selection_control.dart';
 import 'package:flutter/material.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
@@ -9,12 +10,14 @@ import 'package:url_launcher/url_launcher_string.dart';
 class StyledMarkdown extends StatelessWidget {
   final String data;
   final bool selectable;
+  final bool allowImages;
   final double? fontSize;
 
   const StyledMarkdown({
     super.key,
     required this.data,
     this.selectable = true,
+    this.allowImages = true,
     this.fontSize,
   });
 
@@ -24,19 +27,24 @@ class StyledMarkdown extends StatelessWidget {
     final baseFontSize = fontSize;
     return SelectableRegion(
       selectionControls: selectionControls(),
-      child: GptMarkdown(data,
-          followLinkColor: true,
-          style:
-              baseFontSize != null ? TextStyle(fontSize: baseFontSize) : null,
-          onLinkTap: (href, text) =>
-              launchUrlString(href, mode: LaunchMode.externalApplication),
-          linkBuilder: (context, text, url, style) => Text.rich(
-                text,
-                style: style.copyWith(
-                  color: theme.colorScheme.primary,
-                  decoration: TextDecoration.underline,
-                ),
-              )),
+      child: GptMarkdown(
+        data,
+        followLinkColor: true,
+        style: baseFontSize != null ? TextStyle(fontSize: baseFontSize) : null,
+        imageBuilder: allowImages ? null : (_, _) => const SizedBox.shrink(),
+        onLinkTap: (href, text) {
+          if (webLink(href) != null) {
+            launchUrlString(href, mode: LaunchMode.externalApplication);
+          }
+        },
+        linkBuilder: (context, text, url, style) => Text.rich(
+          text,
+          style: style.copyWith(
+            color: theme.colorScheme.primary,
+            decoration: TextDecoration.underline,
+          ),
+        ),
+      ),
     );
   }
 }

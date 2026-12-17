@@ -9,7 +9,7 @@ body:
     attributes:
       label: Prerequisites|前提条件
       options:
-        - label: I have checked the [troubleshooting](https://github.com/Anxcye/anx-reader/blob/develop/docs/troubleshooting.md)|我已经查看过[故障排除](https://github.com/Anxcye/anx-reader/blob/develop/docs/troubleshooting.md)
+        - label: I have checked the [troubleshooting](https://github.com/ningguy6-lang/anx-reader/blob/develop/docs/troubleshooting.md)|我已经查看过[故障排除](https://github.com/ningguy6-lang/anx-reader/blob/develop/docs/troubleshooting.md)
           required: true
         - label: I have searched for similar issues and did not find any|我已经搜索过没有相同的问题
           required: true
@@ -74,5 +74,5 @@ body:
     attributes:
       label: Additional context|其他信息
       description: |
-        Add any other context about the problem here, e.g. logs
-        添加任何其他关于问题的信息，如日志等
+        Share only the details needed to reproduce the issue. Omit credentials and private content.
+        只填写复现问题所需的信息，请勿提交密码、密钥或私人内容。

@@ -24,6 +24,7 @@ platform :mac do
       "ASC_KEY_P8_BASE64",
       "APP_BUNDLE_ID",
       "MATCH_PASSWORD",
+      "MATCH_GIT_URL",
       "MATCH_GIT_BASIC_AUTHORIZATION",
     ])
 

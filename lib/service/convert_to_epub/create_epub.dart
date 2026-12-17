@@ -157,7 +157,8 @@ ${bodyContent.isEmpty ? '' : '$bodyContent\n'}
   try {
     final encoder = ZipFileEncoder();
     encoder.create(zipFile.path);
-    await encoder.addFile(mimetypeFile);
+    // EPUB requires mimetype first, stored without compression.
+    await encoder.addFile(mimetypeFile, 'mimetype', ZipFileEncoder.store);
     await encoder.addDirectory(metainfDir);
     await encoder.addDirectory(oebpsDir);
     await encoder.close();

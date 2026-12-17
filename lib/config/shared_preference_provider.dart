@@ -4,7 +4,6 @@ import 'dart:core';
 import 'package:anx_reader/enums/ai_prompts.dart';
 import 'package:anx_reader/enums/bgimg_alignment.dart';
 import 'package:anx_reader/enums/bgimg_type.dart';
-import 'package:anx_reader/enums/bookshelf_folder_style.dart';
 import 'package:anx_reader/enums/convert_chinese_mode.dart';
 import 'package:anx_reader/enums/excerpt_share_template.dart';
 import 'package:anx_reader/enums/hint_key.dart';
@@ -40,6 +39,9 @@ import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_regi
 import 'package:anx_reader/models/window_info.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:anx_reader/service/translate/index.dart';
+import 'package:anx_reader/service/voice/shortcut.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/get_current_language_code.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/widgets/reading_page/style_widget.dart';
@@ -196,6 +198,43 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get showVoiceAssistant =>
+      prefs.getBool('showVoiceAssistant') ??
+      switch (defaultTargetPlatform) {
+        TargetPlatform.macOS || TargetPlatform.windows || TargetPlatform.linux =>
+          false,
+        _ => true,
+      };
+
+  set showVoiceAssistant(bool visible) {
+    prefs.setBool('showVoiceAssistant', visible);
+    notifyListeners();
+  }
+
+  String get _voiceShortcutKey => 'voiceShortcut.${defaultTargetPlatform.name}';
+
+  VoiceShortcut? get voiceShortcut {
+    final saved = prefs.get(_voiceShortcutKey);
+    return VoiceShortcut.load(saved is String ? saved : null);
+  }
+
+  Future<void> saveVoiceShortcut(VoiceShortcut shortcut) async {
+    final previous = voiceShortcut;
+    if (previous == null || previous.code == shortcut.code) return;
+    await shortcut.applyToHost();
+    try {
+      final saved = shortcut.code == VoiceShortcut.standard?.code
+          ? await prefs.remove(_voiceShortcutKey)
+          : await prefs.setString(_voiceShortcutKey, shortcut.code);
+      if (!saved) throw StateError('Could not save voice shortcut');
+    } catch (_) {
+      await previous.applyToHost();
+      await prefs.reload();
+      rethrow;
+    }
+    notifyListeners();
+  }
+
   ThemeMode get themeMode {
     String themeMode = prefs.getString('themeMode') ?? 'system';
     switch (themeMode) {
@@ -258,19 +297,6 @@ class Prefs extends ChangeNotifier {
     return DateTime.parse(beginDateStr);
   }
 
-  // void saveWebdavInfo(Map webdavInfo) {
-  //   prefs.setString('webdavInfo', jsonEncode(webdavInfo));
-  //   notifyListeners();
-  // }
-
-  // Map get webdavInfo {
-  //   String? webdavInfoJson = prefs.getString('webdavInfo');
-  //   if (webdavInfoJson == null) {
-  //     return {};
-  //   }
-  //   return jsonDecode(webdavInfoJson);
-  // }
-
   // Sync protocol selection
   String? get syncProtocol {
     return prefs.getString('syncProtocol');
@@ -285,28 +311,25 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  Map<String, dynamic> getSyncInfo(SyncProtocol protocol) {
-    String? syncInfoJson = prefs.getString('${protocol.name}Info');
-    if (syncInfoJson == null) return {};
-    return Map<String, dynamic>.from(jsonDecode(syncInfoJson));
-  }
-
-  setSyncInfo(SyncProtocol protocol, Map<String, dynamic>? info) {
-    if (info != null) {
-      prefs.setString('${protocol.name}Info', jsonEncode(info));
-    } else {
-      prefs.remove('${protocol.name}Info');
-    }
-    notifyListeners();
-  }
+  // Retired clients must not rehydrate old WebDAV credentials from prefs.
+  Map<String, dynamic> getSyncInfo(SyncProtocol protocol) => const {};
 
   void saveWebdavStatus(bool status) {
     prefs.setBool('webdavStatus', status);
     notifyListeners();
   }
 
+  bool get askBeforeRemovingLocalBook =>
+      prefs.getBool('askBeforeRemovingLocalBook') ?? true;
+
+  Future<void> setAskBeforeRemovingLocalBook(bool value) async {
+    await prefs.setBool('askBeforeRemovingLocalBook', value);
+    notifyListeners();
+  }
+
   bool get webdavStatus {
-    return prefs.getBool('webdavStatus') ?? false;
+    // Legacy plaintext transport is retired. Do not mutate saved preferences.
+    return false;
   }
 
   void saveClearLogWhenStart(bool status) {
@@ -582,8 +605,20 @@ class Prefs extends ChangeNotifier {
   }
 
   TranslateService get translateService {
-    return getTranslateService(
-        prefs.getString('translateService') ?? 'bingWeb');
+    final saved = prefs.getString('translateService');
+    final service =
+        saved == null ? TranslateService.ai : getTranslateService(saved);
+    return service == TranslateService.ai && !EnvVar.enableAIFeature
+        ? TranslateService.bingWeb
+        : service;
+  }
+
+  bool get translateWithContext =>
+      prefs.getBool('translateWithContext') ?? false;
+
+  set translateWithContext(bool enabled) {
+    prefs.setBool('translateWithContext', enabled);
+    notifyListeners();
   }
 
   set translateFrom(LangListEnum from) {
@@ -601,7 +636,21 @@ class Prefs extends ChangeNotifier {
   }
 
   LangListEnum get translateTo {
-    return getLang(prefs.getString('translateTo') ?? getCurrentLanguageCode());
+    final saved = prefs.getString('translateTo');
+    if (saved != null && getLang(saved) != LangListEnum.auto) {
+      return getLang(saved);
+    }
+    return _translationTarget;
+  }
+
+  LangListEnum get _translationTarget {
+    final code = locale?.toLanguageTag() ?? getCurrentLanguageCode();
+    if (code.startsWith('zh')) {
+      return RegExp(r'(Hant|TW|HK|MO)').hasMatch(code)
+          ? LangListEnum.traditionalChinese
+          : LangListEnum.simplifiedChinese;
+    }
+    return getLang(code.split('-').first);
   }
 
   set autoTranslateSelection(bool status) {
@@ -652,8 +701,10 @@ class Prefs extends ChangeNotifier {
   }
 
   LangListEnum get fullTextTranslateTo {
-    return getLang(
-        prefs.getString('fullTextTranslateTo') ?? getCurrentLanguageCode());
+    final saved = prefs.getString('fullTextTranslateTo');
+    return saved == null || getLang(saved) == LangListEnum.auto
+        ? _translationTarget
+        : getLang(saved);
   }
 
   set aiRpm(int rpm) {
@@ -1110,18 +1161,6 @@ class Prefs extends ChangeNotifier {
 
   double get bookCoverWidth {
     return prefs.getDouble('bookCoverWidth') ?? 120;
-  }
-
-  set bookshelfFolderStyle(BookshelfFolderStyle style) {
-    prefs.setString('bookshelfFolderStyle', style.code);
-    notifyListeners();
-  }
-
-  BookshelfFolderStyle get bookshelfFolderStyle {
-    return BookshelfFolderStyle.fromCode(
-      prefs.getString('bookshelfFolderStyle') ??
-          BookshelfFolderStyle.stacked.code,
-    );
   }
 
   set showBookTitleOnDefaultCover(bool status) {

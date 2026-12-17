@@ -8,6 +8,7 @@ import 'package:anx_reader/providers/ai_cache_count.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/providers/user_prompts.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
+import 'package:anx_reader/widgets/ai/selection_prompt_dialog.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:anx_reader/widgets/delete_confirm.dart';
@@ -72,8 +73,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
       },
       {
         "identifier": AiPrompts.translate,
-        "title": l10n.settingsAiPromptTranslateAndDictionary,
-        "variables": ["text", "to_locale", "from_locale", "contextText"],
+        "title": l10n.selectionPrompt,
       },
       {
         "identifier": AiPrompts.fullTextTranslate,
@@ -96,6 +96,10 @@ class _AISettingsState extends ConsumerState<AISettings> {
           return SettingsTile.navigation(
             title: Text(prompts[index]["title"]),
             onPressed: (context) {
+              if (prompts[index]["identifier"] == AiPrompts.translate) {
+                editSelectionPrompt(context);
+                return;
+              }
               SmartDialog.show(builder: (context) {
                 final controller = TextEditingController(
                   text: Prefs().getAiPrompt(

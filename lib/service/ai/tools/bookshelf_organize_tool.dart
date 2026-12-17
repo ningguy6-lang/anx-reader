@@ -32,7 +32,7 @@ class BookshelfOrganizeTool
                     'groupId': {
                       'type': 'integer',
                       'description':
-                          'Identifier for the destination group. Use an existing group ID or, for new groups, reuse one of the member book IDs to match app behaviour.',
+                          'Use the existing folder ID for moves. For a new folder set createNew to true and use a unique placeholder ID within the plan.',
                     },
                     'bookIds': {
                       'type': 'array',
@@ -141,12 +141,6 @@ class BookshelfOrganizeTool
         );
       }
 
-      if (createNew && !books.any((book) => book.id == group.groupId)) {
-        throw ArgumentError(
-          'For a new group, use a book ID from its members as groupId to stay consistent with the app.',
-        );
-      }
-
       if (!createNew && existing == null) {
         throw ArgumentError(
           'Group ${group.groupId} does not exist. Set create_new=true to create it.',
@@ -160,11 +154,12 @@ class BookshelfOrganizeTool
         newGroupIds.add(group.groupId);
       }
 
-      final targetName = group.renameTo ?? group.name ?? existing?.name;
+      final previousName = createNew ? null : existing?.name;
+      final targetName = group.renameTo ?? group.name ?? previousName;
       groupsPlan.add({
         'groupId': group.groupId,
         'createNew': createNew,
-        'currentName': existing?.name,
+        'currentName': previousName,
         'proposedName': targetName,
         'books': books.map(_serializeBook).toList(),
       });

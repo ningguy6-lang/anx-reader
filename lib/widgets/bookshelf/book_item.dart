@@ -1,11 +1,11 @@
+import 'dart:io';
+
 import 'package:anx_reader/config/shared_preference_provider.dart';
-import 'package:anx_reader/enums/book_sync_status.dart';
 import 'package:anx_reader/models/book.dart';
-import 'package:anx_reader/providers/sync_status.dart';
 import 'package:anx_reader/service/book.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/widgets/bookshelf/book_bottom_sheet.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
-import 'package:anx_reader/widgets/bookshelf/book_sync_status_icon.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -26,26 +26,6 @@ class BookItem extends ConsumerWidget {
             return BookBottomSheet(book: book);
           });
     }
-
-    BookSyncStatusEnum bookSyncStatus =
-        ref.watch(syncStatusProvider).whenOrNull(data: (data) {
-              if (data.downloading.contains(book.id)) {
-                return BookSyncStatusEnum.downloading;
-              } else if (data.uploading.contains(book.id)) {
-                return BookSyncStatusEnum.uploading;
-              } else if (data.localOnly.contains(book.id)) {
-                return BookSyncStatusEnum.localOnly;
-              } else if (data.remoteOnly.contains(book.id)) {
-                return BookSyncStatusEnum.remoteOnly;
-              } else if (data.both.contains(book.id)) {
-                return BookSyncStatusEnum.both;
-              } else if (data.nonExistent.contains(book.id)) {
-                return BookSyncStatusEnum.nonExistent;
-              } else {
-                return BookSyncStatusEnum.checking;
-              }
-            }) ??
-            BookSyncStatusEnum.checking;
 
     return GestureDetector(
       onTap: () {
@@ -68,10 +48,9 @@ class BookItem extends ConsumerWidget {
                   boxShadow: [
                     if (!Prefs().eInkMode)
                       BoxShadow(
-                        color: Colors.grey.withAlpha(100),
-                        spreadRadius: 5,
-                        blurRadius: 10,
-                        offset: const Offset(0, 2),
+                        color: Colors.black.withAlpha(32),
+                        blurRadius: 9,
+                        offset: const Offset(0, 3),
                       ),
                   ],
                 ),
@@ -87,7 +66,7 @@ class BookItem extends ConsumerWidget {
           ),
           const SizedBox(height: 5),
           SizedBox(
-            height: 55,
+            height: MediaQuery.textScalerOf(context).scale(58),
             child: Column(
               children: [
                 Row(
@@ -101,17 +80,19 @@ class BookItem extends ConsumerWidget {
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 13,
+                          height: 1.35,
                         ),
                       ),
                     ),
-                    if (Prefs().webdavStatus)
-                      SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: BookSyncStatusIcon(
-                          syncStatus: bookSyncStatus,
-                        ),
-                      ),
+                    ListenableBuilder(
+                      listenable: VaultSession.device,
+                      builder: (context, _) => File(book.fileFullPath).existsSync()
+                          ? const SizedBox.shrink()
+                          : const Tooltip(
+                              message: '原书未下载，点击下载并阅读',
+                              child: Icon(Icons.cloud_download_outlined, size: 18),
+                            ),
+                    ),
                   ],
                 ),
                 Row(
@@ -120,16 +101,16 @@ class BookItem extends ConsumerWidget {
                       child: Text(
                         book.author,
                         style: const TextStyle(
-                            fontWeight: FontWeight.w300,
-                            fontSize: 9,
+                            fontSize: 11,
+                            height: 1.35,
                             overflow: TextOverflow.ellipsis),
                       ),
                     ),
                     Text(
                       '${(book.readingPercentage * 100).toStringAsFixed(0)}%',
                       style: const TextStyle(
-                          fontWeight: FontWeight.w300,
-                          fontSize: 9,
+                          fontSize: 11,
+                          height: 1.35,
                           overflow: TextOverflow.ellipsis),
                     ),
                   ],

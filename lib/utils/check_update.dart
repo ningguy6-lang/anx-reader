@@ -1,3 +1,4 @@
+import 'package:anx_reader/config/project_links.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
@@ -15,7 +16,8 @@ Future<void> checkUpdate(bool manualCheck) async {
   if (!EnvVar.enableCheckUpdate) {
     return;
   }
-  // if is today
+  final context = navigatorKey.currentContext;
+  if (context == null) return;
   if (!manualCheck &&
       DateTime.now().difference(Prefs().lastShowUpdate) <
           const Duration(days: 1)) {
@@ -23,12 +25,11 @@ Future<void> checkUpdate(bool manualCheck) async {
   }
   Prefs().lastShowUpdate = DateTime.now();
 
-  BuildContext context = navigatorKey.currentContext!;
   Response response;
   try {
-    response = await Dio().get('https://api.anx.anxcye.com/api/info/latest');
+    response = await Dio().get(EnvVar.updateUrl);
   } catch (e) {
-    if (manualCheck) {
+    if (manualCheck && context.mounted) {
       AnxToast.show(L10n.of(context).commonFailed);
     }
     AnxLog.severe('Update: Failed to check for updates $e');
@@ -36,6 +37,7 @@ Future<void> checkUpdate(bool manualCheck) async {
   }
   String newVersion = response.data['version'].toString().substring(1);
   String currentVersion = (await getAppVersion()).split('+').first;
+  if (!context.mounted) return;
   AnxLog.info('Update: new version $newVersion');
 
   List<String> newVersionList = newVersion.split('.');
@@ -83,19 +85,10 @@ $body'''),
             ),
             TextButton(
               onPressed: () {
-                launchUrl(
-                    Uri.parse(
-                        'https://github.com/Anxcye/anx-reader/releases/latest'),
+                launchUrl(Uri.parse(ProjectLinks.releases),
                     mode: LaunchMode.externalApplication);
               },
               child: Text(L10n.of(context).updateViaGithub),
-            ),
-            TextButton(
-              onPressed: () {
-                launchUrl(Uri.parse('https://anx.anxcye.com/download'),
-                    mode: LaunchMode.externalApplication);
-              },
-              child: Text(L10n.of(context).updateViaOfficialWebsite),
             ),
           ],
         );

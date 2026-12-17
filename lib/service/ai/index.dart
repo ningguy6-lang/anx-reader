@@ -22,7 +22,7 @@ final CancelableLangchainRunner _runner = CancelableLangchainRunner();
 final List<DateTime> _aiRequestTimestamps = [];
 
 /// Throttle AI requests if RPM limit is configured (sliding 1-minute window).
-Future<void> _throttleIfNeeded() async {
+Future<void> throttleAiRequests() async {
   final rpm = Prefs().aiRpm;
   if (rpm <= 0) return;
   final now = DateTime.now();
@@ -109,7 +109,7 @@ Stream<String> _generateStream({
               useAgent: useAgent);
           final model = pipeline.model;
 
-          await _throttleIfNeeded();
+          await throttleAiRequests();
           yield* _executeStream(
             model: model,
             pipeline: pipeline,
@@ -175,7 +175,7 @@ Stream<String> _generateStream({
                 useAgent: useAgent);
             final model = pipeline.model;
 
-            await _throttleIfNeeded();
+            await throttleAiRequests();
             yield* _executeStream(
               model: model,
               pipeline: pipeline,
@@ -229,7 +229,7 @@ Stream<String> _generateStream({
   final pipeline = registry.resolve(config, useAgent: useAgent);
   final model = pipeline.model;
 
-  await _throttleIfNeeded();
+  await throttleAiRequests();
   yield* _executeStream(
     model: model,
     pipeline: pipeline,

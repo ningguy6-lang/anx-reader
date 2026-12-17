@@ -1,23 +1,23 @@
 import 'dart:io';
 import 'dart:math';
 
-import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/book.dart';
-import 'package:anx_reader/enums/hint_key.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
+import 'package:anx_reader/models/shelf_tree.dart';
 import 'package:anx_reader/page/book_detail.dart';
-import 'package:anx_reader/providers/sync.dart';
 import 'package:anx_reader/providers/book_list.dart';
-import 'package:anx_reader/enums/sync_direction.dart';
-import 'package:anx_reader/providers/sync_status.dart';
+import 'package:anx_reader/providers/tb_groups.dart';
 import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
 import 'package:anx_reader/service/md5_service.dart';
 import 'package:anx_reader/service/book.dart';
+import 'package:anx_reader/service/vault/session.dart';
+import 'package:anx_reader/widgets/bookshelf/vault_book_actions.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/share_file.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
+import 'package:anx_reader/widgets/bookshelf/folder_dialogs.dart';
 import 'package:anx_reader/widgets/delete_confirm.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
 import 'package:file_picker/file_picker.dart';
@@ -37,7 +37,20 @@ class BookBottomSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    Future<void> moveBook() async {
+      final tree = ShelfTree(await ref.read(shelfFoldersProvider).all());
+      if (!context.mounted) return;
+      final target = await pickShelfFolder(context, tree, book.groupId, moving: true);
+      if (!context.mounted || target == null) return;
+      final moved = await editShelf(context, ref, (dao) async {
+        await dao.moveBooks([book.id], target);
+        return true;
+      });
+      if (moved == true && context.mounted) Navigator.pop(context);
+    }
+
     Future<void> handleDelete(BuildContext context) async {
+      final books = ref.read(bookListProvider.notifier);
       Navigator.pop(context);
       await bookDao.updateBook(Book(
         id: book.id,
@@ -54,9 +67,12 @@ class BookBottomSheet extends ConsumerWidget {
         createTime: book.createTime,
         updateTime: DateTime.now(),
       ));
-      ref.read(bookListProvider.notifier).refresh();
-      File(book.fileFullPath).delete();
-      File(book.coverFullPath).delete();
+      books.refresh();
+      for (final path in [book.fileFullPath, book.coverFullPath]) {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      }
+      VaultSession.device.schedule();
     }
 
     void handleDetail(BuildContext context) {
@@ -69,58 +85,14 @@ class BookBottomSheet extends ConsumerWidget {
       );
     }
 
-    void handleUpload(BuildContext context) {
-      Future<void> core() async {
-        await ref.read(syncProvider.notifier).releaseBook(book);
-        ref.read(syncStatusProvider.notifier).refresh();
-      }
-
-      if (Prefs().shouldShowHint(HintKey.releaseLocalSpace)) {
-        SmartDialog.show(
-          builder: (context) => AlertDialog(
-            title: Text(L10n.of(context).bookSyncStatusReleaseSpaceDialogTitle),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(L10n.of(context).bookSyncStatusReleaseSpaceDialogContent),
-                Row(
-                  children: [
-                    StatefulBuilder(builder: (context, setState) {
-                      return Checkbox(
-                          value: !Prefs()
-                              .shouldShowHint(HintKey.releaseLocalSpace),
-                          onChanged: (value) {
-                            value = !(value ?? false);
-                            Prefs()
-                                .setShowHint(HintKey.releaseLocalSpace, value);
-                            setState(() {});
-                          });
-                    }),
-                    Text(L10n.of(context).bookSyncStatusDoNotShowAgain),
-                  ],
-                )
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  SmartDialog.dismiss();
-                },
-                child: Text(L10n.of(context).commonCancel),
-              ),
-              TextButton(
-                onPressed: () {
-                  SmartDialog.dismiss();
-                  core();
-                },
-                child: Text(L10n.of(context).commonConfirm),
-              ),
-            ],
-          ),
-        );
-      } else {
-        ref.read(syncProvider.notifier).releaseBook(book);
-      }
+    final local = File(book.fileFullPath).existsSync();
+    Future<void> handleLocalFile() async {
+      final action = local
+          ? await confirmLocalRemoval(context, book.title)
+          : BookAction.download;
+      if (!context.mounted || action == null) return;
+      final success = await runBookTransfer(context, book, action);
+      if (success && context.mounted) Navigator.pop(context);
     }
 
     Future<void> handleShare() async {
@@ -150,7 +122,7 @@ class BookBottomSheet extends ConsumerWidget {
         return;
       }
 
-      if (result == null) return;
+      if (result == null || !context.mounted) return;
       PlatformFile newFile = result.files.first;
       String extension =
           p.extension(newFile.name).replaceAll('.', '').toLowerCase();
@@ -256,20 +228,19 @@ class BookBottomSheet extends ConsumerWidget {
           }
         }
 
+        VaultSession.device.schedule();
+        if (!context.mounted) return;
         ref.read(bookListProvider.notifier).refresh();
-        if (context.mounted) Navigator.pop(context);
-
-        if (Prefs().webdavStatus) {
-          ref.read(syncProvider.notifier).syncData(SyncDirection.upload, ref);
-        }
+        Navigator.pop(context);
       } catch (e) {
+        if (!context.mounted) return;
         AnxToast.show(
             L10n.of(context).bookBottomSheetReplaceFailed(e.toString()));
       }
     }
 
     final actions = [
-      {
+      if (local) {
         "icon": EvaIcons.share,
         "text": L10n.of(context).shareFile,
         "onTap": () => handleShare()
@@ -280,9 +251,9 @@ class BookBottomSheet extends ConsumerWidget {
         "onTap": () => handleReplace(context)
       },
       {
-        "icon": EvaIcons.cloud_upload,
-        "text": L10n.of(context).bookSyncStatusReleaseSpace,
-        "onTap": () => handleUpload(context)
+        "icon": local ? Icons.phonelink_erase_outlined : Icons.cloud_download_outlined,
+        "text": local ? '仅删除本地文件' : '下载原书',
+        "onTap": handleLocalFile
       },
       {
         "icon": EvaIcons.more_vertical,
@@ -291,20 +262,25 @@ class BookBottomSheet extends ConsumerWidget {
       },
     ];
 
-    return Container(
-      padding: const EdgeInsets.all(20),
-      height: 100,
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          BookCover(book: book, width: 40),
+          BookCover(book: book, width: 40, height: 60),
           const SizedBox(width: 10),
           Expanded(
-            child: SingleChildScrollView(
-              child: Text(book.title,
-                  style: Theme.of(context).textTheme.titleMedium),
-            ),
+            child: Text(book.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium),
+          ),
+          IconAndText(
+            icon: const Icon(Icons.drive_file_move_outlined),
+            text: L10n.of(context).shelfMove,
+            onTap: moveBook,
           ),
           DeleteConfirm(
             delete: () {

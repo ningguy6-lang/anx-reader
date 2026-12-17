@@ -33,7 +33,6 @@ class AzureTtsProvider extends TtsServiceProvider {
         label: L10n.of(context).translateTip,
         type: ConfigItemType.tip,
         defaultValue: L10n.of(context).settingsNarrateAzureHelpText,
-        link: 'https://anx.anxcye.com/docs/tts/azure',
       ),
       ConfigItem(
         key: 'key',

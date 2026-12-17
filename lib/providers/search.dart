@@ -7,7 +7,13 @@ final searchRepositoryProvider = Provider<SearchRepository>((ref) {
   return const SearchRepository();
 });
 
-final searchQueryProvider = StateProvider.autoDispose<String>((ref) => '');
+class SearchQuery extends Notifier<String> {
+  @override
+  String build() => '';
+  void setQuery(String query) => state = query;
+}
+
+final searchQueryProvider = NotifierProvider.autoDispose<SearchQuery, String>(SearchQuery.new);
 
 final searchResultProvider =
     FutureProvider.autoDispose<SearchResultData>((ref) async {

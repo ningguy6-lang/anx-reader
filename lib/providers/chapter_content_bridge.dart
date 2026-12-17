@@ -17,5 +17,11 @@ class ChapterContentHandlers {
   final ChapterContentByHrefFetcher fetchChapterByHref;
 }
 
+class ChapterContentBridge extends Notifier<ChapterContentHandlers?> {
+  @override
+  ChapterContentHandlers? build() => null;
+  void attach(ChapterContentHandlers? handlers) => state = handlers;
+}
+
 final chapterContentBridgeProvider =
-    StateProvider<ChapterContentHandlers?>((ref) => null);
+    NotifierProvider<ChapterContentBridge, ChapterContentHandlers?>(ChapterContentBridge.new);

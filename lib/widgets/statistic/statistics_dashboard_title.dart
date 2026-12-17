@@ -12,7 +12,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:introduction_screen/introduction_screen.dart';
 
 // Provider to track current page index in IntroductionScreen
-final _currentPageIndexProvider = StateProvider<int>((ref) => 0);
+class _CurrentPageIndex extends Notifier<int> {
+  @override
+  int build() => 0;
+  void selectPage(int index) => state = index;
+}
+
+final _currentPageIndexProvider = NotifierProvider<_CurrentPageIndex, int>(_CurrentPageIndex.new);
 
 class StatisticsDashboardTitle extends ConsumerStatefulWidget {
   const StatisticsDashboardTitle({super.key});
@@ -109,7 +115,7 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
       // Schedule index correction for next frame
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          ref.read(_currentPageIndexProvider.notifier).state = validIndex;
+          ref.read(_currentPageIndexProvider.notifier).selectPage(validIndex);
         }
       });
     }
@@ -173,7 +179,7 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
                 // Navigator.pop(context);
               },
               onChange: (index) {
-                ref.read(_currentPageIndexProvider.notifier).state = index;
+                ref.read(_currentPageIndexProvider.notifier).selectPage(index);
               },
               showBackButton: false,
               showNextButton: false,

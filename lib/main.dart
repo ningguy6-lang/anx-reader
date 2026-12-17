@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:anx_reader/utils/platform_utils.dart';
+import 'package:anx_reader/utils/env_var.dart';
+import 'package:anx_reader/widgets/voice/voice_overlay.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/database.dart';
-import 'package:anx_reader/enums/sync_direction.dart';
-import 'package:anx_reader/enums/sync_trigger.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/window_info.dart';
 import 'package:anx_reader/page/home_page.dart';
@@ -19,7 +19,11 @@ import 'package:anx_reader/utils/error/common.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/window_position_validator.dart';
-import 'package:anx_reader/providers/sync.dart';
+import 'package:anx_reader/service/vault/session.dart';
+import 'package:anx_reader/providers/book_list.dart';
+import 'package:anx_reader/providers/book_notes.dart';
+import 'package:anx_reader/providers/bookmark.dart';
+import 'package:anx_reader/providers/statistic_data.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -100,16 +104,32 @@ class MyApp extends ConsumerStatefulWidget {
 class _MyAppState extends ConsumerState<MyApp>
     with WidgetsBindingObserver, WindowListener {
   static const Locale _englishFallbackLocale = Locale('en');
+  final _voiceObserver = VoiceRouteObserver();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     windowManager.addListener(this);
+    VaultSession.device.onSynced = () {
+      if (!mounted) return;
+      ref.invalidate(bookListProvider);
+      ref.invalidate(bookNotesControllerProvider);
+      ref.invalidate(bookmarkProvider);
+      ref.invalidate(statisticDataProvider);
+    };
+    VaultSession.device.onPaused = (message) {
+      final context = navigatorKey.currentContext;
+      if (context == null) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 8)),
+      );
+    };
   }
 
   @override
   void dispose() {
+    VaultSession.device.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -207,14 +227,8 @@ class _MyAppState extends ConsumerState<MyApp>
 
   @override
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
-      if (Prefs().webdavStatus) {
-        ref
-            .read(syncProvider.notifier)
-            .syncData(SyncDirection.both, ref, trigger: SyncTrigger.auto);
-      }
-    } else if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed) {
+      VaultSession.device.schedule();
       if (AnxPlatform.isIOS) {
         Server().start();
       }
@@ -242,9 +256,14 @@ class _MyAppState extends ConsumerState<MyApp>
             ),
             navigatorObservers: [
               FlutterSmartDialog.observer,
-              heroineController
+              heroineController,
+              if (EnvVar.enableAIFeature) _voiceObserver,
             ],
-            builder: FlutterSmartDialog.init(),
+            builder: FlutterSmartDialog.init(
+              builder: (context, child) => EnvVar.enableAIFeature
+                  ? VoiceOverlay(observer: _voiceObserver, child: child!)
+                  : child!,
+            ),
             navigatorKey: navigatorKey,
             locale: prefsNotifier.locale,
             localeListResolutionCallback: _resolveLocale,

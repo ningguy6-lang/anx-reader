@@ -8,6 +8,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/reading_info.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/page/settings_page/subpage/fonts.dart';
+import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
@@ -89,44 +90,6 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
         },
       );
     }
-
-    // Widget bionicReading() {
-    //   return StatefulBuilder(
-    //     builder: (context, setState) => ListTile(
-    //       contentPadding: EdgeInsets.zero,
-    //       title: Text(L10n.of(context).readingPageBionicReading,
-    //           style: Theme.of(context).textTheme.titleMedium),
-    //       subtitle: GestureDetector(
-    //         child: Text(
-    //           textAlign: TextAlign.start,
-    //           L10n.of(context).readingPageBionicReadingTips,
-    //           style: const TextStyle(
-    //             fontSize: 12,
-    //             color: Color(0xFF666666),
-    //             decoration: TextDecoration.underline,
-    //           ),
-    //         ),
-    //         onTap: () {
-    //           launchUrl(
-    //             Uri.parse('https://github.com/Anxcye/anx-reader/issues/49'),
-    //             mode: LaunchMode.externalApplication,
-    //           );
-    //         },
-    //       ),
-    //       trailing: Switch(
-    //         value: Prefs().readingRules.bionicReading,
-    //         onChanged: (value) {
-    //           setState(() {
-    //             Prefs().readingRules =
-    //                 Prefs().readingRules.copyWith(bionicReading: value);
-    //             epubPlayerKey.currentState?
-    //                 .changeReadingRules(Prefs().readingRules);
-    //           });
-    //         },
-    //       ),
-    //     ),
-    //   );
-    // }
 
     Widget columnCount() {
       return StatefulBuilder(
@@ -273,63 +236,28 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
     }
 
     Widget translationMode() {
-      return StatefulBuilder(
-        builder: (context, setState) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(L10n.of(context).translationMode,
-                style: Theme.of(context).textTheme.titleMedium),
-            if (!isReading)
-              Text(L10n.of(context).readingPageTranslationModeTip,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(color: Colors.grey)),
-            Row(
-              children: [
-                Expanded(
-                  child: AnxSegmentedButton<TranslationModeEnum>(
-                    enabled: isReading,
-                    segments: [
-                      SegmentButtonItem(
-                        label: L10n.of(context).readingPageOriginal,
-                        value: TranslationModeEnum.off,
-                        icon: const Icon(Icons.translate_outlined),
-                      ),
-                      SegmentButtonItem(
-                        label: L10n.of(context).translationOnly,
-                        value: TranslationModeEnum.translationOnly,
-                        icon: const Icon(Icons.g_translate),
-                      ),
-                      SegmentButtonItem(
-                        label: L10n.of(context).bilingual,
-                        value: TranslationModeEnum.bilingual,
-                        icon: const Icon(Icons.compare),
-                      ),
-                    ],
-                    selected: {
-                      epubPlayerKey.currentState != null
-                          ? Prefs().getBookTranslationMode(
-                              epubPlayerKey.currentState!.widget.book.id)
-                          : TranslationModeEnum.off
-                    },
-                    onSelectionChanged: (value) {
-                      setState(() {
-                        final currentBookId =
-                            epubPlayerKey.currentState!.widget.book.id;
-                        final newMode = value.first;
-
-                        Prefs().setBookTranslationMode(currentBookId, newMode);
-
-                        epubPlayerKey.currentState?.setTranslationMode(newMode);
-                      });
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ],
+      final player = epubPlayerKey.currentState;
+      final l = L10n.of(context);
+      if (!isReading || player == null) {
+        return ListTile(
+          enabled: false,
+          title: Text(l.readAlong),
+          subtitle: Text(l.readingPageTranslationModeTip),
+        );
+      }
+      return ListenableBuilder(
+        listenable: player.readingTranslation,
+        builder: (context, _) => ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.translate),
+          title: Text(l.readAlong),
+          subtitle: Text(switch (player.readingTranslation.display) {
+            TranslationModeEnum.bilingual => l.bilingual,
+            TranslationModeEnum.translationOnly => l.translationOnly,
+            _ => l.readingPageOriginal,
+          }),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: player.openReadingTranslation,
         ),
       );
     }
@@ -691,8 +619,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
       padding: const EdgeInsets.all(18.0),
       child: Column(
         children: [
-          downloadFonts(),
-          const Divider(height: 20),
+          if (EnvVar.enableOnlineFonts) ...[
+            downloadFonts(),
+            const Divider(height: 20),
+          ],
           writingMode(),
           translationMode(),
           columnCount(),
@@ -702,8 +632,6 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           codeHighlightTheme(),
           const Divider(height: 15),
           readingInfo(),
-          // const Divider(height: 8),
-          // bionicReading(),
         ],
       ),
     );

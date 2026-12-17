@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:anx_reader/service/vault/session.dart';
 import 'dart:io' as io;
 import 'package:anx_reader/enums/sync_direction.dart';
 import 'package:anx_reader/enums/sync_trigger.dart';
@@ -275,7 +276,7 @@ class Sync extends _$Sync {
   }) async {
     final client = _syncClient;
     if (client == null) {
-      AnxLog.info('No sync client configured');
+      if (trigger == SyncTrigger.auto) VaultSession.device.schedule();
       return;
     }
 
@@ -627,6 +628,7 @@ class Sync extends _$Sync {
   }
 
   Future<void> releaseBook(Book book) async {
+    if (_syncClient == null) return;
     final syncStatus = await ref.read(syncStatusProvider.future);
 
     Future<void> deleteLocalBook() async {

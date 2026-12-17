@@ -6,6 +6,7 @@ import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/models/book_notes_state.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/providers/book_notes.dart';
+import 'package:anx_reader/widgets/voice/recording.dart';
 import 'package:anx_reader/service/book.dart';
 import 'package:anx_reader/widgets/book_notes/book_note_tile.dart';
 import 'package:anx_reader/widgets/book_share/excerpt_share_service.dart';
@@ -490,6 +491,7 @@ class BookNotesList extends ConsumerWidget {
                       child: TextField(
                         controller: noteController,
                         decoration: InputDecoration(
+                          suffixIcon: DictationButton(controller: noteController),
                           border: const OutlineInputBorder(),
                           hintText: L10n.of(context).contextMenuAddNoteTips,
                         ),

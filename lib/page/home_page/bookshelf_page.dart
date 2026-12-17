@@ -1,40 +1,32 @@
 import 'dart:io';
-import 'dart:math';
+import 'dart:math' as math;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
-import 'package:anx_reader/enums/hint_key.dart';
-import 'package:anx_reader/enums/sort_field.dart';
-import 'package:anx_reader/enums/sort_order.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/book.dart';
-import 'package:anx_reader/models/tag.dart';
-import 'package:anx_reader/providers/book_list.dart';
-import 'package:anx_reader/providers/book_filters.dart';
-import 'package:anx_reader/providers/tags.dart';
-import 'package:anx_reader/service/book.dart';
+import 'package:anx_reader/models/shelf_tree.dart';
+import 'package:anx_reader/models/tb_group.dart';
 import 'package:anx_reader/page/search/search_page.dart';
+import 'package:anx_reader/providers/book_filters.dart';
+import 'package:anx_reader/providers/book_list.dart';
+import 'package:anx_reader/providers/tags.dart';
+import 'package:anx_reader/providers/tb_groups.dart';
+import 'package:anx_reader/service/book.dart';
 import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
-import 'package:anx_reader/utils/color/hash_color.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
-import 'package:anx_reader/utils/log/common.dart';
-import 'package:anx_reader/widgets/bookshelf/book_bottom_sheet.dart';
-import 'package:anx_reader/widgets/bookshelf/book_folder.dart';
+import 'package:anx_reader/utils/toast/common.dart';
+import 'package:anx_reader/widgets/bookshelf/folder_dialogs.dart';
+import 'package:anx_reader/widgets/bookshelf/shelf_filters.dart';
+import 'package:anx_reader/widgets/bookshelf/shelf_tiles.dart';
 import 'package:anx_reader/widgets/bookshelf/sync_button.dart';
-import 'package:anx_reader/widgets/common/container/filled_container.dart';
-import 'package:anx_reader/widgets/common/tag_chip.dart';
-import 'package:anx_reader/widgets/hint/hint_banner.dart';
-import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
-import 'package:anx_reader/widgets/tips/bookshelf_tips.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:anx_reader/utils/toast/common.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_reorderable_grid_view/widgets/custom_draggable.dart';
-import 'package:flutter_reorderable_grid_view/widgets/reorderable_builder.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:iconsx_plus/iconsx_plus.dart';
 import 'package:path/path.dart' as p;
+
+enum _Add { files, existing, folder }
 
 class BookshelfPage extends ConsumerStatefulWidget {
   const BookshelfPage({super.key, this.controller});
@@ -44,640 +36,682 @@ class BookshelfPage extends ConsumerStatefulWidget {
   ConsumerState<BookshelfPage> createState() => BookshelfPageState();
 }
 
-class BookshelfPageState extends ConsumerState<BookshelfPage>
-    with AutomaticKeepAliveClientMixin {
-  late final _scrollController = widget.controller ?? ScrollController();
-  final _gridViewKey = GlobalKey();
+class BookshelfPageState extends ConsumerState<BookshelfPage> {
+  static const _location = 'shelf-location';
+  int? _current;
   bool _dragging = false;
-  final GlobalKey _tagButtonKey = GlobalKey();
-  final TextEditingController _editTagController = TextEditingController();
+  Set<int>? _selected;
 
   @override
-  bool get wantKeepAlive => true;
-
-  @override
-  void dispose() {
-    _editTagController.dispose();
-    super.dispose();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _current ??=
+        PageStorage.maybeOf(context)?.readState(context, identifier: _location)
+            as int? ??
+        0;
   }
 
-  Future<File> _copyToTempFile({
-    required String sourcePath,
-    required String fileName,
-  }) async {
-    final tempDir = await getAnxTempDir();
-    final targetPath = p.join(tempDir.path, fileName);
-    final targetFile = File(targetPath);
-    if (await targetFile.exists()) {
-      await targetFile.delete();
+  void _open(int id) {
+    PageStorage.maybeOf(context)
+        ?.writeState(context, id, identifier: _location);
+    setState(() {
+      _current = id;
+      _selected = null;
+    });
+  }
+
+  void _back(ShelfTree tree, int id) {
+    if (_selected != null) {
+      setState(() => _selected = null);
+    } else if (id != 0) {
+      _open(tree.parentOf(id));
     }
-    return File(sourcePath).copy(targetPath);
   }
 
-  Future<void> _importBook() async {
-    FilePickerResult? result;
+  Future<File> _copyToTempFile(String sourcePath, String fileName) async {
+    // The importer deletes its input after use. Keep originals and same-name
+    // books from different folders separate even in a multi-file drop.
+    final tempDir = await (await getAnxTempDir()).createTemp('import-');
+    final target = p.join(tempDir.path, p.basename(fileName));
+    return File(sourcePath).copy(target);
+  }
+
+  Future<void> _importBook(int folder) async {
     try {
-      result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.platform.pickFiles(
         type: FileType.any,
         allowMultiple: true,
       );
-    } catch (e) {
+      if (result == null || !mounted) return;
+      final files = await Future.wait([
+        for (final file in result.files)
+          if (AnxPlatform.isAndroid)
+            Future.value(File(file.path!))
+          else
+            _copyToTempFile(file.path!, file.name),
+      ]);
       if (!mounted) return;
-      AnxToast.show(L10n.of(context).filePickerFailed(e.toString()));
-      return;
+      clearShelfFilters(ref);
+      importBookList(files, context, ref, folderId: folder);
+    } catch (error) {
+      if (mounted) {
+        AnxToast.show(L10n.of(context).filePickerFailed(error.toString()));
+      }
     }
-
-    if (result == null) {
-      return;
-    }
-
-    List<PlatformFile> files = result.files;
-    AnxLog.info('importBook files: ${files.toString()}');
-    List<File> fileList = [];
-    // FilePicker on Windows will return files with original path,
-    // but on Android it will return files with temporary path.
-    // So we need to save the files to the temp directory.
-    if (!AnxPlatform.isAndroid) {
-      fileList = await Future.wait(files.map((file) async {
-        return _copyToTempFile(sourcePath: file.path!, fileName: file.name);
-      }).toList());
-    } else {
-      fileList = files.map((file) => File(file.path!)).toList();
-    }
-
-    importBookList(fileList, context, ref);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    final statusFilter = ref.watch(readingStatusFilterNotifierProvider);
-    final selectedTags = ref.watch(tagSelectionProvider);
-    final tagsAsync = ref.watch(tagListProvider);
+  Future<void> _new(
+    ShelfTree tree,
+    int parent, {
+    Iterable<int> books = const [],
+  }) async {
+    final name = await askFolderName(context, tree, parent);
+    if (!mounted || name == null) return;
+    final id = await editShelf(
+      context,
+      ref,
+      (dao) => dao.create(parent, name, books: books),
+    );
+    if (!mounted || id == null) return;
+    clearShelfFilters(ref);
+    _open(id);
+  }
 
-    Widget buildFilterBar() {
-      final statusChips = [
-        _StatusChip(
-          label: L10n.of(context).bookshelfFilterFinished,
-          selected: statusFilter == ReadingStatusFilter.finished,
-          onTap: () {
-            ref
-                .read(readingStatusFilterNotifierProvider.notifier)
-                .toggle(ReadingStatusFilter.finished);
-            ref.read(bookListProvider.notifier).refresh();
-          },
-        ),
-        _StatusChip(
-          label: L10n.of(context).bookshelfFilterReading,
-          selected: statusFilter == ReadingStatusFilter.reading,
-          onTap: () {
-            ref
-                .read(readingStatusFilterNotifierProvider.notifier)
-                .toggle(ReadingStatusFilter.reading);
-            ref.read(bookListProvider.notifier).refresh();
-          },
-        ),
-        _StatusChip(
-          label: L10n.of(context).bookshelfFilterNotStarted,
-          selected: statusFilter == ReadingStatusFilter.notStarted,
-          onTap: () {
-            ref
-                .read(readingStatusFilterNotifierProvider.notifier)
-                .toggle(ReadingStatusFilter.notStarted);
-            ref.read(bookListProvider.notifier).refresh();
-          },
-        ),
-      ];
+  Future<void> _moveBooks(Iterable<int> ids, int folder) async {
+    final ok = await editShelf(context, ref, (dao) async {
+      await dao.moveBooks(ids, folder);
+      return true;
+    });
+    if (mounted && ok == true) setState(() => _selected = null);
+  }
 
-      Future<void> showTagEditDialog(Tag tag) async {
-        await TagChip.showEditDialog(
+  Future<void> _moveSelection(ShelfTree tree, int current, Set<int> ids) async {
+    final target = await pickShelfFolder(context, tree, current, moving: true);
+    if (!mounted || target == null) return;
+    await _moveBooks(ids, target);
+  }
+
+  Future<void> _addExisting(
+    ShelfTree tree,
+    List<Book> books,
+    int current,
+  ) async {
+    final ids = await pickShelfBooks(context, tree, books, current);
+    if (!mounted || ids == null) return;
+    await _moveBooks(ids, current);
+  }
+
+  Future<void> _folderAction(
+    ShelfTree tree,
+    TbGroup folder,
+    FolderAction action,
+  ) async {
+    final l = L10n.of(context);
+    final id = folder.id;
+    switch (action) {
+      case FolderAction.rename:
+        final name = await askFolderName(
+          context,
+          tree,
+          tree.parentOf(id),
+          rename: id,
+        );
+        if (!mounted || name == null) return;
+        await editShelf(context, ref, (dao) => dao.rename(id, name));
+      case FolderAction.move:
+        final target = await pickShelfFolder(
+          context,
+          tree,
+          tree.parentOf(id),
+          moving: true,
+          exclude: id,
+        );
+        if (!mounted || target == null) return;
+        await editShelf(context, ref, (dao) => dao.move(id, target));
+      case FolderAction.dissolve:
+        final yes = await showDialog<bool>(
           context: context,
-          initialName: tag.name,
-          initialColor: tag.color ?? hashColor(tag.name),
-          onRename: (newName) async {
-            await ref
-                .read(tagListProvider.notifier)
-                .updateTag(tag.id, newName: newName);
-            ref.read(bookListProvider.notifier).refresh();
-          },
-          onColorChange: (color) async {
-            await ref
-                .read(tagListProvider.notifier)
-                .updateTag(tag.id, color: color);
-            ref.read(bookListProvider.notifier).refresh();
-          },
-          onDelete: () async {
-            await ref.read(tagListProvider.notifier).deleteTag(tag.id);
-            if (selectedTags.contains(tag.id)) {
-              ref.read(tagSelectionProvider.notifier).toggle(tag.id);
-            }
-            ref.read(bookListProvider.notifier).refresh();
-          },
-        );
-      }
-
-      Future<void> showTagMenu() async {
-        final tags = tagsAsync.when(
-          data: (value) => value,
-          loading: () => const <Tag>[],
-          error: (_, __) => const <Tag>[],
-        );
-
-        if (!context.mounted) return;
-
-        final renderBox =
-            _tagButtonKey.currentContext?.findRenderObject() as RenderBox?;
-        final overlay =
-            Overlay.of(context).context.findRenderObject() as RenderBox?;
-        if (renderBox == null || overlay == null) return;
-
-        final position = RelativeRect.fromRect(
-          Rect.fromPoints(
-            renderBox.localToGlobal(Offset.zero, ancestor: overlay),
-            renderBox.localToGlobal(
-              renderBox.size.bottomRight(Offset.zero),
-              ancestor: overlay,
+          builder: (context) => AlertDialog(
+            title: Text(
+              '${l.commonDissolve} “${folder.name}”',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
+            content: Text(l.shelfDissolveMessage),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(l.commonCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(l.commonDissolve),
+              ),
+            ],
           ),
-          Offset.zero & overlay.size,
         );
+        if (!mounted || yes != true) return;
+        await editShelf(context, ref, (dao) => dao.dissolve(id));
+    }
+  }
 
-        final liveSelected = {...selectedTags};
-
-        final boxMaxWidth = max(MediaQuery.of(context).size.width * 0.8, 500.0);
-
-        await showMenu<int>(
-          color: Colors.transparent,
-          shadowColor: Colors.transparent,
-          context: context,
-          position: position,
-          constraints: BoxConstraints(maxHeight: 360, maxWidth: boxMaxWidth),
-          items: [
-            PopupMenuItem<int>(
-              enabled: false,
-              padding: EdgeInsets.zero,
+  Widget _toolbar(
+    ShelfTree tree,
+    int current,
+    List<Book> books,
+    bool filtered,
+  ) {
+    final l = L10n.of(context);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final actions = {
+      _Add.files: (Icons.file_upload_outlined, l.shelfImport),
+      if (current != 0 && books.length > tree.booksIn(current).length)
+        _Add.existing: (Icons.drive_file_move_outlined, l.shelfAddExisting),
+      _Add.folder: (Icons.create_new_folder_outlined, l.shelfNewFolder),
+    };
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 370;
+        return Row(
+          children: [
+            if (narrow)
+              IconButton(
+                key: const ValueKey('shelf-folders'),
+                icon: const Icon(Icons.folder_open_rounded),
+                tooltip: l.shelfFolders,
+                onPressed: () => _browse(tree, current),
+              )
+            else
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * 0.35,
+                ),
+                child: FilledButton.tonal(
+                  key: const ValueKey('shelf-folders'),
+                  onPressed: () => _browse(tree, current),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 8, 0),
+                    minimumSize: const Size(48, 40),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.folder_open_rounded, size: 20),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          l.shelfFolders,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const Icon(Icons.expand_more, size: 18),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(width: 8),
+            Expanded(
               child: Align(
-                alignment: Alignment.topRight,
-                child: FilledContainer(
-                  constraints:
-                      BoxConstraints(maxHeight: 340, maxWidth: boxMaxWidth),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                  child: StatefulBuilder(
-                    builder: (context, setStateMenu) {
-                      return SingleChildScrollView(
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
+                alignment: AlignmentDirectional.centerStart,
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: Material(
+                    color: colors.surfaceContainerHigh.withAlpha(180),
+                    borderRadius: BorderRadius.circular(22),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const SearchPage()),
+                      ),
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Row(
                           children: [
-                            if (tags.isEmpty)
-                              Text(
-                                L10n.of(context).tagsEmptyHint,
-                                style: Theme.of(context).textTheme.bodyMedium,
+                            Icon(
+                              Icons.search,
+                              color: colors.onSurfaceVariant,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                narrow
+                                    ? l.contextMenuSearch
+                                    : l.searchBooksOrNotes,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
                               ),
-                            // "No tag" virtual option - only show when there are tags
-                            if (tags.isNotEmpty)
-                              TagChip(
-                                label: L10n.of(context).noTagFilter,
-                                color: Colors.grey,
-                                selected: liveSelected.contains(kNoTagFilterId),
-                                onTap: () {
-                                  setStateMenu(() {
-                                    if (liveSelected.contains(kNoTagFilterId)) {
-                                      liveSelected.remove(kNoTagFilterId);
-                                    } else {
-                                      // Mutual exclusion: clear other tags when selecting "no tag"
-                                      liveSelected.clear();
-                                      liveSelected.add(kNoTagFilterId);
-                                    }
-                                  });
-                                  ref
-                                      .read(tagSelectionProvider.notifier)
-                                      .toggle(kNoTagFilterId);
-                                  ref.read(bookListProvider.notifier).refresh();
-                                },
-                                dense: false,
-                              ),
-                            for (final tag in tags)
-                              TagChip(
-                                label: tag.name,
-                                color: tag.color,
-                                selected: liveSelected.contains(tag.id),
-                                onTap: () {
-                                  setStateMenu(() {
-                                    if (liveSelected.contains(tag.id)) {
-                                      liveSelected.remove(tag.id);
-                                    } else {
-                                      // Mutual exclusion: clear "no tag" when selecting a regular tag
-                                      liveSelected.remove(kNoTagFilterId);
-                                      liveSelected.add(tag.id);
-                                    }
-                                  });
-                                  ref
-                                      .read(tagSelectionProvider.notifier)
-                                      .toggle(tag.id);
-                                  ref.read(bookListProvider.notifier).refresh();
-                                },
-                                onLongPress: () {
-                                  Navigator.of(context).pop();
-                                  Future.microtask(
-                                      () => showTagEditDialog(tag));
-                                },
-                                dense: false,
-                              ),
+                            ),
                           ],
                         ),
-                      );
-                    },
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ],
-        );
-      }
-
-      final selectedTagWidgets = tagsAsync.when(
-        data: (tags) {
-          final tagMap = {for (final t in tags) t.id: t};
-          final List<Widget> chips = [];
-
-          // Display "no tag" chip
-          if (selectedTags.contains(kNoTagFilterId)) {
-            chips.add(Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: TagChip(
-                label: L10n.of(context).noTagFilter,
-                color: Colors.grey,
-                selected: true,
-                onTap: () {
-                  ref
-                      .read(tagSelectionProvider.notifier)
-                      .toggle(kNoTagFilterId);
-                  ref.read(bookListProvider.notifier).refresh();
-                },
-                dense: true,
-              ),
-            ));
-          }
-
-          // Display regular tag chips
-          chips.addAll(selectedTags
-              .where((id) => id != kNoTagFilterId)
-              .map((id) => tagMap[id])
-              .whereType<Tag>()
-              .map((tag) => Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: TagChip(
-                      label: tag.name,
-                      color: tag.color,
-                      selected: true,
-                      onTap: () {
-                        ref.read(tagSelectionProvider.notifier).toggle(tag.id);
-                        ref.read(bookListProvider.notifier).refresh();
-                      },
-                      dense: true,
-                    ),
-                  )));
-
-          return Row(children: chips);
-        },
-        loading: () => const SizedBox.shrink(),
-        error: (_, __) => const SizedBox.shrink(),
-      );
-
-      return Container(
-        height: 40,
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 5),
-        child: Row(
-          children: [
-            const SizedBox(width: 8),
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    ...statusChips,
-                    selectedTagWidgets,
-                  ],
-                ),
-              ),
-            ),
+            const SyncButton(),
             IconButton(
-              key: _tagButtonKey,
-              icon: const Icon(EvaIcons.pricetags_outline, size: 22),
-              tooltip: L10n.of(context).bookshelfFilterTagsTooltip,
-              onPressed: showTagMenu,
+              key: const ValueKey('shelf-filter'),
+              icon: Badge(
+                isLabelVisible: filtered,
+                child: const Icon(Icons.tune_rounded),
+              ),
+              tooltip: l.shelfFilters,
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => const ShelfFilters(),
+              ),
             ),
-          ],
-        ),
-      );
-    }
-
-    void handleBottomSheet(BuildContext context, Book book) {
-      showBottomSheet(
-        context: context,
-        builder: (context) => BookBottomSheet(book: book),
-      );
-    }
-
-    List<int> lockedIndices = [];
-
-    Widget buildBookshelfBody = ref.watch(bookListProvider).when(
-          data: (books) {
-            for (int i = 0; i < books.length; i++) {
-              // folder can't be dragged
-              if (books[i].length != 1) {
-                lockedIndices.add(i);
-              }
-            }
-            return books.isEmpty
-                ? const Center(child: BookshelfTips())
-                : ReorderableBuilder(
-                    // lock all index of books
-                    lockedIndices: lockedIndices,
-                    enableDraggable: true,
-                    longPressDelay: const Duration(milliseconds: 300),
-                    onReorder: (ReorderedListFunction reorderedListFunction) {},
-                    scrollController: _scrollController,
-                    onDragStarted: (index) {
-                      if (books[index].length == 1) {
-                        handleBottomSheet(context, books[index].first);
-                        // add other books to lockedIndices
-                        for (int i = 0; i < books.length; i++) {
-                          if (i != index) {
-                            lockedIndices.add(i);
-                          }
-                        }
-                      }
-                    },
-                    onDragEnd: (index) {
-                      // remove all books from lockedIndices
-                      lockedIndices = [];
-                      for (int i = 0; i < books.length; i++) {
-                        if (books[i].length != 1) {
-                          lockedIndices.add(i);
-                        }
-                      }
-                      setState(() {});
-                    },
-                    children: [
-                      ...books.map(
-                        (book) {
-                          final topLevelKey = ValueKey<String>(
-                            book.first.id.toString(),
-                          );
-                          return book.length == 1
-                              ? CustomDraggable(
-                                  key: topLevelKey,
-                                  data: book.first,
-                                  child: BookFolder(books: book),
-                                )
-                              : BookFolder(
-                                  key: topLevelKey,
-                                  books: book,
-                                );
-                        },
-                      ),
-                    ],
-                    builder: (children) {
-                      return LayoutBuilder(builder: (context, constraints) {
-                        return Column(
-                          children: [
-                            HintBanner(
-                                icon: const Icon(Icons.copy),
-                                hintKey: HintKey.dragAndDropToCreateFolder,
-                                margin: EdgeInsets.fromLTRB(20, 0, 20, 5),
-                                child: Text(L10n.of(context)
-                                    .dragAndDropToCreateFolderHint)),
-                            Expanded(
-                              child: GridView(
-                                key: _gridViewKey,
-                                controller: _scrollController,
-                                padding:
-                                    const EdgeInsets.fromLTRB(20, 12, 20, 80),
-                                gridDelegate:
-                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: constraints.maxWidth ~/
-                                      Prefs().bookCoverWidth,
-                                  childAspectRatio: 1 / 2.1,
-                                  mainAxisSpacing: 30,
-                                  crossAxisSpacing: 20,
-                                ),
-                                children: children,
-                              ),
-                            ),
-                          ],
-                        );
-                      });
-                    });
-          },
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, stack) => Center(child: Text(error.toString())),
-        );
-
-    Widget body = Column(
-      children: [
-        buildFilterBar(),
-        Expanded(
-          child: DropTarget(
-            onDragDone: (detail) async {
-              List<File> files = [];
-              for (var file in detail.files) {
-                files.add(await _copyToTempFile(
-                  sourcePath: file.path,
-                  fileName: file.name,
-                ));
-              }
-              importBookList(files, context, ref);
-              setState(() {
-                _dragging = false;
-              });
-            },
-            onDragEntered: (detail) {
-              setState(() {
-                _dragging = true;
-              });
-            },
-            onDragExited: (detail) {
-              setState(() {
-                _dragging = false;
-              });
-            },
-            child: Stack(
-              children: [
-                buildBookshelfBody,
-                if (_dragging)
-                  Container(
-                    color: Theme.of(context).colorScheme.surface.withAlpha(90),
-                    child: Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            EvaIcons.arrowhead_down_outline,
-                            size: 48,
-                            color: Theme.of(context).colorScheme.onSurface,
-                          ),
-                          Text(
-                            L10n.of(context).bookshelfDragging,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ],
-                      ),
+            PopupMenuButton<_Add>(
+              key: const ValueKey('shelf-add'),
+              tooltip: l.shelfImport,
+              icon: const Icon(Icons.add_rounded),
+              itemBuilder: (context) => [
+                for (final item in actions.entries)
+                  PopupMenuItem(
+                    value: item.key,
+                    child: Row(
+                      children: [
+                        Icon(item.value.$1, size: 21),
+                        const SizedBox(width: 12),
+                        Flexible(child: Text(item.value.$2)),
+                      ],
                     ),
                   ),
               ],
+              onSelected: (action) {
+                switch (action) {
+                  case _Add.files:
+                    _importBook(current);
+                  case _Add.existing:
+                    _addExisting(tree, books, current);
+                  case _Add.folder:
+                    _new(tree, current);
+                }
+              },
             ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _browse(ShelfTree tree, int current) async {
+    final id = await pickShelfFolder(context, tree, current);
+    if (!mounted || id == null) return;
+    if (tree[id] == null && id != 0) clearShelfFilters(ref);
+    _open(id);
+  }
+
+  Widget _selectionBar(ShelfTree tree, int id, List<Book> books) {
+    final l = L10n.of(context);
+    final ids = books.map((b) => b.id).toSet();
+    final selected = _selected!.intersection(ids);
+    final all = selected.length == ids.length;
+    return Row(
+      children: [
+        IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: l.commonCancel,
+          onPressed: () => setState(() => _selected = null),
+        ),
+        IconButton(
+          icon: Icon(all ? Icons.deselect : Icons.select_all),
+          tooltip: all
+              ? l.commonReset
+              : MaterialLocalizations.of(context).selectAllButtonLabel,
+          onPressed: () => setState(() => _selected = all ? {} : ids),
+        ),
+        Expanded(
+          child: Text(
+            l.importNBooksSelected(selected.length),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
+        IconButton(
+          icon: const Icon(Icons.create_new_folder_outlined),
+          tooltip: l.shelfNewFolder,
+          onPressed: selected.isEmpty
+              ? null
+              : () => _new(tree, id, books: selected),
+        ),
+        FilledButton(
+          key: const ValueKey('move-selection'),
+          onPressed: selected.isEmpty
+              ? null
+              : () => _moveSelection(tree, id, selected),
+          child: Text(l.shelfMove),
+        ),
       ],
     );
+  }
 
-    PreferredSizeWidget appBar = AppBar(
-      forceMaterialTransparency: true,
-      title: Container(
-          height: 34,
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: InkWell(
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const SearchPage(),
-                ),
-              );
-            },
-            child: FilledContainer(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              color: Theme.of(context).colorScheme.surface.withAlpha(80),
-              child: Row(
-                children: [
-                  const Icon(Icons.search, color: Colors.grey),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(L10n.of(context).searchBooksOrNotes,
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodyMedium
-                            ?.copyWith(color: Theme.of(context).hintColor),
-                        overflow: TextOverflow.ellipsis),
-                  )
-                ],
+  Widget _locationBar(ShelfTree tree, int id, List<Book> books, bool filtered) {
+    final l = L10n.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Row(
+          children: [
+            Expanded(
+              child: ShelfBreadcrumb(
+                tree: tree,
+                current: id,
+                open: _open,
+                moveBook: (book, target) => _moveBooks([book.id], target),
               ),
             ),
-          )),
-      actions: [
-        const SyncButton(),
-        IconButton(
-          icon: const Icon(Icons.add),
-          onPressed: _importBook,
-        ),
-        IconButton(
-            icon: const Icon(Icons.sort),
-            onPressed: () {
-              showMenu(
-                context: context,
-                position: RelativeRect.fromLTRB(
-                  MediaQuery.of(context).size.width,
-                  MediaQuery.of(context).padding.top + kToolbarHeight,
-                  0.0,
-                  0.0,
-                ),
-                items: [
-                  for (var sortField in SortFieldEnum.values)
-                    PopupMenuItem(
-                        child: Text(
-                          sortField.getL10n(context),
-                          style: TextStyle(
-                            color: sortField == Prefs().sortField
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(context).colorScheme.onSurface,
-                          ),
-                        ),
-                        onTap: () {
-                          Prefs().sortField = sortField;
-                          ref.read(bookListProvider.notifier).refresh();
-                        }),
-                  PopupMenuItem(
-                    enabled: false,
-                    child: StatefulBuilder(builder: (_, setState) {
-                      return Row(
-                        children: [
-                          Expanded(
-                            child: AnxSegmentedButton<SortOrderEnum>(
-                              onSelectionChanged: (value) {
-                                Prefs().sortOrder = value.first;
-                                ref.read(bookListProvider.notifier).refresh();
-                                setState(() {});
-                              },
-                              segments: SortOrderEnum.values
-                                  .map(
-                                    (e) => SegmentButtonItem(
-                                      value: e,
-                                      label: e.getL10n(
-                                          navigatorKey.currentContext!),
-                                    ),
-                                  )
-                                  .toList(),
-                              selected: {Prefs().sortOrder},
-                            ),
-                          ),
-                        ],
-                      );
-                    }),
-                  )
-                ],
-              );
-            }),
-      ],
+            if (filtered)
+              IconButton(
+                key: const ValueKey('clear-filters'),
+                tooltip: l.commonReset,
+                onPressed: () => clearShelfFilters(ref),
+                icon: const Icon(Icons.filter_alt_off_outlined),
+              ),
+            if (constraints.maxWidth > 520)
+              TextButton.icon(
+                key: const ValueKey('new-folder'),
+                icon: const Icon(Icons.create_new_folder_outlined, size: 20),
+                label: Text(l.shelfNewFolder),
+                onPressed: () => _new(tree, id),
+              )
+            else
+              IconButton(
+                key: const ValueKey('new-folder'),
+                icon: const Icon(Icons.create_new_folder_outlined),
+                tooltip: l.shelfNewFolder,
+                onPressed: () => _new(tree, id),
+              ),
+            if (books.isNotEmpty)
+              IconButton(
+                key: const ValueKey('select-books'),
+                tooltip: l.shelfSelect,
+                icon: const Icon(Icons.checklist_rounded),
+                onPressed: () => setState(() => _selected = {}),
+              ),
+          ],
+        );
+      },
     );
+  }
 
-    return Container(
-        decoration: Prefs().eInkMode
-            ? null
-            : BoxDecoration(
-                gradient: RadialGradient(
-                  tileMode: TileMode.clamp,
-                  center: Alignment.topRight,
-                  radius: 1,
-                  colors: [
-                    Theme.of(context).colorScheme.primary.withAlpha(5),
-                    Theme.of(context).scaffoldBackgroundColor,
-                  ],
+  Widget _empty(ShelfTree tree, List<Book> books, int id, bool filtered) {
+    final l = L10n.of(context);
+    final theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 72),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              filtered
+                  ? Icons.search_off
+                  : id == 0
+                  ? Icons.auto_stories_outlined
+                  : Icons.folder_open_rounded,
+              size: 48,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(height: 14),
+            Text(
+              filtered
+                  ? l.shelfNoMatches
+                  : id == 0
+                  ? l.bookshelfTips_1
+                  : l.shelfEmpty,
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 14),
+            if (filtered)
+              TextButton(
+                onPressed: () => clearShelfFilters(ref),
+                child: Text(l.commonReset),
+              )
+            else
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 10,
+                runSpacing: 4,
+                children: [
+                  if (books.isNotEmpty)
+                    FilledButton.icon(
+                      icon: const Icon(Icons.drive_file_move_outlined),
+                      onPressed: () => _addExisting(tree, books, id),
+                      label: Text(l.shelfAddExisting),
+                    ),
+                  FilledButton.tonalIcon(
+                    icon: const Icon(Icons.file_upload_outlined),
+                    onPressed: () => _importBook(id),
+                    label: Text(l.shelfImport),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _grid(ShelfTree tree, List<Book> books, int id, bool filtered) {
+    final folders = tree
+        .childrenOf(id)
+        .where((f) => !filtered || tree.countIn(f.id) > 0)
+        .toList();
+    final local = tree.booksIn(id);
+    if (folders.isEmpty && local.isEmpty) {
+      return _empty(tree, books, id, filtered);
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final text = MediaQuery.textScalerOf(context);
+        final inset = constraints.maxWidth >= 540 ? 20.0 : 14.0;
+        final available = constraints.maxWidth - inset * 2;
+        final columns = math.max(
+          1,
+          (available + 12) ~/ (text.scale(182).clamp(180, 320) + 12),
+        );
+        final spacing = constraints.maxWidth < 450 ? 14.0 : 20.0;
+        final bookColumns = math.max(
+          1,
+          (available + spacing) ~/ Prefs().bookCoverWidth.clamp(80, 260),
+        );
+        final width = (available - (bookColumns - 1) * spacing) / bookColumns;
+        return CustomScrollView(
+          key: PageStorageKey('shelf-$id'),
+          controller: widget.controller,
+          slivers: [
+            if (folders.isNotEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(inset, 6, inset, 6),
+                sliver: SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    mainAxisExtent: 30 + text.scale(40),
+                    crossAxisSpacing: 12,
+                    mainAxisSpacing: 12,
+                  ),
+                  itemCount: folders.length,
+                  itemBuilder: (context, index) {
+                    final folder = folders[index];
+                    return ShelfFolderTile(
+                      key: ValueKey('folder-${folder.id}'),
+                      folder: folder,
+                      count: tree.countIn(folder.id),
+                      open: () => _open(folder.id),
+                      onAction: (action) => _folderAction(tree, folder, action),
+                      onDrop: (book) => _moveBooks([book.id], folder.id),
+                    );
+                  },
                 ),
               ),
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: appBar,
-          body: body,
-        ));
+            if (local.isNotEmpty && folders.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(inset, 16, inset, 4),
+                  child: Text(
+                    L10n.of(context).books,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+              ),
+            if (local.isNotEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(inset, 10, inset, 0),
+                sliver: SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: bookColumns,
+                    mainAxisExtent: width * 1.52 + text.scale(58) + 5,
+                    mainAxisSpacing: 18,
+                    crossAxisSpacing: spacing,
+                  ),
+                  itemCount: local.length,
+                  itemBuilder: (context, index) {
+                    final book = local[index];
+                    return ShelfBookTile(
+                      key: ValueKey('book-${book.id}'),
+                      book: book,
+                      selection: _selected?.contains(book.id),
+                      onSelect: () => setState(() {
+                        if (!_selected!.remove(book.id)) {
+                          _selected!.add(book.id);
+                        }
+                      }),
+                      onPair: (other) =>
+                          _new(tree, id, books: [book.id, other.id]),
+                    );
+                  },
+                ),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 100)),
+          ],
+        );
+      },
+    );
   }
-}
-
-class _StatusChip extends StatelessWidget {
-  const _StatusChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: FilterChip(
-        labelPadding: const EdgeInsets.all(0),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        label: Text(label),
-        selected: selected,
-        onSelected: (_) => onTap(),
-        backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
-        checkmarkColor: Theme.of(context).colorScheme.primary,
+    final folders = ref.watch(groupDaoProvider);
+    final library = ref.watch(bookListProvider);
+    final groups = folders.value;
+    final books = library.value;
+    if (groups == null || books == null) {
+      if (folders.hasError || library.hasError) {
+        return Center(
+          child: TextButton.icon(
+            onPressed: () {
+              ref.invalidate(groupDaoProvider);
+              ref.invalidate(bookListProvider);
+            },
+            icon: const Icon(Icons.refresh),
+            label: Text(L10n.of(context).commonRetry),
+          ),
+        );
+      }
+      return const Center(child: CircularProgressIndicator());
+    }
+    final filtered =
+        ref.watch(readingStatusFilterProvider) != ReadingStatusFilter.none ||
+        ref.watch(tagSelectionProvider).isNotEmpty;
+    final tree = ShelfTree(groups, books);
+    final id = tree.resolve(_current);
+    final selecting = _selected != null;
+    final colors = Theme.of(context).colorScheme;
+    final handleBack = id != 0 || selecting;
+    return PopScope(
+      canPop: !handleBack,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && handleBack) _back(tree, id);
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          if (handleBack)
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                _back(tree, id),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            backgroundColor: colors.surface,
+            body: SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 8, 2),
+                    child: SizedBox(
+                      height: 50,
+                      child: selecting
+                          ? _selectionBar(tree, id, tree.booksIn(id))
+                          : _toolbar(tree, id, books, filtered),
+                    ),
+                  ),
+                  if (!selecting)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: _locationBar(tree, id, tree.booksIn(id), filtered),
+                    ),
+                  Expanded(
+                    child: DropTarget(
+                      onDragDone: (detail) async {
+                        setState(() => _dragging = false);
+                        try {
+                          final files = await Future.wait([
+                            for (final file in detail.files)
+                              _copyToTempFile(file.path, file.name),
+                          ]);
+                          if (!mounted) return;
+                          clearShelfFilters(ref);
+                          importBookList(
+                            files,
+                            this.context,
+                            ref,
+                            folderId: id,
+                          );
+                        } catch (error) {
+                          if (mounted) {
+                            AnxToast.show(
+                              L10n.of(this.context)
+                                  .filePickerFailed(error.toString()),
+                            );
+                          }
+                        }
+                      },
+                      onDragEntered: (_) => setState(() => _dragging = true),
+                      onDragExited: (_) => setState(() => _dragging = false),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _grid(tree, books, id, filtered),
+                          if (_dragging)
+                            ColoredBox(
+                              color: colors.surface.withAlpha(220),
+                              child: Center(
+                                child: Text(
+                                  L10n.of(context).bookshelfDragging,
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

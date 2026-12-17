@@ -40,12 +40,8 @@ class SyncClientFactory {
 
   /// Initialize the current client based on user preferences
   static void initializeCurrentClient() {
-    final protocol = getCurrentSyncProtocol();
-    final config = getConfigForProtocol(protocol);
-
-    if (config.isNotEmpty) {
-      _currentClient = createClient(protocol, config);
-    }
+    // Never hydrate the legacy client, even with an old enabled preference.
+    _currentClient = null;
   }
 
   /// Get the currently selected sync protocol from preferences
@@ -55,26 +51,6 @@ class SyncClientFactory {
       (p) => p.name == protocolName,
       orElse: () => SyncProtocol.webdav,
     );
-  }
-
-  /// Get configuration for a specific protocol
-  static Map<String, dynamic> getConfigForProtocol(SyncProtocol protocol) {
-    return Prefs().getSyncInfo(protocol);
-  }
-
-  /// Update the current client configuration
-  static void updateCurrentClientConfig(Map<String, dynamic> newConfig) {
-    _currentClient?.updateConfig(newConfig);
-
-    // Save to preferences
-    final protocol = getCurrentSyncProtocol();
-    saveConfigForProtocol(protocol, newConfig);
-  }
-
-  /// Save configuration for a specific protocol
-  static void saveConfigForProtocol(
-      SyncProtocol protocol, Map<String, dynamic> config) {
-    Prefs().setSyncInfo(protocol, config);
   }
 
   /// Switch to a different sync protocol

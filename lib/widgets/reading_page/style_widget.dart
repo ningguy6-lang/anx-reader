@@ -8,6 +8,7 @@ import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/page/settings_page/subpage/fonts.dart';
 import 'package:anx_reader/service/book_player/book_player_server.dart';
 import 'package:anx_reader/service/font.dart';
+import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/font_parser.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
@@ -67,7 +68,13 @@ class StyleWidgetState extends State<StyleWidget> {
       child: Column(
         children: [
           widgetTitle(L10n.of(context).readingPageStyle, ReadingSettings.theme),
-          sliders(),
+          ListenableBuilder(
+            listenable: Prefs(),
+            builder: (context, _) {
+              bookStyle = Prefs().bookStyle;
+              return sliders();
+            },
+          ),
           const SizedBox(height: 10),
           fontAndPageTurn(),
           const Divider(),
@@ -95,11 +102,12 @@ class StyleWidgetState extends State<StyleWidget> {
   List<FontModel> fonts() {
     Directory fontDir = getFontDir();
     List<FontModel> fontList = [
-      FontModel(
-        label: L10n.of(context).downloadFonts,
-        name: 'download',
-        path: 'download',
-      ),
+      if (EnvVar.enableOnlineFonts)
+        FontModel(
+          label: L10n.of(context).downloadFonts,
+          name: 'download',
+          path: 'download',
+        ),
       FontModel(
         label: L10n.of(context).addNewFont,
         name: 'newFont',

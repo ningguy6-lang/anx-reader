@@ -57,7 +57,7 @@ jobs:
         run: flutter gen-l10n
 
       - name: Generate code
-        run: dart run build_runner build --delete-conflicting-outputs
+        run: dart run build_runner build
 
       - name: Run analyzer
         run: flutter analyze --no-fatal-infos --no-fatal-warnings

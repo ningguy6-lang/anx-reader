@@ -80,13 +80,8 @@ String _metadataValue(String? value, String fallback) {
   return value;
 }
 
-String _archiveText(ArchiveFile file) {
-  final content = file.content;
-  if (content is String) {
-    return content;
-  }
-  return utf8.decode(content as List<int>, allowMalformed: true);
-}
+String _archiveText(ArchiveFile file) =>
+    utf8.decode(file.content, allowMalformed: true);
 
 String? _findEpubCoverDataUri(
   Archive archive,
@@ -131,6 +126,6 @@ String? _findEpubCoverDataUri(
   }
 
   final mediaType = coverItem?.attributes['media-type'] ?? 'image/jpeg';
-  final bytes = coverFile.content as List<int>;
+  final bytes = coverFile.content;
   return 'data:$mediaType;base64,${base64Encode(bytes)}';
 }

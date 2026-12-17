@@ -8,12 +8,14 @@ list(APPEND FLUTTER_PLUGIN_LIST
   connectivity_plus
   desktop_drop
   flutter_inappwebview_windows
+  flutter_secure_storage_windows
   flutter_tts
   permission_handler_windows
+  record_windows
   screen_retriever_windows
-  share_plus
   sqlite3_flutter_libs
   url_launcher_windows
+  share_plus
   window_manager
 )
 

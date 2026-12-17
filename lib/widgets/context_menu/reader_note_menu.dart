@@ -3,6 +3,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/widgets/common/axis_flex.dart';
+import 'package:anx_reader/widgets/voice/recording.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
 
@@ -176,6 +177,13 @@ class ReaderNoteMenuState extends State<ReaderNoteMenu> {
                           },
                         ),
                       ),
+                    ),
+                    DictationButton(
+                      controller: textFieldController,
+                      onChanged: (_) {
+                        setState(() => showSaveButton = true);
+                        _notifySizeChange();
+                      },
                     ),
                     if (showSaveButton)
                       IconButton(

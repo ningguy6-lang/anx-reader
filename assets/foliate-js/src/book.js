@@ -133,6 +133,21 @@ const buildRangeContextText = (range) => {
 
   contextText = _collapseWhitespace(contextText);
 
+  // Selecting an entire paragraph otherwise repeats the selection verbatim.
+  if (contextText === _collapseWhitespace(selectionText)) {
+    const block = node => (node.nodeType === 1 ? node : node.parentElement)
+      ?.closest('p,li,blockquote,h1,h2,h3,pre,td')
+    const before = block(startNode)?.previousElementSibling
+    const after = block(endNode)?.nextElementSibling
+    const nearby = node => node?.matches('p,li,blockquote,h1,h2,h3,pre,td')
+      ? _collapseWhitespace(node.textContent) : ''
+    const previous = nearby(before).slice(-CONTEXT_WINDOW_CHARS)
+    const next = nearby(after).slice(0, CONTEXT_WINDOW_CHARS)
+    if (previous || next) {
+      return [previous, '…', next].filter(Boolean).join(' ')
+    }
+  }
+
   if (contextText.length > MAX_CONTEXT_CHARS) {
     return contextText.slice(0, MAX_CONTEXT_CHARS);
   }

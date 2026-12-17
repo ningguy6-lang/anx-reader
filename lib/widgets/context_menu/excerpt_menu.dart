@@ -6,12 +6,14 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/service/translate/index.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/book_share/excerpt_share_service.dart';
 import 'package:anx_reader/widgets/common/axis_flex.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
+import 'package:anx_reader/widgets/voice/assistant_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
@@ -267,6 +269,19 @@ class ExcerptMenuState extends State<ExcerptMenu> {
         axis: widget.axis,
         mainAxisSize: MainAxisSize.min,
         children: [
+          ListenableBuilder(
+            listenable: Prefs(),
+            builder: (context, _) => IconAndText(
+              key: const ValueKey('selection-translate'),
+              compact: true,
+              onTap: widget.toggleTranslationMenu,
+              icon: Icon(Icons.translate,
+                  color: Theme.of(context).colorScheme.primary),
+              text: Prefs().translateService == TranslateService.ai
+                  ? L10n.of(context).selectionAiTranslate
+                  : L10n.of(context).contextMenuTranslate,
+            ),
+          ),
           // copy
           IconAndText(
             compact: true,
@@ -309,13 +324,6 @@ class ExcerptMenuState extends State<ExcerptMenu> {
             icon: const Icon(EvaIcons.globe),
             text: L10n.of(context).contextMenuSearch,
           ),
-          // toggle translation menu
-          IconAndText(
-            compact: true,
-            onTap: widget.toggleTranslationMenu,
-            icon: const Icon(Icons.translate),
-            text: L10n.of(context).contextMenuTranslate,
-          ),
           // narrate
           IconAndText(
             compact: true,
@@ -356,6 +364,18 @@ class ExcerptMenuState extends State<ExcerptMenu> {
               },
               icon: const Icon(EvaIcons.edit_2_outline),
               text: L10n.of(context).contextMenuWriteIdea,
+            ),
+          if (EnvVar.enableAIFeature)
+            IconAndText(
+              compact: true,
+              onTap: () {
+                final excerpt = widget.annoContent;
+                final navigator = Navigator.of(context, rootNavigator: true);
+                widget.onClose();
+                openVoiceAssistant(navigator.overlay!.context, excerpt: excerpt);
+              },
+              icon: const Icon(Icons.mic_none_rounded),
+              text: '语音提问',
             ),
           // AI chat
           if (EnvVar.enableAIFeature)

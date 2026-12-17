@@ -5,8 +5,8 @@
 ; #define MyAppVersion "1.0.0"
 
 #define MyAppName "AnxReader"
-#define MyAppPublisher "Anxcye"
-#define MyAppURL "https://github.com/Anxcye/Anx-Reader"
+#define MyAppPublisher "ningguy6-lang"
+#define MyAppURL "https://github.com/ningguy6-lang/anx-reader"
 #define MyAppExeName "anx_reader.exe"
 #define MyAppId "{{32610E5D-B613-420A-B68F-A57E2102BCE3}}"
 
@@ -20,8 +20,8 @@ AppVersion={#MyAppVersion}
 ;AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
-AppSupportURL={#MyAppURL}
-AppUpdatesURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
 ; Uncomment the following line to run in non administrative install mode (install for current user only.)

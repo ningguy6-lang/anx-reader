@@ -1,0 +1,224 @@
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/dao/shelf_folders.dart';
+import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/models/book.dart';
+import 'package:anx_reader/models/tag.dart';
+import 'package:anx_reader/page/home_page/bookshelf_page.dart';
+import 'package:anx_reader/providers/book_list.dart';
+import 'package:anx_reader/providers/sync.dart';
+import 'package:anx_reader/providers/tags.dart';
+import 'package:anx_reader/providers/tb_groups.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'shelf_folders_test.dart' show folderTestDb, readShelfBooks;
+
+class _Books extends BookList {
+  _Books(this.db);
+  final Database db;
+  @override
+  Future<List<Book>> loadBooks() => readShelfBooks(db);
+}
+
+class _Tags extends TagList {
+  @override
+  Future<List<Tag>> build() async => [];
+}
+
+Finder key(String id) => find.byKey(ValueKey(id));
+
+Future<void> tap(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  late Database db;
+  late ShelfFolders dao;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await Prefs().initPrefs();
+    db = await folderTestDb();
+    dao = ShelfFolders(() async => db);
+  });
+
+  Future<void> show(
+    WidgetTester tester, {
+    double width = 720,
+    double scale = 1,
+  }) async {
+    await tester.binding.setSurfaceSize(Size(width, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          shelfFoldersProvider.overrideWithValue(dao),
+          bookListProvider.overrideWith(() => _Books(db)),
+          tagListProvider.overrideWith(_Tags.new),
+          syncProvider.overrideWithValue(Sync().build()),
+        ],
+        child: MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: L10n.localizationsDelegates,
+          supportedLocales: L10n.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: const BookshelfPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  }
+
+  testWidgets(
+    'create nested folders, move books in, jump directly and return',
+    (tester) async {
+      await show(tester);
+      expect(find.text('已读完'), findsNothing);
+      for (final name in ['历史', '中国史']) {
+        await tap(tester, key('new-folder'));
+        await tester.enterText(key('folder-name'), name);
+        await tap(tester, find.text('保存'));
+        expect(find.text(name), findsOneWidget);
+      }
+      expect(find.text('文件夹还是空的'), findsOneWidget);
+      await tap(tester, find.text('从书架移入'));
+      await tap(tester, key('pick-book-1'));
+      await tap(tester, find.textContaining('移到这里'));
+      expect(key('book-1'), findsOneWidget);
+      expect(key('book-2'), findsNothing);
+      await tap(tester, key('crumb-0'));
+      expect(key('folder-1'), findsOneWidget);
+      expect(key('folder-2'), findsNothing);
+      expect(key('book-1'), findsNothing);
+      expect(key('book-2'), findsOneWidget);
+      await tap(tester, key('shelf-folders'));
+      await tap(tester, key('expand-folder-1'));
+      await tap(tester, key('pick-folder-2'));
+      expect(key('book-1'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(key('folder-2'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(key('folder-1'), findsOneWidget);
+    },
+  );
+
+  testWidgets('batch move, rename and dissolve from the folder menu', (
+    tester,
+  ) async {
+    final id = await dao.create(0, 'History');
+    await show(tester);
+    await tap(tester, key('select-books'));
+    await tap(tester, key('book-1'));
+    await tap(tester, key('book-2'));
+    await tap(tester, key('move-selection'));
+    await tap(tester, key('pick-folder-$id'));
+    await tap(tester, find.text('移到这里'));
+    expect(find.text('2 本'), findsOneWidget);
+    expect(key('book-1'), findsNothing);
+    await tap(tester, key('folder-menu-$id'));
+    await tap(tester, find.text('重命名'));
+    await tester.enterText(key('folder-name'), '史书');
+    await tap(tester, find.text('保存'));
+    expect(find.text('史书'), findsOneWidget);
+    await tap(tester, key('folder-menu-$id'));
+    await tap(tester, find.text('解散'));
+    await tap(tester, find.text('解散'));
+    expect(key('folder-$id'), findsNothing);
+    expect(key('book-1'), findsOneWidget);
+    expect(key('book-2'), findsOneWidget);
+  });
+
+  testWidgets(
+    'narrow screen with large text, filter finds nested book without flattening',
+    (tester) async {
+      const name = '一个很长很长的历史专题文件夹名称';
+      final id = await dao.create(0, name, books: [1]);
+      await show(tester, width: 320, scale: 1.35);
+      await tap(tester, key('shelf-filter'));
+      await tap(tester, find.text('已读完'));
+      await tap(tester, find.text('好'));
+      expect(key('book-1'), findsNothing);
+      expect(key('book-2'), findsNothing);
+      await tap(tester, key('folder-$id'));
+      expect(key('book-1'), findsOneWidget);
+      await tap(tester, key('clear-filters'));
+      await tap(tester, key('shelf-folders'));
+      await tap(tester, key('pick-folder-0'));
+      expect(key('book-2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('move one cloud-only book from its long press menu', (
+    tester,
+  ) async {
+    final id = await dao.create(0, '目标');
+    await show(tester, width: 360);
+    await tester.longPress(key('book-1'));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('移动到'));
+    await tap(tester, key('pick-folder-$id'));
+    await tap(tester, find.text('移到这里'));
+    expect(key('book-1'), findsNothing);
+    await tap(tester, key('folder-$id'));
+    expect(key('book-1'), findsOneWidget);
+    expect(find.byIcon(Icons.cloud_download_outlined), findsOneWidget);
+  });
+
+  testWidgets('desktop drag into a folder, then back out via its breadcrumb', (
+    tester,
+  ) async {
+    final id = await dao.create(0, 'History');
+    await show(tester);
+    Future<void> dragTo(Finder target) async {
+      final start = tester.getCenter(key('book-1'));
+      final end = tester.getCenter(target);
+      final gesture = await tester.startGesture(start);
+      await gesture.moveTo((start + end) / 2);
+      await tester.pump();
+      await gesture.moveTo(end);
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await dragTo(key('folder-$id'));
+    expect(key('book-1'), findsNothing);
+    await tap(tester, key('folder-$id'));
+    expect(key('book-1'), findsOneWidget);
+    await dragTo(key('crumb-0'));
+    expect(key('book-1'), findsNothing);
+    await tap(tester, key('crumb-0'));
+    expect(key('book-1'), findsOneWidget);
+  });
+
+  testWidgets('move picker hides the entire source subtree', (tester) async {
+    final a = await dao.create(0, 'A');
+    final b = await dao.create(a, 'B');
+    final c = await dao.create(0, 'C');
+    await show(tester);
+    await tap(tester, key('folder-menu-$a'));
+    await tap(tester, find.text('移动到'));
+    expect(key('pick-folder-$a'), findsNothing);
+    expect(key('pick-folder-$b'), findsNothing);
+    await tap(tester, key('pick-folder-$c'));
+    await tap(tester, find.text('移到这里'));
+    expect(key('folder-$a'), findsNothing);
+    await tap(tester, key('folder-$c'));
+    expect(key('folder-$a'), findsOneWidget);
+  });
+}

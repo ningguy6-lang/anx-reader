@@ -43,7 +43,7 @@ if [[ "${SKIP_FLUTTER_BUILD:-0}" != "1" ]]; then
 
   "${FLUTTER_CMD[@]}" config --enable-linux-desktop
   "${FLUTTER_CMD[@]}" gen-l10n
-  "${DART_CMD[@]}" run build_runner build --delete-conflicting-outputs
+  "${DART_CMD[@]}" run build_runner build
   "${FLUTTER_CMD[@]}" build linux --release
 fi
 

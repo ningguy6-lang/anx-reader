@@ -10,6 +10,7 @@ import 'package:anx_reader/page/settings_page/settings_page.dart';
 import 'package:anx_reader/page/settings_page/storege.dart';
 import 'package:anx_reader/page/settings_page/sync.dart';
 import 'package:anx_reader/page/settings_page/translate.dart';
+import 'package:anx_reader/page/settings_page/voice.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/widgets/settings/about.dart';
 import 'package:flutter/cupertino.dart';
@@ -87,7 +88,7 @@ class _SubMoreSettingsState extends State<SubMoreSettings> {
                 "sections": const ReadingSettings(),
                 "subtitles": [
                   L10n.of(context).readingPageReading,
-                  L10n.of(context).downloadFonts,
+                  if (EnvVar.enableOnlineFonts) L10n.of(context).downloadFonts,
                   L10n.of(context).readingPageStyle,
                   L10n.of(context).readingPageOther,
                 ],
@@ -98,7 +99,7 @@ class _SubMoreSettingsState extends State<SubMoreSettings> {
                 "sections": const SyncSetting(),
                 "subtitles": [
                   L10n.of(context).settingsSyncWebdav,
-                  L10n.of(context).exportAndImport,
+                  '加密保险库',
                 ],
               },
               {
@@ -126,6 +127,18 @@ class _SubMoreSettingsState extends State<SubMoreSettings> {
                   "subtitles": [
                     L10n.of(context).settingsAiServices,
                     L10n.of(context).settingsAiPrompt,
+                  ],
+                },
+              if (EnvVar.enableAIFeature)
+                {
+                  "title": "语音输入与助手",
+                  "icon": Icons.mic_none_rounded,
+                  "sections": const VoiceSettings(),
+                  "subtitles": [
+                    if (VoiceSettings.shortcutLabel case final String shortcut)
+                      ...["悬浮麦克风", "快捷键 $shortcut"]
+                    else
+                      ...["豆包", "DeepSeek", "全局语音助手"],
                   ],
                 },
               {

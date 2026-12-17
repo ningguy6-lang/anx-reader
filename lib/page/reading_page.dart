@@ -24,6 +24,7 @@ import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/utils/ui/status_bar.dart';
 import 'package:anx_reader/widgets/ai/ai_chat_stream.dart';
 import 'package:anx_reader/widgets/ai/ai_stream.dart';
+import 'package:anx_reader/widgets/reading_page/close_book_shortcut.dart';
 import 'package:anx_reader/widgets/reading_page/notes_widget.dart';
 import 'package:anx_reader/models/reading_time.dart';
 import 'package:anx_reader/widgets/reading_page/progress_widget.dart';
@@ -404,6 +405,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
   Future<void> styleHandler(StateSetter modalSetState) async {
     List<ReadTheme> themes = await themeDao.selectThemes();
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     setState(() {
       _currentPage = StyleWidget(
         themes: themes,
@@ -525,6 +527,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
       final previousContent =
           await epubPlayerKey.currentState!.previousContent(2000);
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       final prompt = generatePromptSummaryThePreviousContent(previousContent);
       SmartDialog.show(
         builder: (context) => AlertDialog(
@@ -762,12 +765,22 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                   title: Text(_book.title, overflow: TextOverflow.ellipsis),
                   leading: IconButton(
                     icon: const Icon(Icons.arrow_back),
+                    tooltip: CloseBookShortcut.label == null
+                        ? null
+                        : '${MaterialLocalizations.of(context).backButtonTooltip} (${CloseBookShortcut.label})',
                     onPressed: () {
                       // close reading page
                       Navigator.pop(context);
                     },
                   ),
                   actions: [
+                    IconButton(
+                      key: const ValueKey('read-along-toolbar'),
+                      tooltip: L10n.of(context).readAlong,
+                      icon: const Icon(Icons.translate),
+                      onPressed: () =>
+                          epubPlayerKey.currentState?.openReadingTranslation(),
+                    ),
                     if (EnvVar.enableAIFeature) aiButton,
                     IconButton(
                       icon: const Icon(Icons.copy),
@@ -781,9 +794,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                             await Clipboard.setData(
                                 ClipboardData(text: content!));
                           }
+                          if (!context.mounted) return;
                           AnxToast.show(L10n.of(context)
                               .readingPageCopiedCharacters(len));
                         } catch (e) {
+                          if (!context.mounted) return;
                           AnxToast.show(
                               L10n.of(context).readingPageErrorCopyingContent);
                         }
@@ -879,7 +894,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
       ),
     );
 
-    return Scaffold(
+    final reader = Scaffold(
       resizeToAvoidBottomInset: false,
       body: Hero(
         tag: widget.heroTag ??
@@ -1063,5 +1078,6 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         ),
       ),
     );
+    return AnxPlatform.isDesktop ? CloseBookShortcut(child: reader) : reader;
   }
 }

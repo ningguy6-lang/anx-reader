@@ -1,8 +1,6 @@
 import 'dart:ui';
 
 import 'package:anx_reader/dao/database.dart';
-import 'package:anx_reader/enums/sync_direction.dart';
-import 'package:anx_reader/enums/sync_trigger.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/home_page/ai_page.dart';
 import 'package:anx_reader/service/initialization_check.dart';
@@ -18,7 +16,7 @@ import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
 import 'package:anx_reader/utils/load_default_font.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
-import 'package:anx_reader/providers/sync.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/providers/iap.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/utils/toast/common.dart';
@@ -107,12 +105,11 @@ class _HomePageState extends ConsumerState<HomePage> {
       ref.read(iapProvider.future);
     }
     AnxToast.init(context);
-    checkUpdate(false);
-    InitializationCheck.check();
-    if (Prefs().webdavStatus) {
-      await Sync().init();
-      await Sync().syncData(SyncDirection.both, ref, trigger: SyncTrigger.auto);
+    if (EnvVar.enableCheckUpdate) {
+      checkUpdate(false);
     }
+    InitializationCheck.check();
+    VaultSession.device.synchronize(automatic: true);
     loadDefaultFont();
 
     if (AnxPlatform.isWindows) {

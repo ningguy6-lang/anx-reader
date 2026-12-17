@@ -3,6 +3,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/ai_model_service.dart';
+import 'package:anx_reader/service/ai/hosted_search.dart';
 import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/service/ai/prompt_generate.dart';
 import 'package:anx_reader/widgets/ai/ai_stream.dart';
@@ -17,10 +18,7 @@ import 'package:uuid/uuid.dart';
 class AiProviderDetailPage extends ConsumerStatefulWidget {
   final String? providerId; // null for new provider
 
-  const AiProviderDetailPage({
-    super.key,
-    required this.providerId,
-  });
+  const AiProviderDetailPage({super.key, required this.providerId});
 
   @override
   ConsumerState<AiProviderDetailPage> createState() =>
@@ -45,8 +43,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
 
     final provider = widget.providerId != null
         ? ref
-            .read(aiProvidersProvider)
-            .firstWhere((p) => p.id == widget.providerId)
+              .read(aiProvidersProvider)
+              .firstWhere((p) => p.id == widget.providerId)
         : null;
 
     _nameController = TextEditingController(text: provider?.title ?? '');
@@ -72,23 +70,26 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
+    final searchApi = SearchApi.identify(
+      _urlController.text,
+      _selectedProtocol,
+    );
     final provider = widget.providerId != null
         ? ref
-            .watch(aiProvidersProvider)
-            .firstWhere((p) => p.id == widget.providerId)
+              .watch(aiProvidersProvider)
+              .firstWhere((p) => p.id == widget.providerId)
         : null;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.providerId == null
-            ? l10n.settingsAiProvidersAdd
-            : l10n.settingsAiProviderName),
+        title: Text(
+          widget.providerId == null
+              ? l10n.settingsAiProvidersAdd
+              : l10n.settingsAiProviderName,
+        ),
         actions: [
           if (_isModified)
-            TextButton(
-              onPressed: _saveProvider,
-              child: Text(l10n.commonSave),
-            ),
+            TextButton(onPressed: _saveProvider, child: Text(l10n.commonSave)),
         ],
       ),
       body: SingleChildScrollView(
@@ -107,8 +108,10 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
             const SizedBox(height: 16),
 
             // Protocol Type
-            Text(l10n.settingsAiProviderProtocol,
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              l10n.settingsAiProviderProtocol,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             AnxSegmentedButton<AiProtocol>(
               selected: {_selectedProtocol},
@@ -173,6 +176,26 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
             ),
             const SizedBox(height: 24),
 
+            if (searchApi != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.public),
+                title: Text(l10n.aiWebSearch),
+                subtitle: searchApi.supports(_modelController.text.trim())
+                    ? Text(l10n.aiWebHint)
+                    : searchApi.suggestion != null
+                    ? Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton(
+                          onPressed: () =>
+                              _modelController.text = searchApi.suggestion!,
+                          child: Text(
+                            '${l10n.aiWebSwitch} → ${searchApi.suggestion}',
+                          ),
+                        ),
+                      )
+                    : Text(l10n.aiWebHint),
+              ),
             _buildAdvancedSettingsCard(context),
             const SizedBox(height: 16),
 
@@ -180,8 +203,10 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(l10n.settingsAiProviderApiKeys,
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  l10n.settingsAiProviderApiKeys,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 IconButton(
                   icon: const Icon(Icons.add),
                   onPressed: _addApiKey,
@@ -195,26 +220,24 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
               FilledContainer(
                 margin: const EdgeInsets.symmetric(vertical: 8),
                 child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 8,
+                    horizontal: 16,
+                  ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Icon(
                         Icons.key_off_outlined,
-                        color: Theme.of(context)
-                            .colorScheme
-                            .onSurface
+                        color: Theme.of(context).colorScheme.onSurface
                             .withAlpha(120),
                       ),
                       Text(
                         l10n.settingsAiProviderNoValidKeys,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurface
-                                  .withAlpha(150),
-                            ),
+                          color: Theme.of(context).colorScheme.onSurface
+                              .withAlpha(150),
+                        ),
                         textAlign: TextAlign.center,
                       ),
                       AnxButton.icon(
@@ -272,11 +295,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 color: accent.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(
-                Icons.tune_rounded,
-                size: 18,
-                color: accent,
-              ),
+              child: Icon(Icons.tune_rounded, size: 18, color: accent),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -406,7 +425,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
                       icon: Icon(
-                          obscureKey ? Icons.visibility_off : Icons.visibility),
+                        obscureKey ? Icons.visibility_off : Icons.visibility,
+                      ),
                       onPressed: () {
                         setModalState(() => obscureKey = !obscureKey);
                       },
@@ -469,15 +489,17 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
             onPressed: () {
               if (keyController.text.isNotEmpty) {
                 setState(() {
-                  _apiKeys.add(AiApiKey(
-                    id: const Uuid().v4(),
-                    key: keyController.text,
-                    enabled: true,
-                    label: labelController.text.isNotEmpty
-                        ? labelController.text
-                        : null,
-                    createdAt: DateTime.now(),
-                  ));
+                  _apiKeys.add(
+                    AiApiKey(
+                      id: const Uuid().v4(),
+                      key: keyController.text,
+                      enabled: true,
+                      label: labelController.text.isNotEmpty
+                          ? labelController.text
+                          : null,
+                      createdAt: DateTime.now(),
+                    ),
+                  );
                   _isModified = true;
                 });
                 Navigator.pop(context);
@@ -573,10 +595,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         ),
         items: models
             .map(
-              (modelId) => PopupMenuItem<String>(
-                value: modelId,
-                child: Text(modelId),
-              ),
+              (modelId) =>
+                  PopupMenuItem<String>(value: modelId, child: Text(modelId)),
             )
             .toList(),
       );
@@ -590,8 +610,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         setState(() => _isFetchingModels = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content:
-                Text(l10n.settingsAiProviderFetchModelsFailed(e.toString())),
+            content: Text(
+              l10n.settingsAiProviderFetchModelsFailed(e.toString()),
+            ),
           ),
         );
       }
@@ -602,9 +623,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     final l10n = L10n.of(context);
 
     if (_nameController.text.isEmpty || _urlController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.commonFailed)),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l10n.commonFailed)));
       return;
     }
 
@@ -616,9 +636,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
       enabled: true,
       isBuiltin: widget.providerId != null
           ? ref
-              .read(aiProvidersProvider)
-              .firstWhere((p) => p.id == widget.providerId)
-              .isBuiltin
+                .read(aiProvidersProvider)
+                .firstWhere((p) => p.id == widget.providerId)
+                .isBuiltin
           : false,
       apiKeys: _apiKeys,
       model: _modelController.text,
@@ -626,9 +646,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
       keyIndex: 0,
       createdAt: widget.providerId != null
           ? ref
-              .read(aiProvidersProvider)
-              .firstWhere((p) => p.id == widget.providerId)
-              .createdAt
+                .read(aiProvidersProvider)
+                .firstWhere((p) => p.id == widget.providerId)
+                .createdAt
           : DateTime.now(),
       updatedAt: DateTime.now(),
     );
@@ -646,7 +666,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
   void _testConnection() {
     final l10n = L10n.of(context);
 
-    final enabledKeys = _apiKeys.where((k) => k.enabled && k.key.trim().isNotEmpty);
+    final enabledKeys = _apiKeys.where(
+      (k) => k.enabled && k.key.trim().isNotEmpty,
+    );
     if (_urlController.text.trim().isEmpty ||
         _modelController.text.trim().isEmpty ||
         enabledKeys.isEmpty) {
@@ -659,9 +681,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     // Save any pending changes before testing so the provider has the latest config
     if (_isModified) {
       if (_nameController.text.isEmpty || _urlController.text.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.commonFailed)),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(l10n.commonFailed)));
         return;
       }
       final provider = AiProvider(
@@ -672,9 +693,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         enabled: true,
         isBuiltin: widget.providerId != null
             ? ref
-                .read(aiProvidersProvider)
-                .firstWhere((p) => p.id == widget.providerId)
-                .isBuiltin
+                  .read(aiProvidersProvider)
+                  .firstWhere((p) => p.id == widget.providerId)
+                  .isBuiltin
             : false,
         apiKeys: _apiKeys,
         model: _modelController.text,
@@ -682,9 +703,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         keyIndex: 0,
         createdAt: widget.providerId != null
             ? ref
-                .read(aiProvidersProvider)
-                .firstWhere((p) => p.id == widget.providerId)
-                .createdAt
+                  .read(aiProvidersProvider)
+                  .firstWhere((p) => p.id == widget.providerId)
+                  .createdAt
             : DateTime.now(),
         updatedAt: DateTime.now(),
       );
