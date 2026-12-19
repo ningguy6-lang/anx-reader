@@ -5,7 +5,7 @@
 <p align="center">
   <img src="./docs/images/Anx-logo.jpg" alt="Anx-logo" width="100" />
 </p>
-<h1 align="center">Anx Reader</h1>
+<h1 align="center">Anx Reader Vault</h1>
 
 [GitHub](https://github.com/ningguy6-lang/anx-reader) · [MIT](./LICENSE)
 
@@ -18,16 +18,16 @@ Anx Reader, kitap severler için özenle hazırlanmış bir e-kitap okuma uygula
 | Özellik | Detaylar | Durum |
 | --- | --- | --- |
 | Format Desteği | EPUB/MOBI/AZW3/FB2/TXT/PDF formatları tam destekli | ✅ |
-| Platformlar Arası Senkronizasyon | Android/iOS/macOS/Windows desteği<br>Kitapları, notları ve okuma ilerlemesini WebDAV üzerinden senkronize edin | ✅ |
+| [Şifreli eşitleme](docs/vault-storage.md) | WebDAV, S3, Cloudflare R2, Backblaze B2 ve Azure Blob. Kapaklar hemen, kitaplar açıldığında indirilir. | ✅ |
 | AI Asistanı | Rafları okuma ilerlemesine ve tona göre düzenler<br>Derin anlayış için zihin haritaları oluşturur<br>İhtiyaca göre AI sözlük ve çeviri sağlar<br>Bakış açısı analizi ve özetler üretir | ✅ |
 | Özelleştirilebilir Okuma Deneyimi | Harf, satır, paragraf ve kenar boşluklarını ayarlayın<br>Yazı tipi boyutu, stili ve kalınlığını seçin<br>Temaları, arka planları, hizalamayı ve stilleri özelleştirin | ✅ |
 | Not Alanı | Çeşitli renk/stil hazır ayarları<br>Zamana veya bölüme göre sıralama, renge göre filtreleme<br>TXT/Markdown/CSV olarak dışa aktarma<br>Paylaşılabilir, özenle tasarlanmış kartlar oluşturma | ✅ |
 | Okuma Analizleri | Okuma süresini takip edin<br>Günlük/haftalık/aylık/yıllık istatistikleri görüntüleyin<br>Okuma alışkanlıklarını gösteren ısı haritası | ✅ |
-| Gelişmiş Özellikler | Çok sesli, hız, ton ve uyku zamanlayıcılı TTS<br>Yan yana görünümle tam kitap çevirisi<br>Kitapları bulutta saklayıp gerektiğinde indirin<br>Basitleştirilmiş/Geleneksel Çince arasında tek dokunuşla geçiş | ✅ |
+| [Sesli okuma](docs/ai-and-voice.md) | Sonraki bölümü otomatik oynatır. Sistem TTS, Aliyun, Azure, OpenAI, Doubao, MiniMax ve ElevenLabs. | ✅ |
 | OPDS Katalogları | Yerleşik OPDS desteği ve özel katalog yönetimi | 🛠️ Çalışılıyor |
 
 
-Yayımlanan sürümleri [GitHub Releases](https://github.com/ningguy6-lang/anx-reader/releases) sayfasından indirebilirsiniz.
+Henüz kurulum paketi yayımlanmadı. Yeni sürümleri [GitHub Releases](https://github.com/ningguy6-lang/anx-reader/releases) sayfasından takip edebilirsiniz.
 
 ## Topluluk Projeleri
 Aşağıdaki projeler topluluk tarafından geliştirilmekte olup resmi olarak desteklenmemektedir. Bu projelere ilişkin sorunlar veya geri bildirimler için lütfen ilgili proje sahipleriyle iletişime geçin.
@@ -60,14 +60,14 @@ Calibre entegrasyonu ve ANX Reader cihazları için WebDAV sunucu işlevleri sun
 
 ## Derleme
 Anx Reader'ı kaynak kodundan derlemek ister misiniz? Lütfen şu adımları izleyin:
-- [Flutter](https://flutter.dev) kurun.
+- [Flutter 3.50.3](.fvmrc) kurun.
 - Projeyi klonlayın ve dizine girin.
-- `flutter pub get` komutunu çalıştırın.
+- `flutter pub get --enforce-lockfile` komutunu çalıştırın.
 - Çok dilli dosyaları oluşturmak için `flutter gen-l10n` çalıştırın.
 - Riverpod kodunu oluşturmak için `dart run build_runner build` çalıştırın.
 - Uygulamayı başlatmak için `flutter run` komutunu çalıştırın.
 
-Flutter sürüm uyumsuzluklarıyla karşılaşabilirsiniz. Detaylar için [Flutter dokümantasyonuna](https://flutter.dev/docs/get-started/install) bakın.
+[Derleme kılavuzu](docs/local-builds.md) · [Android kurulumu](docs/android-device.md)
 
 
 ## Lisans

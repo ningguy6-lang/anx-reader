@@ -1,5 +1,8 @@
 {
   "@@locale": "ko",
+  "ttsAutoNextChapter": "다음 장 자동 재생",
+  "ttsCloudNotice": "읽을 텍스트가 서비스로 전송되며 요금이 부과될 수 있습니다. 키는 이 기기에만 저장됩니다.",
+  "ttsPlaybackFailed": "재생 실패. 음성 엔진, 키, 네트워크를 확인하세요.",
   "horizontalScroll": "가로 스크롤",
   "aiWebSearch": "웹 검색",
   "aiWebDeep": "심층 추론 검색",

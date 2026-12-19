@@ -1,5 +1,8 @@
 {
   "@@locale": "de",
+  "ttsAutoNextChapter": "Nächstes Kapitel automatisch vorlesen",
+  "ttsCloudNotice": "Der Anbieter erhält den Text. Es können Kosten entstehen. Der Schlüssel bleibt auf diesem Gerät.",
+  "ttsPlaybackFailed": "Vorlesen fehlgeschlagen. Bitte Dienst, Schlüssel und Netzwerk prüfen.",
   "horizontalScroll": "Horizontal scrollen",
   "aiWebSearch": "Websuche",
   "aiWebDeep": "Suche mit vertieftem Denken",

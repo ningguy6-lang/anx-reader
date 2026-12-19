@@ -1,5 +1,8 @@
 {
   "@@locale": "ja",
+  "ttsAutoNextChapter": "次の章を自動で読み上げる",
+  "ttsCloudNotice": "読み上げる文章がサービスに送信され、料金が発生する場合があります。キーはこの端末のみに保存されます。",
+  "ttsPlaybackFailed": "読み上げに失敗しました。音声エンジン、キー、通信環境をご確認ください。",
   "horizontalScroll": "横スクロール",
   "aiWebSearch": "ウェブ検索",
   "aiWebDeep": "推論を深めて検索",

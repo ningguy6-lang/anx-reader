@@ -514,6 +514,13 @@ class Prefs extends ChangeNotifier {
     return prefs.getString('ttsVoiceModel_$serviceId') ?? '';
   }
 
+  bool get ttsAutoNextChapter => prefs.getBool('ttsAutoNextChapter') ?? true;
+
+  set ttsAutoNextChapter(bool enabled) {
+    prefs.setBool('ttsAutoNextChapter', enabled);
+    notifyListeners();
+  }
+
   set ttsService(String serviceId) {
     prefs.setString('ttsService', serviceId);
     notifyListeners();

@@ -1,4 +1,26 @@
 ## 1.15.0
+
+- Narration now continues through short sections and stops at the end of the book. Turn off automatic chapter playback to stop after the current section.
+- Choose Doubao 2.0, MiniMax or ElevenLabs for narration, with ten additional voice presets.
+- Sync an encrypted library using WebDAV, S3, compatible object storage or Azure Blob.
+- Load the shelf and covers first. Download original books on demand and remove local copies independently.
+- Organize books in nested folders, change covers and search settings from the shelf.
+- Set different fonts for the interface, all books and individual books. Scroll horizontally in vertical texts.
+- Translate as you read, follow citations back to the source and review report coverage.
+- Configure custom OpenAI and Claude endpoints, transcribe speech and analyze reading statistics.
+- Convert PDFs into separate EPUB books with a configured conversion service.
+
+- 朗读可连续播放多个小节，到书末自动停止。关闭「自动播放下一章」后会在当前节末停止。
+- 朗读新增豆包 2.0、MiniMax 和 ElevenLabs，共十个预设音色。
+- 加密书库可同步到 WebDAV、S3、兼容的对象存储或 Azure Blob。
+- 先同步书架和封面，按需下载原书，也可仅删除本地副本。
+- 可用多层文件夹整理书架、更换封面，在书架直接搜索设置。
+- 可分别设置界面、全局阅读和单本字体，竖排书籍支持横向滚动。
+- 支持边读边译、从引文回到原文、查看阅读报告的覆盖记录。
+- 可配置自定义 OpenAI 和 Claude 接口、语音转文字和阅读统计分析。
+- 可通过已配置的转换服务把 PDF 转为独立的 EPUB 书籍。
+
+## Upstream 1.15.0
 - Fix(reader): Keep oversized images within the content area in continuous scroll mode while preserving their aspect ratio (#1001) Thanks @mattuylee
 - Fix(desktop): Hide the window immediately on close and bound resource cleanup with timeouts to avoid shutdown freezes (#1000) Thanks @1Cookie2gavh
 - Fix(log): Keep the app usable when log files cannot be created, written, read, or exported (#999) Thanks @1Cookie2gavh

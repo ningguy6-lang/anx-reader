@@ -1,53 +1,55 @@
 **English** | [简体中文](README_zh.md) | [Türkçe](README_tr.md) | [Русский](README_RU.md)
 
-<br>
+# Anx Reader Vault
 
-<p align="center">
-  <img src="./docs/images/Anx-logo.jpg" alt="Anx-logo" width="100" />
-</p>
-<h1 align="center">Anx Reader</h1>
+Anx Reader Vault is a fork of [Anx Reader](https://github.com/Anxcye/anx-reader) for EPUB, MOBI, AZW3, FB2, TXT and PDF books. Read and annotate locally, or sync an encrypted library to your own storage. AI and speech services are optional.
 
-[GitHub](https://github.com/ningguy6-lang/anx-reader) · [MIT](./LICENSE)
+The `develop` branch currently contains **1.15.0+6358**. This repository has no published binaries yet. [Change history](assets/CHANGELOG.md) · [Releases](https://github.com/ningguy6-lang/anx-reader/releases) · [MIT license](LICENSE)
 
-Anx Reader, a thoughtfully crafted e-book reader for book lovers. Featuring powerful AI capabilities and supporting various e-book formats, it makes reading smarter and more focused. With its modern interface design, we're committed to delivering pure reading pleasure.
+## Get started
 
+1. Use **+** on the bookshelf to import books. Organize them into nested folders with cover previews.
+2. Search for books, notes and settings in the same field. Try `S3` to find cloud storage settings. Local search works without an AI account.
+3. On a second device, open **Settings → More Settings → Sync** and enter the same remote location and vault password. The shelf, covers, notes and progress arrive first. Opening a book downloads its original file.
 
-![](./docs/images/main.jpg)
+## Features
 
+| Task | How it works |
+| --- | --- |
+| [Encrypted sync](docs/vault-storage.md) | Use WebDAV, Amazon S3, an S3-compatible service, Cloudflare R2, Backblaze B2 or Azure Blob. Remove the local file to free space while keeping its cloud copy. |
+| Reading and organization | Import fonts for the interface, all books or a single book. Use horizontal scrolling for vertical text. Edit tags, select a cover image or generate one with AI. |
+| [Translation and Q&A](docs/ai-and-voice.md) | Translate a selection or add it to a question. Translate as you read with optional lookahead, chapter context and examples from the book. |
+| [Citations and reports](docs/reading-evidence.md) | Jump back to a quote in the same file version. Review coverage for a section, PDF page or entire book. Export Markdown and JSON. |
+| [Read aloud](docs/ai-and-voice.md) | Automatically continue into the next section or stop at the end of the current one. Choose system TTS, Aliyun, Azure, OpenAI, Doubao 2.0, MiniMax or ElevenLabs. |
+| Dictation | Choose Doubao or DeepSeek. Doubao supports recorded speech, live transcription and existing audio files. |
+| Reading statistics | Customize the analysis prompt, decide whether to include titles and progress, and review the data before sending. |
+| PDF conversion | Configure Marker or Datalab, then use the PDF’s **More** menu. The service receives the full PDF. The reflowable EPUB appears as a separate book. |
 
-| Feature | Details | Status |
+Vault encryption covers sync. AI, online narration, transcription and conversion services receive the content needed for those requests and may charge for it. Detailed feature guides are in Chinese.
+
+## Build and install
+
+Use [Flutter 3.50.3](.fvmrc) with Dart 3.14.3. For development, run these commands from the repository root.
+
+```sh
+flutter pub get --enforce-lockfile
+flutter gen-l10n
+dart run build_runner build
+flutter run
+```
+
+Signed local updates use the application ID `com.anxcye.anxReader.vaultNative` with separate signing identities for each platform.
+
+| Platform | Update command | Prerequisites |
 | --- | --- | --- |
-| Format Support | EPUB/MOBI/AZW3/FB2/TXT/PDF fully supported | ✅ |
-| Encrypted Sync | Choose WebDAV, Amazon S3, S3-compatible storage, Cloudflare R2, Backblaze B2, or Azure Blob.<br>Sync the shelf, covers, notes and progress first. Download books on demand. | ✅ |
-| AI Assistant | Organizes shelves by progress and tone<br>Generates mind maps for deeper understanding<br>On-demand AI dictionary and translation<br>Delivers perspective analysis and summaries | ✅ |
-| Custom Reading Experience | Tune letter, line, paragraph, and margin spacing<br>Adjust font size, style, and weight<br>Customize themes, backgrounds, alignment, and styles | ✅ |
-| Notes Workspace | Multiple color/style presets<br>Sort by time or chapter with color filters<br>Export to TXT/Markdown/CSV<br>Create shareable, well-designed cards | ✅ |
-| Reading Insights | Track reading time<br>View daily/weekly/monthly/yearly stats<br>Visual heatmap reveals reading habits | ✅ |
-| Advanced Extras | TTS with multi-voice, speed, tone, and sleep timer controls<br>Full-book translation with side-by-side view<br>Store books in the cloud and download on demand<br>One-tap simplified/traditional Chinese conversion | ✅ |
-| OPDS Catalogs | Built-in OPDS support with custom catalog management | 🛠️ In progress |
+| Android | `./release_build.sh android -d` | [Pin the existing Android signer](docs/android-device.md) and authorize USB debugging. The script generates code. Omit `-d` for an ARM64 APK only. |
+| macOS | `./release_build.sh macos -d` | [Configure Xcode and the local signer](docs/local-builds.md), generate code and quit the running app first. |
 
+[Build verification](docs/local-builds.md) · [Contributing](CONTRIBUTING.md) · [Troubleshooting](docs/troubleshooting.md#english) · [Issues](https://github.com/ningguy6-lang/anx-reader/issues)
 
-See [GitHub Releases](https://github.com/ningguy6-lang/anx-reader/releases) for published builds.
+<details>
+<summary>Earlier interface screenshots</summary>
 
-## Community Projects
-The following projects are maintained by the community and not officially supported. For issues or feedback related to these projects, please contact the respective project maintainers.
-
-**Calibre Plugin** [anx-reader-calibre-plugin](https://github.com/ptbsare/anx-reader-calibre-plugin)
-
-A Calibre plugin that enables direct management of your ANX Reader ebook library from Calibre. Particularly useful for NAS users looking to centralize their ebook collection.
-
-
-**Web Library Manager** [anx-calibre-manager](https://github.com/ptbsare/anx-calibre-manager)
-
-A modern web application for managing your ebook library with Calibre integration and WebDAV server functionality for ANX Reader devices.
-
-
-## I Encountered a Problem, What Should I Do?
-Check [Troubleshooting](./docs/troubleshooting.md#English)
-
-Report a problem in [GitHub Issues](https://github.com/ningguy6-lang/anx-reader/issues).
-
-### Screenshots
 | ![](./docs/images/wide1.png) | ![](./docs/images/wide2.png) |
 | :------------------------------: | :----------------------------: |
 |   ![](./docs/images/wide3.png)   |  ![](./docs/images/wide4.png)  |
@@ -60,30 +62,16 @@ Report a problem in [GitHub Issues](https://github.com/ningguy6-lang/anx-reader/
 | ![](./docs/images/mobile4.png) | ![](./docs/images/mobile5.png) | ![](./docs/images/mobile6.png) |
 | ![](./docs/images/mobile7.png) | ![](./docs/images/mobile8.png) | ![](./docs/images/mobile9.png) |
 
-## Building
-Want to build Anx Reader from source? Please follow these steps:
-- Install [Flutter 3.50.3](https://docs.flutter.dev/install/archive), which includes Dart 3.14.3.
-- Clone and enter the project directory.
-- Run `flutter pub get`.
-- Run `flutter gen-l10n` to generate multi-language files.
-- Run `dart run build_runner build` to generate the Riverpod code.
-- Run `flutter run` to launch the application.
+</details>
 
-On macOS, select a full Xcode installation. The sodium native build hook compiles libsodium on the first build.
+## Acknowledgements
 
-After [pinning the local Android signing certificate](./docs/android-device.md), run `./release_build.sh android -d` to build and update Anx Reader Vault on a connected device. Omit `-d` to build an ARM64 APK only.
-
+The reader uses [foliate-js](https://github.com/johnfactotum/foliate-js). [Foliate](https://github.com/johnfactotum/foliate) inspired the selection and highlighting experience. See [pubspec.yaml](pubspec.yaml) for additional dependencies.
 
 ## License
+
 This project is licensed under the [MIT License](./LICENSE).
 
 Starting from version 1.1.4, the open source license for the Anx Reader project has been changed from the MIT License to the GNU General Public License version 3 (GPLv3).
 
 After version 1.2.6, the selection and highlight feature has been rewritten, and the open source license has been changed from the GPL-3.0 License to the MIT License. All contributors agree to this change(#116).
-
-## Thanks
-[foliate-js](https://github.com/johnfactotum/foliate-js), which is MIT licensed, it used as the ebook renderer. Thanks to the author for providing such a great project.
-
-[foliate](https://github.com/johnfactotum/foliate), which is GPL-3.0 licensed, selection and highlight feature is inspired by this project. But since 1.2.6, the selection and highlight feature has been rewritten.
-
-And many [other open source projects](./pubspec.yaml), thanks to all the authors for their contributions.

@@ -34,6 +34,9 @@ internal object VaultDeviceStore {
         registerStore(context, messenger, "vault")
         registerStore(context, messenger, "voice")
         registerStore(context, messenger, "ai")
+        for (service in listOf("doubao", "minimax", "elevenlabs")) {
+            registerStore(context, messenger, "tts-$service")
+        }
         registerStore(context, messenger, "conversion")
     }
 

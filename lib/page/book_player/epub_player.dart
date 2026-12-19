@@ -358,19 +358,22 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     webViewController.execute("clearSearch()");
   }
 
-  Future<void> initTts({String? fromCfi}) async {
-    if (fromCfi != null && fromCfi.isNotEmpty) {
-      await webViewController.execute("window.ttsFromCfi('$fromCfi')");
-    } else {
-      await webViewController.execute("window.ttsHere()");
-    }
+  Future<String> initTts({String? fromCfi}) async {
+    final start = fromCfi != null && fromCfi.isNotEmpty
+        ? 'window.ttsFromCfi(${jsonEncode(fromCfi)})'
+        : 'window.ttsHere()';
+    return _jsString(
+      await webViewController.callAsyncJavaScript(
+        functionBody: 'return (await $start) || ""',
+      ),
+    );
   }
 
   void ttsStop() => webViewController.execute("ttsStop()");
 
   Future<String> ttsNext() async => _jsString(
     await webViewController.callAsyncJavaScript(
-      functionBody: "return await ttsNext()",
+      functionBody: "return await ttsNext(${Prefs().ttsAutoNextChapter})",
     ),
   );
 
@@ -392,8 +395,11 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     ),
   );
 
-  Future<String> ttsPrepare() async =>
-      (await webViewController.evaluate("ttsPrepare()"));
+  Future<String> ttsPrepare() async => _jsString(
+    await webViewController.callAsyncJavaScript(
+      functionBody: 'return ttsPrepare() || ""',
+    ),
+  );
 
   TtsSentence? _parseTtsSentence(dynamic value) {
     if (value is Map<dynamic, dynamic>) {

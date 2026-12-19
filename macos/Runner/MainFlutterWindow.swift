@@ -161,6 +161,9 @@ class MainFlutterWindow: NSWindow, FlutterStreamHandler {
     for (channel, service) in [("anx/vault-device", "com.anxcye.anxReader.vaultNative.unlock.v1"),
                                ("anx/voice-device", "com.anxcye.anxReader.vaultNative.voice.v1"),
                                ("anx/ai-device", "com.anxcye.anxReader.vaultNative.ai.v1"),
+                               ("anx/tts-doubao-device", "com.anxcye.anxReader.vaultNative.tts.doubao.v1"),
+                               ("anx/tts-minimax-device", "com.anxcye.anxReader.vaultNative.tts.minimax.v1"),
+                               ("anx/tts-elevenlabs-device", "com.anxcye.anxReader.vaultNative.tts.elevenlabs.v1"),
                                ("anx/conversion-device", "com.anxcye.anxReader.vaultNative.conversion.v1")] {
       let keychain = DeviceKeychain(service: service)
       FlutterMethodChannel(name: channel, binaryMessenger: flutterViewController.engine.binaryMessenger)

@@ -313,10 +313,11 @@ List<SettingLink> settingsIndex(BuildContext context) {
         add('转换 API Key', '转换密钥 Datalab token Marker');
         add('上传前再次提醒', '上传提醒 转换提醒 PDF上传 授权 重新提示');
       case SettingsArea.narrate:
+        add(l.ttsAutoNextChapter, '听书 连播 自动续播 朗读 下一节 小节 自动下一章 autoplay');
         add(l.allowMixing, '混音 一起播放 音频共存 背景音乐');
         add(
           l.ttsType,
-          '朗读服务 ${l.settingsNarrateTtsService} 听书 语音合成 朗读引擎 系统TTS 在线TTS 配置密钥 阿里云 微软 Azure Edge',
+          '朗读服务 ${l.settingsNarrateTtsService} 听书 语音合成 朗读引擎 系统TTS 在线TTS 配置密钥 阿里云 微软 Azure OpenAI 豆包 Doubao MiniMax ElevenLabs',
         );
         add(
           l.settingsNarrateTtsVoiceModels,

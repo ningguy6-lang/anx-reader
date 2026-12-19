@@ -24,6 +24,10 @@ class SystemDeviceStore implements DeviceStore {
     : _name = 'anx.ai.device.v1',
       _channel = const MethodChannel('anx/ai-device');
 
+  SystemDeviceStore.tts(String service)
+    : _name = 'anx.tts-$service.device.v1',
+      _channel = MethodChannel('anx/tts-$service-device');
+
   const SystemDeviceStore.conversion()
     : _name = 'anx.conversion.device.v1',
       _channel = const MethodChannel('anx/conversion-device');

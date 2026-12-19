@@ -11,9 +11,9 @@ Let's get started!
 - Clone and navigate to the project directory.
 Execute the following commands:
 ```bash
-flutter pub get
+flutter pub get --enforce-lockfile
 flutter gen-l10n
-dart run build_runner watch
+dart run build_runner build
 flutter run # or click the run button in your IDE
 ```
 
@@ -26,24 +26,8 @@ flutter run # or click the run button in your IDE
 6. Submit a Pull Request
 
 ### Building
-You will need a signing key to generate an APK. You can generate one or use the debug signing option
 
-If you want to generate a signing key, please refer to [here](https://developer.android.com/studio/publish/app-signing).
-
-Using the debug signing option, you can modify the following in the `android/app/build.gradle` file:
-
-```gradle
-android {
-    // ...
-    buildTypes {
-      release {
-        signingConfig signingConfigs.debug // using debug signing
-      }
-    }
-    // ...
-}
-```
-
+Use the Flutter SDK pinned in [.fvmrc](.fvmrc). For a [configured Android device](docs/android-device.md) use `./release_build.sh android -d`. For a [signed macOS install](docs/local-builds.md) quit the app and use `./release_build.sh macos -d`. Keep the original signing keys outside Git.
 
 ### Translation
 If you'd like Anx Reader to support your language, let's work together on the translation!
@@ -113,9 +97,9 @@ After re-commenting the code in `book.js`, rerun the application.
 - 克隆并进入项目目录。
 执行以下命令：
 ```bash
-flutter pub get
+flutter pub get --enforce-lockfile
 flutter gen-l10n
-dart run build_runner watch
+dart run build_runner build
 flutter run # 或点击IDE运行按钮
 ```
 
@@ -129,23 +113,8 @@ flutter run # 或点击IDE运行按钮
 6. 提交一个 Pull Request
 
 ### 编译
-您将需要签名密钥来生成 APK。您可以生成一个或使用调试签名选项
 
-如果您想要生成一个签名密钥，请参考 [这里](https://developer.android.com/studio/publish/app-signing)。
-
-使用调试签名选项，您可以在 `android/app/build.gradle` 文件中修改这些内容：
-
-```gradle
-android {
-    // ...
-    buildTypes {
-      release {
-        signingConfig signingConfigs.debug // using debug signing
-      }
-    }
-    // ...
-}
-```
+使用 [.fvmrc](.fvmrc) 指定的 Flutter。已配置签名的 [Android 专机](docs/android-device.md)运行 `./release_build.sh android -d`。在 [macOS](docs/local-builds.md) 上先退出应用，再运行 `./release_build.sh macos -d`。保留原签名，密钥材料放在仓库外。
 
 ### 翻译
 想要让安读支持您的语言，让我们一起来翻译吧！
@@ -218,9 +187,9 @@ Anx Reader — это проект с открытым исходным кодо
 - Клонируйте репозиторий и перейдите в каталог проекта.
 Выполните следующие команды:
 ```
-flutter pub get
+flutter pub get --enforce-lockfile
 flutter gen-l10n
-dart run build_runner watch
+dart run build_runner build
 flutter run # или нажмите кнопку запуска в вашей IDE
 ```
 
@@ -233,24 +202,8 @@ flutter run # или нажмите кнопку запуска в вашей ID
 6. Создайте Pull Request.
 
 ### Сборка
-Вам понадобится ключ подписи для создания APK. Вы можете сгенерировать новый или использовать опцию отладочной подписи.
 
-Если вы хотите сгенерировать ключ подписи, пожалуйста, обратитесь к [этой инструкции](https://developer.android.com/studio/publish/app-signing).
-
-Используя опцию отладочной подписи, вы можете изменить следующее в файле `android/app/build.gradle`:
-
-```
-android {
-    // ...
-    buildTypes {
-      release {
-        signingConfig signingConfigs.debug // использование отладочной подписи
-      }
-    }
-    // ...
-}
-```
-
+Версия Flutter указана в [.fvmrc](.fvmrc). Для настроенного [устройства Android](docs/android-device.md) выполните `./release_build.sh android -d`. Для [macOS](docs/local-builds.md) закройте приложение и выполните `./release_build.sh macos -d`. Храните ключи подписи вне репозитория.
 
 ### Перевод
 Если вы хотите, чтобы Anx Reader поддерживал ваш язык, давайте поработаем над переводом вместе!

@@ -2066,7 +2066,11 @@ window.nextSection = () => reader.view.renderer.nextSection?.()
 
 window.initTts = () => reader.view.initTTS()
 
-window.ttsStop = () => reader.view.initTTS(true)
+let ttsGeneration = 0
+window.ttsStop = () => {
+  ttsGeneration++
+  reader.view.initTTS(true)
+}
 
 window.ttsHere = () => {
   initTts()
@@ -2106,22 +2110,36 @@ window.ttsHighlightByCfi = cfi => {
   return reader.view.tts.highlightCfi(cfi)
 }
 
-window.ttsNextSection = async () => {
-  await nextSection()
-  initTts()
-  return ttsNext()
+// A renderer can ignore navigation (fixed layout, end of book or a locked
+// paginator). Never restart the old document or recurse at a boundary.
+const moveTtsSection = async (direction, last = false) => {
+  const token = ++ttsGeneration
+  const view = reader.view
+  const renderer = view.renderer
+  const move = direction > 0 ? renderer.nextSection : renderer.prevSection
+  if (!move) return ''
+  let current = renderer.getContents()[0]
+  while (current && token === ttsGeneration) {
+    await move.call(renderer)
+    if (token !== ttsGeneration || reader.view !== view) return ''
+    const next = renderer.getContents()[0]
+    if (!next?.doc || next.doc === current.doc ||
+        !((next.index - current.index) * direction > 0)) return ''
+    current = next
+    view.initTTS()
+    const text = last ? view.tts.end() : view.tts.start()
+    if (text?.trim()) return text
+  }
+  return ''
 }
 
-window.ttsPrevSection = async (last) => {
-  await prevSection()
-  initTts()
-  return last ? reader.view.tts.end() : ttsNext()
-}
+window.ttsNextSection = () => moveTtsSection(1)
+window.ttsPrevSection = last => moveTtsSection(-1, last)
 
-window.ttsNext = async () => {
+window.ttsNext = async (autoNext = true) => {
   const result = reader.view.tts.next(true)
   if (result) return result
-  return await ttsNextSection()
+  return autoNext ? ttsNextSection() : ''
 }
 
 window.ttsPrev = () => {

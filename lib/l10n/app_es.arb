@@ -1,5 +1,8 @@
 {
   "@@locale": "es",
+  "ttsAutoNextChapter": "Reproducir el siguiente capítulo automáticamente",
+  "ttsCloudNotice": "El proveedor recibe el texto y puede cobrar por la lectura. La clave se guarda solo en este dispositivo.",
+  "ttsPlaybackFailed": "Error de lectura. Comprueba el motor de voz, la clave y la conexión.",
   "horizontalScroll": "Desplazamiento horizontal",
   "aiWebSearch": "Buscar en la web",
   "aiWebDeep": "Búsqueda con razonamiento profundo",

@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 enum TtsStateEnum { playing, stopped, paused, continued }
 
 abstract class BaseTts {
+  VoidCallback? onPlaybackError;
+  VoidCallback? onPlaybackEnded;
+
   double get volume;
   set volume(double volume);
 

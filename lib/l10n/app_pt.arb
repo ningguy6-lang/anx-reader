@@ -1,5 +1,8 @@
 {
   "@@locale": "pt",
+  "ttsAutoNextChapter": "Reproduzir o próximo capítulo automaticamente",
+  "ttsCloudNotice": "O serviço recebe o texto e pode cobrar pela leitura. A chave é salva apenas neste dispositivo.",
+  "ttsPlaybackFailed": "Falha na leitura. Verifique o mecanismo de voz, a chave e a rede.",
   "horizontalScroll": "Rolagem horizontal",
   "aiWebSearch": "Pesquisar na web",
   "aiWebDeep": "Pesquisa com raciocínio profundo",

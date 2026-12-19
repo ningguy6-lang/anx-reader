@@ -1,5 +1,8 @@
 {
   "@@locale": "en",
+  "ttsAutoNextChapter": "Automatically play the next chapter",
+  "ttsCloudNotice": "The provider receives text for speech and may charge you. The key is stored only on this device.",
+  "ttsPlaybackFailed": "Playback failed. Check the speech engine, API key and network.",
   "horizontalScroll": "Horizontal scroll",
   "aiWebSearch": "Web search",
   "aiWebDeep": "Search with deep reasoning",

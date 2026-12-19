@@ -1,5 +1,8 @@
 {
   "@@locale": "tr",
+  "ttsAutoNextChapter": "Sonraki bölümü otomatik oynat",
+  "ttsCloudNotice": "Hizmet metni alır ve ücret uygulayabilir. Anahtar yalnızca bu cihazda saklanır.",
+  "ttsPlaybackFailed": "Oynatma başarısız. Ses motorunu, anahtarı ve ağı kontrol edin.",
   "horizontalScroll": "Yatay kaydırma",
   "aiWebSearch": "Web araması",
   "aiWebDeep": "Derin akıl yürütmeyle ara",

@@ -3,6 +3,7 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/tts_providers.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
+import 'package:anx_reader/service/tts/cloud_tts.dart';
 import 'package:anx_reader/service/tts/online_tts.dart';
 import 'package:anx_reader/service/tts/system_tts.dart';
 import 'package:anx_reader/service/tts/tts_factory.dart';
@@ -64,19 +65,11 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
 
     try {
       final tts = TtsFactory().current;
-      await tts.stop();
+      await TtsHandler().stop();
       if (tts is OnlineTts) {
-        if (voiceShortName != null) {
-          await tts.speakWithVoice(text, voiceShortName);
-        } else {
-          await tts.speak(content: text);
-        }
+        await tts.speakWithVoice(text, voiceShortName);
       } else if (tts is SystemTts) {
-        if (voiceShortName != null) {
-          await tts.speakWithVoice(text, voiceShortName);
-        } else {
-          await tts.speak(content: text);
-        }
+        await tts.speakWithVoice(text, voiceShortName);
       }
     } catch (e) {
       AnxLog.severe('TTS Test Speak Error');
@@ -93,7 +86,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                 Text(L10n.of(dialogContext).commonError),
               ],
             ),
-            content: Text(e.toString()),
+            content: Text(L10n.of(dialogContext).ttsPlaybackFailed),
             actions: [
               TextButton(
                 onPressed: () => SmartDialog.dismiss(),
@@ -356,6 +349,14 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
           title: Text(L10n.of(context).settingsNarrateTtsService),
           tiles: [
             SettingsTile.switchTile(
+              title: Text(L10n.of(context).ttsAutoNextChapter),
+              initialValue: Prefs().ttsAutoNextChapter,
+              onToggle: (value) {
+                Prefs().ttsAutoNextChapter = value;
+                setState(() {});
+              },
+            ),
+            SettingsTile.switchTile(
               title: Text(L10n.of(context).allowMixing),
               description: Text(L10n.of(context).enableMixTip),
               initialValue: Prefs().allowMixWithOtherAudio,
@@ -394,7 +395,8 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                               ttsVoicesProvider.future,
                             );
                             if (!context.mounted) return;
-                            if (selectedVoiceModel == null &&
+                            if (ttsServiceId == ref.read(ttsServiceProvider) &&
+                                (selectedVoiceModel?.isEmpty ?? true) &&
                                 voices.isNotEmpty) {
                               final currentLocale = Localizations.localeOf(
                                 context,
@@ -441,28 +443,22 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
           labelText: L10n.of(context).settingsNarrateTtsService,
           border: OutlineInputBorder(),
         ),
+        isExpanded: true,
         items: [
-          DropdownMenuItem(
-            value: 'system',
-            child: Text(L10n.of(context).settingsNarrateSystemTts),
-          ),
-          DropdownMenuItem(
-            value: 'aliyun',
-            child: Text(L10n.of(context).settingsNarrateAliyunTts),
-          ),
-          DropdownMenuItem(
-            value: 'azure',
-            child: Text(L10n.of(context).settingsNarrateAzureTts),
-          ),
-          DropdownMenuItem(
-            value: 'openai',
-            child: Text(L10n.of(context).settingsNarrateOpenAiTts),
-          ),
+          for (final service in tts_svc.TtsService.values)
+            DropdownMenuItem(
+              value: service.name,
+              child: Text(service.getLabel(context)),
+            ),
         ],
         onChanged: (value) async {
           if (value != null && value != currentServiceId) {
             await TtsHandler().switchTtsType(value);
+            if (!mounted) return;
             ref.read(ttsServiceProvider.notifier).setService(value);
+            _currentModelDetails = null;
+            _currentModelLanguageGroup = null;
+            expandedGroups.clear();
 
             // Hide voice list when switching services, require manual fetch
             _showVoiceList = false;
@@ -485,6 +481,9 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     if (service == tts_svc.TtsService.system) return const SizedBox.shrink();
 
     final provider = service.provider;
+    if (provider is CloudTts) {
+      return _SpeechKey(key: ValueKey(serviceId), provider: provider);
+    }
     final configItems = provider.getConfigItems(context);
     if (configItems.isEmpty) return const SizedBox.shrink();
 
@@ -790,5 +789,106 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     }
 
     return voiceModelList;
+  }
+}
+
+class _SpeechKey extends StatefulWidget {
+  const _SpeechKey({super.key, required this.provider});
+  final CloudTts provider;
+  @override
+  State<_SpeechKey> createState() => _SpeechKeyState();
+}
+
+class _SpeechKeyState extends State<_SpeechKey> {
+  final _input = TextEditingController();
+  bool _saved = false;
+  bool _busy = true;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _update();
+  }
+
+  Future<void> _update({bool save = false, bool clear = false}) async {
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    try {
+      final provider = widget.provider;
+      if (save || clear) {
+        final value = _input.text;
+        await TtsHandler().stop();
+        if (save) {
+          await provider.saveKey(value);
+        } else {
+          await provider.clearKey();
+        }
+        if (mounted) _input.clear();
+      }
+      _saved = await provider.hasKey();
+    } catch (_) {
+      _failed = true;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l.ttsCloudNotice, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _input,
+            enabled: !_busy,
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: '${widget.provider.getLabel(context)} API Key',
+              border: const OutlineInputBorder(),
+              hintText: _saved ? '••••••••   ${l.commonSaved}' : null,
+              errorText: _failed ? l.commonError : null,
+              suffixIcon: _saved
+                  ? const Icon(Icons.verified_user_outlined)
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton(
+                onPressed: _busy || _input.text.trim().isEmpty
+                    ? null
+                    : () => _update(save: true),
+                child: Text(l.commonSave),
+              ),
+              if (_saved)
+                TextButton(
+                  onPressed: _busy ? null : () => _update(clear: true),
+                  child: Text('${l.commonDelete} API Key'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }

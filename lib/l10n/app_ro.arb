@@ -1,5 +1,8 @@
 {
   "@@locale": "ro",
+  "ttsAutoNextChapter": "Redă automat capitolul următor",
+  "ttsCloudNotice": "Serviciul primește textul și poate percepe taxe. Cheia se salvează doar pe acest dispozitiv.",
+  "ttsPlaybackFailed": "Redarea a eșuat. Verifică motorul vocal, cheia și rețeaua.",
   "horizontalScroll": "Derulare orizontală",
   "aiWebSearch": "Căutare web",
   "aiWebDeep": "Căutare cu raționament aprofundat",

@@ -1,5 +1,8 @@
 {
   "@@locale": "zh_LZH",
+  "ttsAutoNextChapter": "自動播放下一章",
+  "ttsCloudNotice": "朗讀及試聽會將文字傳給所選服務，可能產生費用。金鑰僅儲存在本機安全儲存區。",
+  "ttsPlaybackFailed": "朗讀中斷，請檢查語音引擎、金鑰和網路。",
   "horizontalScroll": "橫卷右起",
   "aiWebSearch": "網路搜尋",
   "aiWebDeep": "深思搜尋",

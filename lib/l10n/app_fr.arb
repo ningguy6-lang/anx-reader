@@ -1,5 +1,8 @@
 {
   "@@locale": "fr",
+  "ttsAutoNextChapter": "Lire automatiquement le chapitre suivant",
+  "ttsCloudNotice": "Le service reçoit le texte à lire et peut facturer la lecture. La clé est enregistrée uniquement sur cet appareil.",
+  "ttsPlaybackFailed": "Échec de la lecture. Vérifiez le moteur vocal, la clé et le réseau.",
   "horizontalScroll": "Défilement horizontal",
   "aiWebSearch": "Recherche web",
   "aiWebDeep": "Recherche approfondie",
