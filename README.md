@@ -71,6 +71,8 @@ Want to build Anx Reader from source? Please follow these steps:
 
 On macOS, select a full Xcode installation. The sodium native build hook compiles libsodium on the first build.
 
+After [pinning the local Android signing certificate](./docs/android-device.md), run `./release_build.sh android -d` to build and update Anx Reader Vault on a connected device. Omit `-d` to build an ARM64 APK only.
+
 
 ## License
 This project is licensed under the [MIT License](./LICENSE).

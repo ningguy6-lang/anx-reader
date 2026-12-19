@@ -22,6 +22,8 @@ if (flutterVersionName == null) {
     flutterVersionName = '1.0'
 }
 
+// Only the local device script opts in. Normal release builds use key.properties.
+def deviceCert = providers.gradleProperty("vaultDeviceCert").orNull
 def keystoreProperties = new Properties()
 def keystorePropertiesFile = rootProject.file('key.properties')
 if (keystorePropertiesFile.exists()) {
@@ -30,9 +32,11 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace "com.anxcye.anx_reader"
-    // compileSdk flutter.compileSdkVersion
     compileSdk 36
     ndkVersion flutter.ndkVersion
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
@@ -48,7 +52,7 @@ android {
     }
 
     defaultConfig {
-        applicationId "com.anxcye.anx_reader"
+        applicationId "com.anxcye.anxReader.vaultNative"
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
         minSdkVersion flutter.minSdkVersion
@@ -68,9 +72,23 @@ android {
 
     buildTypes {
         release {
-            // signingConfig signingConfigs.debug
-            signingConfig signingConfigs.release
-
+            if (deviceCert == null) {
+                signingConfig signingConfigs.release
+            } else {
+                // Check before AGP can generate a replacement debug keystore.
+                def device = signingConfigs.debug
+                if (!device.storeFile?.isFile()) {
+                    throw new GradleException("Missing existing Android device keystore")
+                }
+                def store = java.security.KeyStore.getInstance(
+                    device.storeFile, device.storePassword.toCharArray())
+                def cert = store.getCertificate(device.keyAlias)
+                def digest = java.security.MessageDigest.getInstance("SHA-256")
+                if (cert == null || digest.digest(cert.encoded).encodeHex().toString() != deviceCert) {
+                    throw new GradleException("Android device signing certificate does not match")
+                }
+                signingConfig device
+            }
         }
     }
 

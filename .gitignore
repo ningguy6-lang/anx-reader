@@ -74,6 +74,10 @@ macos/DerivedData/
 *.mobileprovision
 *.provisionprofile
 identity.sha1
+android.sha256
+*.apk
+*.aab
+*.apks
 *.jks
 key.properties
 google_service_account.json

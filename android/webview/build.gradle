@@ -1,0 +1,22 @@
+// Native module for flutter_inappwebview_android at the revision in pubspec.lock.
+// Keep its manifest, Java, resources and consumer rules. R8 runs at app level.
+apply plugin: "com.android.library"
+
+def upstream = gradle.ext.vaultWebViewSource
+android {
+    namespace "com.pichillilorenzo.flutter_inappwebview_android"
+    compileSdk 36
+    sourceSets.main.setRoot(new File(upstream, "src/main").absolutePath)
+    defaultConfig {
+        minSdk 19
+        vectorDrawables.useSupportLibrary = true
+        consumerProguardFiles new File(upstream, "proguard-rules.pro")
+    }
+}
+
+dependencies {
+    implementation "androidx.webkit:webkit:1.12.0"
+    implementation "androidx.browser:browser:1.8.0"
+    implementation "androidx.appcompat:appcompat:1.6.1"
+    implementation "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0"
+}

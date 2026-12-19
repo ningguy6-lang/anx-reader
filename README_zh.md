@@ -55,3 +55,5 @@ Anx Reader，一款为热爱阅读的你精心打造的电子书阅读器。集�
 - 运行 `flutter run` 启动应用。
 
 macOS 构建需要完整的 Xcode。首次构建时，sodium 的原生构建钩子会编译 libsodium。
+
+Android 专机完成[本机签名配置](./docs/android-device.md)后，运行 `./release_build.sh android -d` 即可编译并覆盖安装 Anx Reader Vault。去掉 `-d` 可以只生成 ARM64 安装包。

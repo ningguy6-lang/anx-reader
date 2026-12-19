@@ -8,6 +8,14 @@ allprojects {
 rootProject.buildDir = '../build'
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
+    // Older plugins declare a lower SDK than their AndroidX dependencies.
+    plugins.withId("com.android.library") {
+        androidComponents.finalizeDsl { library ->
+            if (library.compileSdk == null || library.compileSdk < 36) {
+                library.compileSdk = 36
+            }
+        }
+    }
 }
 subprojects {
     project.evaluationDependsOn(':app')

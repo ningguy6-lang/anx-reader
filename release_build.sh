@@ -2,10 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+case "${1:-}" in
+    android) shift; exec /bin/bash scripts/build_android.sh "$@" ;;
+    -h|--help) echo "usage: $0 {macos|android} [-d]"; exit 0 ;;
+esac
+
 case "$*" in
-    -h|--help) echo "usage: $0 macos [-d]"; exit 0 ;;
     macos|"macos -d") ;;
-    *) echo "usage: $0 macos [-d]" >&2; exit 1 ;;
+    *) echo "usage: $0 {macos|android} [-d]" >&2; exit 1 ;;
 esac
 
 pin="$HOME/Library/Application Support/Anx Reader Vault/Signing/identity.sha1"
