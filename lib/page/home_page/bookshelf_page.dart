@@ -12,8 +12,7 @@ import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/tags.dart';
 import 'package:anx_reader/providers/tb_groups.dart';
 import 'package:anx_reader/service/book.dart';
-import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
-import 'package:anx_reader/utils/platform_utils.dart';
+import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/bookshelf/folder_dialogs.dart';
 import 'package:anx_reader/widgets/bookshelf/shelf_filters.dart';
@@ -24,7 +23,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path/path.dart' as p;
 
 enum _Add { files, existing, folder }
 
@@ -68,14 +66,6 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
     }
   }
 
-  Future<File> _copyToTempFile(String sourcePath, String fileName) async {
-    // The importer deletes its input after use. Keep originals and same-name
-    // books from different folders separate even in a multi-file drop.
-    final tempDir = await (await getAnxTempDir()).createTemp('import-');
-    final target = p.join(tempDir.path, p.basename(fileName));
-    return File(sourcePath).copy(target);
-  }
-
   Future<void> _importBook(int folder) async {
     try {
       final result = await FilePicker.platform.pickFiles(
@@ -83,13 +73,10 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
         allowMultiple: true,
       );
       if (result == null || !mounted) return;
-      final files = await Future.wait([
+      final files = [
         for (final file in result.files)
-          if (AnxPlatform.isAndroid)
-            Future.value(File(file.path!))
-          else
-            _copyToTempFile(file.path!, file.name),
-      ]);
+          if (file.path != null) File(file.path!),
+      ];
       if (!mounted) return;
       clearShelfFilters(ref);
       importBookList(files, context, ref, folderId: folder);
@@ -279,9 +266,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                narrow
-                                    ? l.contextMenuSearch
-                                    : l.searchBooksOrNotes,
+                                l.searchBooksOrNotes,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodyMedium?.copyWith(
@@ -289,6 +274,24 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                                 ),
                               ),
                             ),
+                            if (EnvVar.enableAIFeature)
+                              IconButton(
+                                key: const ValueKey('shelf-ai-settings'),
+                                tooltip: l.findSettingsWithAi,
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 18,
+                                  color: colors.primary,
+                                ),
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        const SearchPage(settingsOnly: true),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -516,16 +519,13 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
         final text = MediaQuery.textScalerOf(context);
         final inset = constraints.maxWidth >= 540 ? 20.0 : 14.0;
         final available = constraints.maxWidth - inset * 2;
-        final columns = math.max(
-          1,
-          (available + 12) ~/ (text.scale(182).clamp(180, 320) + 12),
-        );
         final spacing = constraints.maxWidth < 450 ? 14.0 : 20.0;
         final bookColumns = math.max(
           1,
           (available + spacing) ~/ Prefs().bookCoverWidth.clamp(80, 260),
         );
         final width = (available - (bookColumns - 1) * spacing) / bookColumns;
+        final coverHeight = width * 1.52;
         return CustomScrollView(
           key: PageStorageKey('shelf-$id'),
           controller: widget.controller,
@@ -535,10 +535,13 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                 padding: EdgeInsets.fromLTRB(inset, 6, inset, 6),
                 sliver: SliverGrid.builder(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    mainAxisExtent: 30 + text.scale(40),
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
+                    crossAxisCount: bookColumns,
+                    mainAxisExtent:
+                        coverHeight +
+                        5 +
+                        ShelfFolderTile.captionHeight(context),
+                    crossAxisSpacing: spacing,
+                    mainAxisSpacing: 16,
                   ),
                   itemCount: folders.length,
                   itemBuilder: (context, index) {
@@ -547,6 +550,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                       key: ValueKey('folder-${folder.id}'),
                       folder: folder,
                       count: tree.countIn(folder.id),
+                      preview: tree.previewIn(folder.id),
                       open: () => _open(folder.id),
                       onAction: (action) => _folderAction(tree, folder, action),
                       onDrop: (book) => _moveBooks([book.id], folder.id),
@@ -570,7 +574,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                 sliver: SliverGrid.builder(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: bookColumns,
-                    mainAxisExtent: width * 1.52 + text.scale(58) + 5,
+                    mainAxisExtent: coverHeight + text.scale(58) + 5,
                     mainAxisSpacing: 18,
                     crossAxisSpacing: spacing,
                   ),
@@ -666,10 +670,9 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                       onDragDone: (detail) async {
                         setState(() => _dragging = false);
                         try {
-                          final files = await Future.wait([
-                            for (final file in detail.files)
-                              _copyToTempFile(file.path, file.name),
-                          ]);
+                          final files = [
+                            for (final file in detail.files) File(file.path),
+                          ];
                           if (!mounted) return;
                           clearShelfFilters(ref);
                           importBookList(

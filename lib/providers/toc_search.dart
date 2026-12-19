@@ -8,6 +8,7 @@ part 'toc_search.g.dart';
 class TocSearchState {
   const TocSearchState({
     this.query,
+    this.warning,
     this.progress = 0.0,
     this.results = const [],
     this.isSearching = false,
@@ -15,6 +16,7 @@ class TocSearchState {
   });
 
   final String? query;
+  final String? warning;
   final double progress;
   final List<SearchResultModel> results;
   final bool isSearching;
@@ -24,6 +26,7 @@ class TocSearchState {
 
   TocSearchState copyWith({
     Object? query = _noValue,
+    String? warning,
     double? progress,
     List<SearchResultModel>? results,
     bool? isSearching,
@@ -31,6 +34,7 @@ class TocSearchState {
   }) {
     return TocSearchState(
       query: identical(query, _noValue) ? this.query : query as String?,
+      warning: warning ?? this.warning,
       progress: progress ?? this.progress,
       results: results ?? this.results,
       isSearching: isSearching ?? this.isSearching,
@@ -46,28 +50,29 @@ class TocSearch extends _$TocSearch {
   @override
   TocSearchState build() => const TocSearchState();
 
-  void start(String query) {
-    final sanitized = query.trim();
-    state = TocSearchState(
-      query: sanitized,
-      progress: 0.0,
-      results: const [],
-      isSearching: true,
-    );
+  int _generation = 0;
+  bool isCurrent(int id) => id == _generation && state.isSearching;
+
+  int start(String query) {
+    state = TocSearchState(query: query.trim(), isSearching: true);
+    return ++_generation;
   }
 
-  void updateProgress(double progress) {
+  void append(List<Map<String, dynamic>> batch, double progress) {
+    if (!state.isSearching) return;
     state = state.copyWith(
       progress: progress,
-      isSearching: progress < 1.0,
+      results: batch.isEmpty
+          ? state.results
+          : List.unmodifiable([
+              ...state.results,
+              ...batch.map(SearchResultModel.fromJson),
+            ]),
     );
   }
 
-  void addResult(SearchResultModel result) {
-    final updated = List<SearchResultModel>.from(state.results)..add(result);
-    state = state.copyWith(
-      results: List<SearchResultModel>.unmodifiable(updated),
-    );
+  void finish(String? warning) {
+    state = state.copyWith(isSearching: false, warning: warning);
   }
 
   void updateScrollOffset(double offset) {
@@ -75,6 +80,7 @@ class TocSearch extends _$TocSearch {
   }
 
   void clear() {
+    ++_generation;
     state = const TocSearchState();
   }
 }

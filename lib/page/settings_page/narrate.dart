@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/tts_providers.dart';
@@ -44,8 +45,11 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
   final Map<String, bool> _modelLoadingStates = {};
   bool _mainTestLoading = false;
 
-  Future<void> _testSpeak(String text, String? voiceShortName,
-      {bool isMainButton = false}) async {
+  Future<void> _testSpeak(
+    String text,
+    String? voiceShortName, {
+    bool isMainButton = false,
+  }) async {
     if (isMainButton) {
       if (_mainTestLoading) return;
       setState(() {
@@ -75,7 +79,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
         }
       }
     } catch (e) {
-      AnxLog.severe('TTS Test Speak Error: $e');
+      AnxLog.severe('TTS Test Speak Error');
       if (mounted) {
         final errorColor = Theme.of(context).colorScheme.error;
         SmartDialog.show(
@@ -122,8 +126,10 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     );
 
     final serviceId = Prefs().ttsService;
-    selectedVoiceModel =
-        tts_svc.getTtsService(serviceId).provider.getSelectedVoice();
+    selectedVoiceModel = tts_svc
+        .getTtsService(serviceId)
+        .provider
+        .getSelectedVoice();
     _testTextController.text = "Hello, this is a test.";
   }
 
@@ -131,17 +137,17 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
   void didChangeDependencies() {
     super.didChangeDependencies();
 
-    _highlightAnimation = ColorTween(
-      begin: Theme.of(context).colorScheme.primaryContainer.withAlpha(100),
-      end: Colors.transparent,
-    ).animate(_highlightAnimationController)
-      ..addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
-          setState(() {
-            _highlightedModel = null;
-          });
-        }
-      });
+    _highlightAnimation =
+        ColorTween(
+          begin: Theme.of(context).colorScheme.primaryContainer.withAlpha(100),
+          end: Colors.transparent,
+        ).animate(_highlightAnimationController)..addStatusListener((status) {
+          if (status == AnimationStatus.completed) {
+            setState(() {
+              _highlightedModel = null;
+            });
+          }
+        });
   }
 
   @override
@@ -341,7 +347,8 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
       }
     });
 
-    return ListView(
+    return settingsList(
+      context,
       controller: _scrollController,
       padding: const EdgeInsets.only(bottom: 50.0), // Add padding for bottom
       children: [
@@ -349,13 +356,14 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
           title: Text(L10n.of(context).settingsNarrateTtsService),
           tiles: [
             SettingsTile.switchTile(
-                title: Text(L10n.of(context).allowMixing),
-                description: Text(L10n.of(context).enableMixTip),
-                initialValue: Prefs().allowMixWithOtherAudio,
-                onToggle: (value) {
-                  Prefs().allowMixWithOtherAudio = value;
-                  setState(() {});
-                }),
+              title: Text(L10n.of(context).allowMixing),
+              description: Text(L10n.of(context).enableMixTip),
+              initialValue: Prefs().allowMixWithOtherAudio,
+              onToggle: (value) {
+                Prefs().allowMixWithOtherAudio = value;
+                setState(() {});
+              },
+            ),
           ],
         ),
         SettingsSection(
@@ -375,29 +383,30 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
               child: Padding(
                 padding: const EdgeInsets.all(8.0),
                 child: _showVoiceList
-                    ? Column(
-                        children: [..._buildVoiceListContent()],
-                      )
+                    ? Column(children: [..._buildVoiceListContent()])
                     : Center(
                         child: AnxButton(
                           onPressed: () async {
                             setState(() {
                               _showVoiceList = true;
                             });
-                            final voices =
-                                await ref.refresh(ttsVoicesProvider.future);
+                            final voices = await ref.refresh(
+                              ttsVoicesProvider.future,
+                            );
+                            if (!context.mounted) return;
                             if (selectedVoiceModel == null &&
                                 voices.isNotEmpty) {
-                              final currentLocale =
-                                  Localizations.localeOf(context);
+                              final currentLocale = Localizations.localeOf(
+                                context,
+                              );
                               final currentLangCode =
                                   currentLocale.languageCode;
 
                               // Try to find a voice matching current language
                               TtsVoice? match = voices.firstWhere(
-                                (v) => v.locale
-                                    .toLowerCase()
-                                    .startsWith(currentLangCode.toLowerCase()),
+                                (v) => v.locale.toLowerCase().startsWith(
+                                  currentLangCode.toLowerCase(),
+                                ),
                                 orElse: () => voices.firstWhere(
                                   // Fallback to English
                                   (v) =>
@@ -411,13 +420,14 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                             }
                           },
                           child: Text(
-                              L10n.of(context).settingsNarrateGetVoiceList),
+                            L10n.of(context).settingsNarrateGetVoiceList,
+                          ),
                         ),
                       ),
               ),
-            )
+            ),
           ],
-        )
+        ),
       ],
     );
   }
@@ -433,17 +443,21 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
         ),
         items: [
           DropdownMenuItem(
-              value: 'system',
-              child: Text(L10n.of(context).settingsNarrateSystemTts)),
+            value: 'system',
+            child: Text(L10n.of(context).settingsNarrateSystemTts),
+          ),
           DropdownMenuItem(
-              value: 'aliyun',
-              child: Text(L10n.of(context).settingsNarrateAliyunTts)),
+            value: 'aliyun',
+            child: Text(L10n.of(context).settingsNarrateAliyunTts),
+          ),
           DropdownMenuItem(
-              value: 'azure',
-              child: Text(L10n.of(context).settingsNarrateAzureTts)),
+            value: 'azure',
+            child: Text(L10n.of(context).settingsNarrateAzureTts),
+          ),
           DropdownMenuItem(
-              value: 'openai',
-              child: Text(L10n.of(context).settingsNarrateOpenAiTts)),
+            value: 'openai',
+            child: Text(L10n.of(context).settingsNarrateOpenAiTts),
+          ),
         ],
         onChanged: (value) async {
           if (value != null && value != currentServiceId) {
@@ -454,8 +468,10 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
             _showVoiceList = false;
 
             // Sync selected voice model for the new service
-            selectedVoiceModel =
-                tts_svc.getTtsService(value).provider.getSelectedVoice();
+            selectedVoiceModel = tts_svc
+                .getTtsService(value)
+                .provider
+                .getSelectedVoice();
 
             setState(() {});
           }
@@ -498,7 +514,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
       data: (voices) {
         if (voices.isEmpty) {
           return [
-            Center(child: Text(L10n.of(context).settingsNarrateNoVoicesFound))
+            Center(child: Text(L10n.of(context).settingsNarrateNoVoicesFound)),
           ];
         }
 
@@ -520,8 +536,10 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                     icon: Icon(Icons.play_arrow),
                     label: Text(L10n.of(context).commonTest),
                     onPressed: () => _testSpeak(
-                        _testTextController.text, selectedVoiceModel,
-                        isMainButton: true),
+                      _testTextController.text,
+                      selectedVoiceModel,
+                      isMainButton: true,
+                    ),
                   ),
                 ),
               ),
@@ -570,8 +588,9 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                 Row(
                   children: [
                     CircleAvatar(
-                      backgroundColor:
-                          Theme.of(context).colorScheme.primaryContainer,
+                      backgroundColor: Theme.of(context)
+                          .colorScheme
+                          .primaryContainer,
                       radius: 24,
                       child: Icon(
                         _getGenderIcon(_getCurrentModelGender()),
@@ -648,8 +667,10 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
       List<TtsVoice> voicesInLanguage = language.value;
 
       // Assign key for auto-scroll
-      final GlobalKey key =
-          _languageKeys.putIfAbsent(languageName, () => GlobalKey());
+      final GlobalKey key = _languageKeys.putIfAbsent(
+        languageName,
+        () => GlobalKey(),
+      );
 
       voiceModelList.add(
         Column(
@@ -687,8 +708,8 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                 String localizationedGender = gender.toLowerCase() == 'female'
                     ? L10n.of(context).settingsNarrateVoiceModelFemale
                     : gender.toLowerCase() == 'male'
-                        ? L10n.of(context).settingsNarrateVoiceModelMale
-                        : gender;
+                    ? L10n.of(context).settingsNarrateVoiceModelMale
+                    : gender;
 
                 final description = voice.description;
                 final subtitle = description.isNotEmpty
@@ -707,8 +728,9 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                   },
                   child: ExpansionTile(
                     leading: CircleAvatar(
-                      backgroundColor:
-                          Theme.of(context).colorScheme.primaryContainer,
+                      backgroundColor: Theme.of(context)
+                          .colorScheme
+                          .primaryContainer,
                       child: Icon(
                         _getGenderIcon(gender),
                         color: Theme.of(context).colorScheme.onPrimaryContainer,
@@ -717,14 +739,17 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                     title: Text(
                       displayName,
                       style: TextStyle(
-                        fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.normal,
+                        fontWeight: isSelected
+                            ? FontWeight.bold
+                            : FontWeight.normal,
                       ),
                     ),
                     subtitle: Text(subtitle),
                     trailing: isSelected
-                        ? Icon(Icons.check,
-                            color: Theme.of(context).primaryColor)
+                        ? Icon(
+                            Icons.check,
+                            color: Theme.of(context).primaryColor,
+                          )
                         : null,
                     children: [
                       Row(
@@ -740,14 +765,15 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                           ),
                           AnxButton(
                             type: AnxButtonType.outlined,
-                            child:
-                                Text(L10n.of(context).settingsNarrateUseVoice),
+                            child: Text(
+                              L10n.of(context).settingsNarrateUseVoice,
+                            ),
                             onPressed: () {
                               _selectVoiceModel(shortName);
                             },
-                          )
+                          ),
                         ],
-                      )
+                      ),
                     ],
                   ),
                 );

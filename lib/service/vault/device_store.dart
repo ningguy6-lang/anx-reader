@@ -20,6 +20,14 @@ class SystemDeviceStore implements DeviceStore {
     : _name = 'anx.voice.device.v1',
       _channel = const MethodChannel('anx/voice-device');
 
+  const SystemDeviceStore.ai()
+    : _name = 'anx.ai.device.v1',
+      _channel = const MethodChannel('anx/ai-device');
+
+  const SystemDeviceStore.conversion()
+    : _name = 'anx.conversion.device.v1',
+      _channel = const MethodChannel('anx/conversion-device');
+
   final String _name;
   final MethodChannel _channel;
   FlutterSecureStorage get _storage => FlutterSecureStorage(
@@ -34,6 +42,14 @@ class SystemDeviceStore implements DeviceStore {
   // Android's plugin backend uses preferences. The native bridge uses Keystore
   // and noBackupFilesDir instead. Local Mac builds use hardware-bound Keychain.
   bool get _native => Platform.isAndroid || Platform.isMacOS;
+
+  /// macOS can show a login Keychain prompt even when a field is obscured.
+  /// null means this platform uses its regular settings read.
+  static Future<bool?> settingsPresence(DeviceStore store) async {
+    if (!Platform.isMacOS || store is! SystemDeviceStore) return null;
+    return await store._channel.invokeMethod<bool>('contains') ?? true;
+  }
+
   FlutterSecureStorage get _plugin {
     if (!(Platform.isIOS || Platform.isWindows || Platform.isLinux)) {
       throw UnsupportedError('Secure storage unavailable');

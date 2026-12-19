@@ -12,9 +12,11 @@ import 'package:path/path.dart' as path;
 String readFileWithEncoding(File file) {
   bool checkGarbled(String content) {
     final garbledPattern = RegExp(
-        r'Õ|Ê|�|Ç|³|¾|Ð|Ó|Î|Á|É|�|Ã|Ä|Å|Æ|Ë|Ì|Í|Ï|Ò|Ó|Ô|Õ|Ö|Ù|Ú|Û|Ü|Ý|à|á|â|ã|ä|å|æ|è|é|ê|ë|ì|í|î|ï|ð|ñ|ò|ó|ô|õ|ö|ù|ú|û|ü|ý|ÿ|\x00-\x1F\x7F|｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ|€|�');
-    final sampleContent =
-        content.length > 500 ? content.substring(0, 500) : content;
+      r'Õ|Ê|�|Ç|³|¾|Ð|Ó|Î|Á|É|�|Ã|Ä|Å|Æ|Ë|Ì|Í|Ï|Ò|Ó|Ô|Õ|Ö|Ù|Ú|Û|Ü|Ý|à|á|â|ã|ä|å|æ|è|é|ê|ë|ì|í|î|ï|ð|ñ|ò|ó|ô|õ|ö|ù|ú|û|ü|ý|ÿ|\x00-\x1F\x7F|｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ|€|�',
+    );
+    final sampleContent = content.length > 500
+        ? content.substring(0, 500)
+        : content;
 
     final matches = garbledPattern.allMatches(sampleContent);
 
@@ -41,7 +43,8 @@ String readFileWithEncoding(File file) {
       AnxLog.info('Convert: Detected garbled text ${entry.key}');
     } catch (e) {
       AnxLog.warning(
-          'Convert: Failed to read file with encoding: ${entry.key}');
+        'Convert: Failed to read file with encoding: ${entry.key}',
+      );
     }
   }
 
@@ -73,8 +76,9 @@ List<Section> _buildSectionsFromMatches({
     final title = match.group(0)?.trim() ?? 'Chapter ${i + 1}';
 
     final startPos = match.end;
-    final endPos =
-        i < matches.length - 1 ? matches[i + 1].start : content.length;
+    final endPos = i < matches.length - 1
+        ? matches[i + 1].start
+        : content.length;
 
     final rawBody = content.substring(startPos, endPos);
     final body = rawBody.trim();
@@ -101,23 +105,33 @@ List<Section> _fallbackChunking(String filename, String content) {
   while (startIndex < content.length) {
     final endIndex = startIndex + 20000;
     if (endIndex >= content.length) {
-      sections.add(Section('No.${sections.length + 1}',
-          content.substring(startIndex).trim(), singleLevel));
+      sections.add(
+        Section(
+          'No.${sections.length + 1}',
+          content.substring(startIndex).trim(),
+          singleLevel,
+        ),
+      );
       break;
     }
 
     final nextNewline = content.indexOf('\n', endIndex);
     final chapterEndIndex = nextNewline == -1 ? content.length : nextNewline;
 
-    sections.add(Section('No.${sections.length + 1}',
-        content.substring(startIndex, chapterEndIndex).trim(), singleLevel));
+    sections.add(
+      Section(
+        'No.${sections.length + 1}',
+        content.substring(startIndex, chapterEndIndex).trim(),
+        singleLevel,
+      ),
+    );
     startIndex = chapterEndIndex + 1;
   }
 
   return sections;
 }
 
-Future<File> convertFromTxt(File file) async {
+Future<File> convertFromTxt(File file, {Directory? workspace}) async {
   // Use path.basename to extract filename cross-platform (handles both / and \)
   var filename = path.basenameWithoutExtension(file.path);
 
@@ -125,8 +139,6 @@ Future<File> convertFromTxt(File file) async {
       RegExp(r'(?<=《)[^》]+').firstMatch(filename)?.group(0) ?? filename;
   final authorString =
       RegExp(r'(?<=作者：).*').firstMatch(filename)?.group(0) ?? 'Unknown';
-
-  AnxLog.info('convert from txt. title: $titleString, author: $authorString');
 
   // read file
   String content = readFileWithEncoding(file);
@@ -141,8 +153,7 @@ Future<File> convertFromTxt(File file) async {
   try {
     patternStr = rule.buildRegExp();
   } catch (error) {
-    AnxLog.warning(
-        'Convert: Invalid chapter split rule ${rule.name}, using default. $error');
+    AnxLog.warning('Convert: Invalid chapter split rule, using default.');
     patternStr = getDefaultChapterSplitRule().buildRegExp();
   }
 
@@ -166,11 +177,16 @@ Future<File> convertFromTxt(File file) async {
 
   AnxLog.info('Convert: Starting EPUB creation...');
   try {
-    final epubFile = await createEpub(titleString, authorString, sections);
-    AnxLog.info('Convert: EPUB created successfully at ${epubFile.path}');
+    final epubFile = await createEpub(
+      titleString,
+      authorString,
+      sections,
+      workspace: workspace,
+    );
+    AnxLog.info('Convert: EPUB created successfully');
     return epubFile;
   } catch (e) {
-    AnxLog.severe('Convert: Failed to create EPUB: $e');
+    AnxLog.severe('Convert: Failed to create EPUB');
     rethrow;
   }
 }

@@ -276,7 +276,11 @@ class Sync extends _$Sync {
   }) async {
     final client = _syncClient;
     if (client == null) {
-      if (trigger == SyncTrigger.auto) VaultSession.device.schedule();
+      if (trigger == SyncTrigger.auto) {
+        VaultSession.device.schedule();
+      } else {
+        await VaultSession.device.synchronize();
+      }
       return;
     }
 
@@ -824,12 +828,9 @@ class Sync extends _$Sync {
       await io.File(backupPath).copy(localDbPath);
       await DBHelper().initDB();
 
-      // Refresh related providers
-      try {
-        ref.read(bookListProvider.notifier).refresh();
-        ref.read(groupDaoProvider.notifier).refresh();
-      } catch (e) {
-        AnxLog.info('Failed to refresh providers after restore: $e');
+      if (ref.mounted) {
+        ref.invalidate(bookListProvider);
+        ref.invalidate(groupDaoProvider);
       }
 
       AnxToast.show(L10n.of(navigatorKey.currentContext!).restoreSuccess);

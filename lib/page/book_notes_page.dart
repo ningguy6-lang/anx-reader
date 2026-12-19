@@ -34,11 +34,11 @@ class BookNotesPage extends ConsumerStatefulWidget {
 
 class _BookNotesPageState extends ConsumerState<BookNotesPage> {
   Widget bookInfo(BuildContext context, Book book, int numberOfNotes) {
-    TextStyle titleStyle = const TextStyle(
+    TextStyle titleStyle = TextStyle(
       fontSize: 24,
       fontWeight: FontWeight.bold,
       overflow: TextOverflow.ellipsis,
-      fontFamily: 'SourceHanSerif',
+      fontFamily: Prefs().displayFont,
     );
     return FilledContainer(
       padding: const EdgeInsets.all(10.0),
@@ -414,7 +414,7 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
     TextStyle textStyle = TextStyle(
         fontSize: 18,
         color: Theme.of(context).textTheme.bodyLarge!.color,
-        fontFamily: 'SourceHanSerif');
+        fontFamily: Prefs().displayFont);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

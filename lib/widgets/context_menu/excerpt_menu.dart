@@ -1,10 +1,9 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/reading/reading_session.dart';
 import 'package:anx_reader/constants/note_annotations.dart';
-import 'package:anx_reader/dao/book_note.dart';
 import 'package:anx_reader/enums/search_display_mode.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
-import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/service/translate/index.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
@@ -22,15 +21,14 @@ import 'package:url_launcher/url_launcher.dart';
 class ExcerptMenu extends StatefulWidget {
   final String annoCfi;
   final String annoContent;
-  final int? id;
+  final String? color, type;
+  final VoidCallback? onEdit, onDelete;
+  final ValueChanged<String>? onColor, onType;
   final Function() onClose;
   final bool footnote;
   final BoxDecoration decoration;
   final Function() toggleTranslationMenu;
-  final void Function({bool? show}) toggleReaderNoteMenu;
   final void Function({bool? show, String? query}) toggleSearchMenu;
-  final Future<void> Function(int noteId) openReaderNoteMenu;
-  final void Function(int noteId) onNoteCreated;
   final Axis axis;
   final bool reverse;
 
@@ -38,15 +36,17 @@ class ExcerptMenu extends StatefulWidget {
     super.key,
     required this.annoCfi,
     required this.annoContent,
-    this.id,
+    this.color,
+    this.type,
+    this.onEdit,
+    this.onDelete,
+    this.onColor,
+    this.onType,
     required this.onClose,
     required this.footnote,
     required this.decoration,
     required this.toggleTranslationMenu,
-    required this.toggleReaderNoteMenu,
     required this.toggleSearchMenu,
-    required this.openReaderNoteMenu,
-    required this.onNoteCreated,
     required this.axis,
     required this.reverse,
   });
@@ -57,165 +57,25 @@ class ExcerptMenu extends StatefulWidget {
 
 class ExcerptMenuState extends State<ExcerptMenu> {
   bool deleteConfirm = false;
-  int? noteId;
-  BookNote? _currentNote;
-  late String annoType;
-  late String annoColor;
-
-  @override
-  initState() {
-    super.initState();
-    annoType = Prefs().annotationType;
-    annoColor = Prefs().annotationColor;
-    _initializeExistingNote();
-  }
-
-  Future<void> _initializeExistingNote() async {
-    final existingId = widget.id;
-    if (existingId == null) {
-      return;
-    }
-
-    try {
-      final note = await bookNoteDao.selectBookNoteById(existingId);
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _currentNote = note;
-        noteId = note.id;
-        annoType = note.type;
-        annoColor = note.color;
-      });
-      if (!widget.footnote &&
-          note.readerNote != null &&
-          note.readerNote!.isNotEmpty) {
-        await widget.openReaderNoteMenu(note.id!);
-      }
-    } catch (_) {
-      // When the note cannot be loaded we keep the defaults from Prefs.
-    }
-  }
-
-  Future<BookNote?> _fetchLatestNote() async {
-    final existingId = noteId ?? widget.id;
-    if (existingId == null) {
-      return null;
-    }
-
-    try {
-      return await bookNoteDao.selectBookNoteById(existingId);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<BookNote> _persistNote(
-      {String? color, String? type, String? content}) async {
-    final existingNote = await _fetchLatestNote() ?? _currentNote;
-    final now = DateTime.now();
-
-    final resolvedContent = (content ?? widget.annoContent).trim().isNotEmpty
-        ? (content ?? widget.annoContent)
-        : (existingNote?.content ?? widget.annoContent);
-    final resolvedType = type ?? existingNote?.type ?? annoType;
-    final resolvedColor = color ?? existingNote?.color ?? annoColor;
-
-    final BookNote bookNote = BookNote(
-      id: existingNote?.id ?? widget.id,
-      bookId:
-          existingNote?.bookId ?? epubPlayerKey.currentState!.widget.book.id,
-      content: resolvedContent,
-      cfi: existingNote?.cfi ?? widget.annoCfi,
-      chapter:
-          existingNote?.chapter ?? epubPlayerKey.currentState!.chapterTitle,
-      type: resolvedType,
-      color: resolvedColor,
-      readerNote: existingNote?.readerNote,
-      createTime: existingNote?.createTime ?? now,
-      updateTime: now,
-    );
-
-    final id = await bookNoteDao.save(bookNote);
-    bookNote.setId(id);
-    widget.onNoteCreated(id);
-
-    if (mounted) {
-      setState(() {
-        _currentNote = bookNote;
-        noteId = id;
-        annoType = resolvedType;
-        annoColor = resolvedColor;
-      });
-    } else {
-      _currentNote = bookNote;
-      noteId = id;
-      annoType = resolvedType;
-      annoColor = resolvedColor;
-    }
-
-    return bookNote;
-  }
-
   Icon deleteIcon() {
     return deleteConfirm
-        ? const Icon(
-            EvaIcons.close_circle,
-            color: Colors.red,
-          )
+        ? const Icon(EvaIcons.close_circle, color: Colors.red)
         : const Icon(Icons.delete);
   }
 
   void deleteHandler() {
     if (deleteConfirm) {
-      if (widget.id != null) {
-        bookNoteDao.deleteBookNoteById(widget.id!);
-        epubPlayerKey.currentState!.removeAnnotation(widget.annoCfi);
-      }
-      widget.onClose();
+      widget.onDelete?.call();
     } else {
-      setState(() {
-        deleteConfirm = true;
-      });
+      setState(() => deleteConfirm = true);
     }
-  }
-
-  Future<void> onColorSelected(String color, {bool close = true}) async {
-    Prefs().annotationColor = color;
-    if (mounted) {
-      setState(() {
-        annoColor = color;
-      });
-    } else {
-      annoColor = color;
-    }
-    final bookNote = await _persistNote(color: color);
-    epubPlayerKey.currentState!.addAnnotation(bookNote);
-    if (close) {
-      widget.onClose();
-    }
-  }
-
-  Future<void> onTypeSelected(String type) async {
-    Prefs().annotationType = type;
-    if (mounted) {
-      setState(() {
-        annoType = type;
-      });
-    } else {
-      annoType = type;
-    }
-    final bookNote = await _persistNote(type: type);
-    epubPlayerKey.currentState!.addAnnotation(bookNote);
   }
 
   Widget iconButton({required Icon icon, required Function() onPressed}) {
     return IconButton(
       padding: const EdgeInsets.all(2),
       constraints: const BoxConstraints(),
-      style: const ButtonStyle(
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
+      style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
       icon: icon,
       onPressed: onPressed,
     );
@@ -223,22 +83,23 @@ class ExcerptMenuState extends State<ExcerptMenu> {
 
   Widget colorButton(String color) {
     return iconButton(
-      icon: Icon(
-        Icons.circle,
-        color: Color(int.parse('0x88$color')),
-      ),
+      icon: Icon(Icons.circle, color: Color(int.parse('0x88$color'))),
       onPressed: () {
-        onColorSelected(color);
+        widget.onColor?.call(color);
       },
     );
   }
 
   Widget typeButton(String type, IconData icon) {
     return iconButton(
-      icon: Icon(icon,
-          color: annoType == type ? Color(int.parse('0xff$annoColor')) : null),
+      icon: Icon(
+        icon,
+        color: widget.type == type
+            ? Color(int.parse('0xff${widget.color}'))
+            : null,
+      ),
       onPressed: () {
-        onTypeSelected(type);
+        widget.onType?.call(type);
       },
     );
   }
@@ -252,10 +113,8 @@ class ExcerptMenuState extends State<ExcerptMenu> {
         axis: widget.axis,
         mainAxisSize: MainAxisSize.min,
         children: [
-          iconButton(
-            onPressed: deleteHandler,
-            icon: deleteIcon(),
-          ),
+          if (widget.onDelete != null)
+            iconButton(onPressed: deleteHandler, icon: deleteIcon()),
           for (final type in notesType) typeButton(type.type, type.icon),
           for (String color in notesColors) colorButton(color),
         ],
@@ -275,8 +134,10 @@ class ExcerptMenuState extends State<ExcerptMenu> {
               key: const ValueKey('selection-translate'),
               compact: true,
               onTap: widget.toggleTranslationMenu,
-              icon: Icon(Icons.translate,
-                  color: Theme.of(context).colorScheme.primary),
+              icon: Icon(
+                Icons.translate,
+                color: Theme.of(context).colorScheme.primary,
+              ),
               text: Prefs().translateService == TranslateService.ai
                   ? L10n.of(context).selectionAiTranslate
                   : L10n.of(context).contextMenuTranslate,
@@ -352,16 +213,7 @@ class ExcerptMenuState extends State<ExcerptMenu> {
           if (!widget.footnote)
             IconAndText(
               compact: true,
-              onTap: () async {
-                epubPlayerKey.currentState?.setSelectionClearLocked(true);
-                await onColorSelected(annoColor, close: false);
-                final targetId = noteId ?? widget.id;
-                if (targetId != null) {
-                  await widget.openReaderNoteMenu(targetId);
-                } else {
-                  widget.toggleReaderNoteMenu(show: true);
-                }
-              },
+              onTap: widget.onEdit,
               icon: const Icon(EvaIcons.edit_2_outline),
               text: L10n.of(context).contextMenuWriteIdea,
             ),
@@ -372,7 +224,10 @@ class ExcerptMenuState extends State<ExcerptMenu> {
                 final excerpt = widget.annoContent;
                 final navigator = Navigator.of(context, rootNavigator: true);
                 widget.onClose();
-                openVoiceAssistant(navigator.overlay!.context, excerpt: excerpt);
+                openVoiceAssistant(
+                  navigator.overlay!.context,
+                  excerpt: excerpt,
+                );
               },
               icon: const Icon(Icons.mic_none_rounded),
               text: '语音提问',
@@ -381,20 +236,29 @@ class ExcerptMenuState extends State<ExcerptMenu> {
           if (EnvVar.enableAIFeature)
             IconAndText(
               compact: true,
-              onTap: () {
+              onTap: () async {
+                final player = epubPlayerKey.currentState;
+                if (player == null) return;
+                final text = widget.annoContent;
+                final cfi = widget.annoCfi;
                 widget.onClose();
-                final key = readingPageKey.currentState;
-                if (key != null) {
-                  key.showAiChat(
-                    content: widget.annoContent,
-                    sendImmediate: false,
+                try {
+                  final quote = await player.source.read(cfi: cfi);
+                  if (!quote.readable ||
+                      quote.text != SourceRange.normalize(text) ||
+                      !player.mounted) {
+                    throw StateError('选区无法验证');
+                  }
+                  await readingPageKey.currentState?.showAiChat(
+                    content: text,
+                    quote: quote,
                   );
-                  key.aiChatKey.currentState?.inputController.text =
-                      widget.annoContent;
+                } catch (_) {
+                  AnxToast.show('未能核对原文，请重新选择原书文字');
                 }
               },
               icon: const Icon(EvaIcons.message_circle_outline),
-              text: L10n.of(context).navBarAI,
+              text: '问这段',
             ),
           // share
           IconAndText(
@@ -431,7 +295,9 @@ class ExcerptMenuState extends State<ExcerptMenu> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SingleChildScrollView(
-                  scrollDirection: widget.axis, child: operatorMenu),
+                scrollDirection: widget.axis,
+                child: operatorMenu,
+              ),
               const SizedBox.square(dimension: 10),
               if (!widget.footnote)
                 SingleChildScrollView(

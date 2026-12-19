@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/convert_chinese_mode.dart';
 import 'package:anx_reader/enums/reading_info.dart';
@@ -7,8 +8,7 @@ import 'package:anx_reader/enums/code_highlight_theme.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/reading_info.dart';
 import 'package:anx_reader/page/reading_page.dart';
-import 'package:anx_reader/page/settings_page/subpage/fonts.dart';
-import 'package:anx_reader/utils/env_var.dart';
+import 'package:anx_reader/page/settings_page/subpage/font_manager.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
@@ -34,8 +34,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(L10n.of(context).readingPageConvertChinese,
-                  style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                L10n.of(context).readingPageConvertChinese,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               Row(
                 children: [
                   Expanded(
@@ -62,11 +64,12 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                         setState(() {
                           // Prefs().readingRules.convertChineseMode =
                           //     ConvertChineseMode.values.byName(value.first);
-                          Prefs().readingRules = Prefs()
-                              .readingRules
-                              .copyWith(convertChineseMode: value.first);
-                          epubPlayerKey.currentState
-                              ?.changeReadingRules(Prefs().readingRules);
+                          Prefs().readingRules = Prefs().readingRules.copyWith(
+                            convertChineseMode: value.first,
+                          );
+                          epubPlayerKey.currentState?.changeReadingRules(
+                            Prefs().readingRules,
+                          );
                         });
                       },
                     ),
@@ -97,8 +100,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(L10n.of(context).readingPageColumnCount,
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              L10n.of(context).readingPageColumnCount,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             Row(
               children: [
                 Expanded(
@@ -123,9 +128,9 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                     selected: {Prefs().bookStyle.maxColumnCount},
                     onSelectionChanged: (value) {
                       setState(() {
-                        final newBookStyle = Prefs()
-                            .bookStyle
-                            .copyWith(maxColumnCount: value.first);
+                        final newBookStyle = Prefs().bookStyle.copyWith(
+                          maxColumnCount: value.first,
+                        );
                         Prefs().saveBookStyleToPrefs(newBookStyle);
                         epubPlayerKey.currentState?.changeStyle(newBookStyle);
                       });
@@ -147,8 +152,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           children: [
             Row(
               children: [
-                Text(L10n.of(context).readingPageColumnThreshold,
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  L10n.of(context).readingPageColumnThreshold,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 const SizedBox(width: 8),
                 Text(
                   '${Prefs().bookStyle.columnThreshold.toInt()}px',
@@ -159,9 +166,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
             if (Prefs().bookStyle.maxColumnCount == 0)
               Text(
                 L10n.of(context).readingPageColumnThresholdTip,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Colors.grey,
-                    ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: Colors.grey),
               ),
             Slider(
               value: Prefs().bookStyle.columnThreshold,
@@ -172,8 +178,9 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
               onChanged: Prefs().bookStyle.maxColumnCount == 0
                   ? (value) {
                       setState(() {
-                        final newBookStyle =
-                            Prefs().bookStyle.copyWith(columnThreshold: value);
+                        final newBookStyle = Prefs().bookStyle.copyWith(
+                          columnThreshold: value,
+                        );
                         Prefs().saveBookStyleToPrefs(newBookStyle);
                         epubPlayerKey.currentState?.changeStyle(newBookStyle);
                       });
@@ -191,8 +198,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(L10n.of(context).readingPageWritingDirection,
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              L10n.of(context).readingPageWritingDirection,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             Row(
               children: [
                 Expanded(
@@ -219,8 +228,9 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                     selected: {Prefs().writingMode},
                     onSelectionChanged: (value) {
                       setState(() {
-                        final newBookStyle =
-                            Prefs().bookStyle.copyWith(maxColumnCount: 1);
+                        final newBookStyle = Prefs().bookStyle.copyWith(
+                          maxColumnCount: 1,
+                        );
                         Prefs().saveBookStyleToPrefs(newBookStyle);
                         Prefs().writingMode = value.first;
                         epubPlayerKey.currentState?.changeStyle(newBookStyle);
@@ -317,10 +327,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           }) {
             return Row(
               children: [
-                SizedBox(
-                  width: 96,
-                  child: Text(label),
-                ),
+                SizedBox(width: 96, child: Text(label)),
                 Expanded(
                   child: Slider(
                     value: value,
@@ -348,10 +355,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -441,20 +445,28 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              buildSectionSettings(
-                title: L10n.of(context).readingPageHeaderSettings,
-                section: readingInfo.header,
-                onChanged: (section) {
-                  updateReadingInfo(readingInfo.copyWith(header: section));
-                },
+              SettingFocus.mark(
+                context,
+                L10n.of(context).readingPageHeaderSettings,
+                buildSectionSettings(
+                  title: L10n.of(context).readingPageHeaderSettings,
+                  section: readingInfo.header,
+                  onChanged: (section) {
+                    updateReadingInfo(readingInfo.copyWith(header: section));
+                  },
+                ),
               ),
               const Divider(),
-              buildSectionSettings(
-                title: L10n.of(context).readingPageFooterSettings,
-                section: readingInfo.footer,
-                onChanged: (section) {
-                  updateReadingInfo(readingInfo.copyWith(footer: section));
-                },
+              SettingFocus.mark(
+                context,
+                L10n.of(context).readingPageFooterSettings,
+                buildSectionSettings(
+                  title: L10n.of(context).readingPageFooterSettings,
+                  section: readingInfo.footer,
+                  onChanged: (section) {
+                    updateReadingInfo(readingInfo.copyWith(footer: section));
+                  },
+                ),
               ),
             ],
           );
@@ -462,17 +474,19 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
       );
     }
 
-    Widget downloadFonts() {
+    Widget manageFonts() {
       return ListTile(
         contentPadding: EdgeInsets.zero,
-        title: Text(L10n.of(context).downloadFonts),
+        title: const Text('字体管理'),
         leading: const Icon(Icons.font_download_outlined),
         trailing: const Icon(Icons.arrow_forward_ios),
         onTap: () {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (context) => const FontsSettingPage(),
+              builder: (context) => FontManagerPage(
+                book: epubPlayerKey.currentState?.widget.book,
+              ),
             ),
           );
         },
@@ -504,8 +518,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(L10n.of(context).codeHighlightTheme,
-                  style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                L10n.of(context).codeHighlightTheme,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               const SizedBox(height: 8),
               // Quick toggle: Off / Light / Dark
               Row(
@@ -533,8 +549,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                         Prefs().codeHighlightTheme == CodeHighlightThemeEnum.off
                             ? 'off'
                             : Prefs().codeHighlightTheme.isLight
-                                ? 'light'
-                                : 'dark'
+                            ? 'light'
+                            : 'dark',
                       },
                       onSelectionChanged: (value) {
                         setState(() {
@@ -560,8 +576,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                 const SizedBox(height: 16),
                 // Light themes section
                 if (Prefs().codeHighlightTheme.isLight) ...[
-                  Text(L10n.of(context).codeHighlightLightThemes,
-                      style: Theme.of(context).textTheme.bodySmall),
+                  Text(
+                    L10n.of(context).codeHighlightLightThemes,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
@@ -585,8 +603,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                 ],
                 // Dark themes section
                 if (Prefs().codeHighlightTheme.isDark) ...[
-                  Text(L10n.of(context).codeHighlightDarkThemes,
-                      style: Theme.of(context).textTheme.bodySmall),
+                  Text(
+                    L10n.of(context).codeHighlightDarkThemes,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
@@ -619,17 +639,39 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
       padding: const EdgeInsets.all(18.0),
       child: Column(
         children: [
-          if (EnvVar.enableOnlineFonts) ...[
-            downloadFonts(),
-            const Divider(height: 20),
-          ],
-          writingMode(),
-          translationMode(),
-          columnCount(),
-          columnThreshold(),
-          convertChinese(),
+          manageFonts(),
+          const Divider(height: 20),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageWritingDirection,
+            writingMode(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readAlong,
+            translationMode(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageColumnCount,
+            columnCount(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageColumnThreshold,
+            columnThreshold(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageConvertChinese,
+            convertChinese(),
+          ),
           const Divider(height: 15),
-          codeHighlightTheme(),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).codeHighlightTheme,
+            codeHighlightTheme(),
+          ),
           const Divider(height: 15),
           readingInfo(),
         ],

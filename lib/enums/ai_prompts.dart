@@ -6,11 +6,16 @@ enum AiPrompts {
   translate,
   fullTextTranslate,
   mindmap,
+  readingAnalysis,
 }
 
 extension AiPromptsJson on AiPrompts {
   String getPrompt() {
     switch (this) {
+      case AiPrompts.readingAnalysis:
+        return '请帮我复盘这段时间的阅读。先用具体数字概括阅读节奏、持续性和变化，再指出做得好的一点和最值得改善的一点。'
+            '结合我实际能投入的时间，给出 2 到 3 条可执行的建议，以及未来一周可以尝试的阅读计划。'
+            '样本不足时请说明，不要把阅读时长当作理解程度。用简洁的中文回答。';
       case AiPrompts.test:
         return '''
 Write a concise and friendly self-introduction. Use the language code: {{language_locale}}

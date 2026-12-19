@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -73,9 +74,13 @@ class _TranslateSettingState extends State<TranslateSetting> {
               ),
             ),
             CustomSettingsTile(
-              child: Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: autoTranslateSelection(),
+              child: SettingFocus.mark(
+                context,
+                L10n.of(context).readingPageAutoTranslateSelection,
+                Padding(
+                  padding: const EdgeInsets.all(8.0),
+                  child: autoTranslateSelection(),
+                ),
               ),
             ),
           ],

@@ -14,7 +14,7 @@ class BookContentSearchTool
   ) : super(
           name: 'book_content_search',
           description:
-              'Locate passages inside a specific book you already know the numeric id for. Supply a keyword or phrase to retrieve chapters containing matching text along with highlighted snippets. Ideal when you need supporting quotations or to confirm context while discussing the book. Returns matched chapters with chapter metadata, snippet previews, and match counts.',
+              'Search a known book ID for a phrase. Check completed and coverage. Report unreadable pages, missing text layers or truncation to the user. Never infer absence from incomplete results. Cite the returned CFIs.',
           inputJsonSchema: const {
             'type': 'object',
             'properties': {
@@ -46,7 +46,7 @@ class BookContentSearchTool
             },
             'required': ['bookId', 'keyword'],
           },
-          timeout: const Duration(seconds: 20),
+          timeout: const Duration(minutes: 3),
         );
 
   final BookContentSearchRepository _repository;

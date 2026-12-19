@@ -11,15 +11,13 @@ void receiveShareIntent(WidgetRef ref) {
 
   // receive sharing intent
   Future<void> handleShare(SharedMedia? media) async {
-    AnxLog.info('share: Receive share intent called, ${media?.content}');
+    AnxLog.info('share: Receive share intent called');
     if (media == null ||
         media.attachments == null ||
         media.attachments!.isEmpty) {
       AnxLog.info('share: Receive share intent: no media or empty');
       return;
     }
-    AnxLog.info(
-        'share: Receive share intent: ${media.attachments!.map((e) => e?.path).join(', ')}');
 
     List<File> files = [];
     for (var item in media.attachments!) {

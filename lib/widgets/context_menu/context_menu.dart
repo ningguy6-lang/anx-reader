@@ -1,3 +1,5 @@
+import 'package:anx_reader/utils/toast/common.dart';
+
 import 'dart:math' as math;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -11,49 +13,59 @@ import 'package:flutter/material.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import 'package:anx_reader/dao/book_note.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/models/book_note.dart';
 
 Future<void> showContextMenu(
-    BuildContext context,
-    double left,
-    double top,
-    double right,
-    double bottom,
-    String annoContent,
-    String annoCfi,
-    int? annoId,
-    bool footnote,
-    Axis axis,
-    {String? contextText}) async {
+  BuildContext context,
+  double left,
+  double top,
+  double right,
+  double bottom,
+  String annoContent,
+  String annoCfi,
+  int? annoId,
+  bool footnote,
+  Axis axis, {
+  String? contextText,
+}) async {
   final playerKey = epubPlayerKey.currentState;
   if (playerKey == null) return;
-  bool isNewNote = false;
-
-  if (Prefs().autoMarkSelection && annoId == null) {
-    // Auto-highlight logic
-    final String type = Prefs().annotationType;
-    final String color = Prefs().annotationColor;
-
-    final BookNote bookNote = BookNote(
-      bookId: playerKey.book.id,
-      content: annoContent,
-      cfi: annoCfi,
-      chapter: playerKey.chapterTitle,
-      type: type,
-      color: color,
-      createTime: DateTime.now(),
-      updateTime: DateTime.now(),
-    );
-
-    final id = await bookNoteDao.save(bookNote);
-    if (!context.mounted || !playerKey.mounted) return;
-    bookNote.setId(id);
-    playerKey.addAnnotation(bookNote);
-    annoId = id;
-    isNewNote = true;
+  final generation = ++playerKey.selectionGeneration;
+  bool active() =>
+      context.mounted &&
+      playerKey.mounted &&
+      playerKey.selectionGeneration == generation &&
+      identical(epubPlayerKey.currentState, playerKey);
+  final target = BookNote(
+    id: annoId,
+    bookId: playerKey.book.id,
+    cfi: annoCfi,
+    content: annoContent,
+    chapter: playerKey.chapterTitle,
+    type: Prefs().annotationType,
+    color: Prefs().annotationColor,
+    updateTime: DateTime.now(),
+  );
+  BookNote? existing;
+  var isNewNote = false;
+  if (!footnote) {
+    try {
+      existing = await bookNoteDao.resolve(target);
+      if (!active()) return;
+      if (existing == null && Prefs().autoMarkSelection) {
+        existing = await bookNoteDao.commit(target, onlyIfMissing: true);
+        VaultSession.device.schedule();
+        if (!active()) return;
+        playerKey.addAnnotation(existing);
+        isNewNote = true;
+      }
+    } catch (_) {
+      if (active()) AnxToast.show('批注读取或自动标注失败，请重新选择');
+      return;
+    }
   }
-
-  if (!context.mounted) return;
+  if (!context.mounted || !active()) return;
   final renderBox =
       epubPlayerKey.currentContext?.findRenderObject() as RenderBox?;
   final renderBoxSize = renderBox?.size;
@@ -84,8 +96,10 @@ Future<void> showContextMenu(
   const double verticalMargin = 16;
   const double gap = 12;
 
-  final double maxMenuWidth =
-      math.min(350, math.max(120, screenWidth - horizontalMargin * 2));
+  final double maxMenuWidth = math.min(
+    350,
+    math.max(120, screenWidth - horizontalMargin * 2),
+  );
   final double effectiveHeight = math.max(0, screenHeight - keyboardInset);
   final double maxHeightCandidate = effectiveHeight - verticalMargin * 2;
   final double rawMaxHeight = math.min(
@@ -100,17 +114,6 @@ Future<void> showContextMenu(
   final menuConstraints = BoxConstraints(
     maxWidth: maxMenuWidth,
     maxHeight: maxMenuHeight,
-  );
-
-  final initialPlacement = _resolveMenuPlacement(
-    axis: axis,
-    selectionRect: selectionRect,
-    viewportRect: viewportRect,
-    menuSize: Size(maxMenuWidth, maxMenuHeight),
-    horizontalMargin: horizontalMargin,
-    verticalMargin: verticalMargin,
-    gap: gap,
-    bottomInset: keyboardInset,
   );
 
   playerKey.removeOverlay();
@@ -136,35 +139,33 @@ Future<void> showContextMenu(
           offset: const Offset(0, 3),
         ),
       if (Prefs().eInkMode)
-        const BoxShadow(
-          color: Colors.black,
-          spreadRadius: 1,
-          blurRadius: 0,
-        ),
+        const BoxShadow(color: Colors.black, spreadRadius: 1, blurRadius: 0),
     ],
   );
 
-  playerKey.contextMenuEntry = OverlayEntry(builder: (context) {
-    return _ContextMenuOverlay(
-      axis: axis,
-      selectionRect: selectionRect,
-      viewportRect: viewportRect,
-      annoContent: annoContent,
-      annoCfi: annoCfi,
-      annoId: annoId,
-      footnote: footnote,
-      contextText: contextText,
-      decoration: decoration,
-      onClose: onClose,
-      menuConstraints: menuConstraints,
-      initialPlacement: initialPlacement,
-      showTranslationDefault: !isNewNote && Prefs().autoTranslateSelection,
-      horizontalMargin: horizontalMargin,
-      verticalMargin: verticalMargin,
-      gap: gap,
-      initialBottomInset: keyboardInset,
-    );
-  });
+  playerKey.contextMenuEntry = OverlayEntry(
+    builder: (context) {
+      return ReaderSelectionMenu(
+        axis: axis,
+        selectionRect: selectionRect,
+        viewportRect: viewportRect,
+        annoContent: annoContent,
+        annoCfi: annoCfi,
+        note: existing ?? target,
+        footnote: footnote,
+        contextText: contextText,
+        decoration: decoration,
+        onClose: onClose,
+        menuConstraints: menuConstraints,
+        notes: bookNoteDao,
+        showTranslationDefault: !isNewNote && Prefs().autoTranslateSelection,
+        horizontalMargin: horizontalMargin,
+        verticalMargin: verticalMargin,
+        gap: gap,
+        initialBottomInset: keyboardInset,
+      );
+    },
+  );
 
   Overlay.of(context).insert(playerKey.contextMenuEntry!);
 }
@@ -196,8 +197,10 @@ _MenuPlacement _resolveMenuPlacement({
   final double menuWidth = menuSize.width;
   final double menuHeight = menuSize.height;
 
-  final double clampedViewportBottom =
-      math.max(viewportRect.top, viewportRect.bottom - bottomInset);
+  final double clampedViewportBottom = math.max(
+    viewportRect.top,
+    viewportRect.bottom - bottomInset,
+  );
 
   if (axis == Axis.horizontal) {
     final double spaceAbove = selectionRect.top - viewportRect.top;
@@ -246,20 +249,21 @@ _MenuPlacement _resolveMenuPlacement({
   );
 }
 
-class _ContextMenuOverlay extends StatefulWidget {
-  const _ContextMenuOverlay({
+class ReaderSelectionMenu extends StatefulWidget {
+  const ReaderSelectionMenu({
+    super.key,
     required this.axis,
     required this.selectionRect,
     required this.viewportRect,
     required this.annoContent,
     required this.annoCfi,
-    required this.annoId,
+    required this.note,
     required this.footnote,
     this.contextText,
     required this.decoration,
     required this.onClose,
     required this.menuConstraints,
-    required this.initialPlacement,
+    required this.notes,
     required this.showTranslationDefault,
     required this.horizontalMargin,
     required this.verticalMargin,
@@ -272,13 +276,13 @@ class _ContextMenuOverlay extends StatefulWidget {
   final Rect viewportRect;
   final String annoContent;
   final String annoCfi;
-  final int? annoId;
+  final BookNote note;
   final bool footnote;
   final String? contextText;
   final BoxDecoration decoration;
   final VoidCallback onClose;
   final BoxConstraints menuConstraints;
-  final _MenuPlacement initialPlacement;
+  final BookNoteDao notes;
   final bool showTranslationDefault;
   final double horizontalMargin;
   final double verticalMargin;
@@ -286,14 +290,12 @@ class _ContextMenuOverlay extends StatefulWidget {
   final double initialBottomInset;
 
   @override
-  State<_ContextMenuOverlay> createState() => _ContextMenuOverlayState();
+  State<ReaderSelectionMenu> createState() => _ReaderSelectionMenuState();
 }
 
-class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
+class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
     with WidgetsBindingObserver {
   final GlobalKey _menuKey = GlobalKey();
-  final GlobalKey<ReaderNoteMenuState> _readerNoteMenuKey =
-      GlobalKey<ReaderNoteMenuState>();
 
   late Offset _position;
   late bool _reverse;
@@ -304,16 +306,35 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
   bool _waitingForFirstMeasurement = true;
   late BoxConstraints _menuConstraints;
   late double _bottomInset;
-  int? _noteId;
+  late BookNote _note;
+  String? _color, _type;
+  bool _editing = false;
+  bool _busy = false;
+  bool _failed = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _position = widget.initialPlacement.offset;
-    _reverse = widget.initialPlacement.shouldReverse;
+    final initial = _resolveMenuPlacement(
+      axis: widget.axis,
+      selectionRect: widget.selectionRect,
+      viewportRect: widget.viewportRect,
+      menuSize: widget.menuConstraints.biggest,
+      horizontalMargin: widget.horizontalMargin,
+      verticalMargin: widget.verticalMargin,
+      gap: widget.gap,
+      bottomInset: widget.initialBottomInset,
+    );
+    _position = initial.offset;
+    _reverse = initial.shouldReverse;
     _showTranslationMenu = widget.showTranslationDefault;
-    _noteId = widget.annoId;
+    _note = widget.note;
+    _showReaderNoteMenu =
+        !widget.footnote && (_note.readerNote?.isNotEmpty ?? false);
+    if (_showReaderNoteMenu) {
+      epubPlayerKey.currentState?.setSelectionClearLocked(true);
+    }
     _bottomInset = widget.initialBottomInset;
     _menuConstraints = _buildConstraints(widget.initialBottomInset);
     _scheduleRecalculate();
@@ -379,7 +400,7 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
     if (renderBox == null) {
       final bool needsStateUpdate =
           (_bottomInset - currentBottomInset).abs() > 0.5 ||
-              _menuConstraints.maxHeight != newConstraints.maxHeight;
+          _menuConstraints.maxHeight != newConstraints.maxHeight;
 
       if (needsStateUpdate) {
         setState(() {
@@ -404,7 +425,7 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
 
     final bool positionChanged =
         (_position.dx - placement.offset.dx).abs() > 0.5 ||
-            (_position.dy - placement.offset.dy).abs() > 0.5;
+        (_position.dy - placement.offset.dy).abs() > 0.5;
 
     final bool bottomInsetChanged =
         (_bottomInset - currentBottomInset).abs() > 0.5;
@@ -412,7 +433,8 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
     final bool constraintsChanged =
         _menuConstraints.maxHeight != newConstraints.maxHeight;
 
-    final bool shouldUpdate = _waitingForFirstMeasurement ||
+    final bool shouldUpdate =
+        _waitingForFirstMeasurement ||
         positionChanged ||
         _reverse != placement.shouldReverse ||
         bottomInsetChanged ||
@@ -434,7 +456,9 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
       _showTranslationMenu = !_showTranslationMenu;
       if (_showTranslationMenu && _showSearchMenu) {
         _showSearchMenu = false;
-        epubPlayerKey.currentState?.setSelectionClearLocked(_showReaderNoteMenu);
+        epubPlayerKey.currentState?.setSelectionClearLocked(
+          _showReaderNoteMenu,
+        );
       }
     });
     _scheduleRecalculate();
@@ -462,40 +486,59 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
       if (query != null) _searchQuery = query;
     });
     _scheduleRecalculate(
-      delay:
-          _showSearchMenu ? const Duration(milliseconds: 300) : Duration.zero,
+      delay: _showSearchMenu
+          ? const Duration(milliseconds: 300)
+          : Duration.zero,
     );
   }
 
-  Future<void> _openReaderNoteMenu(int noteId) async {
-    _toggleReaderNoteMenu(show: true);
-    if (_readerNoteMenuKey.currentState == null) {
-      await Future.delayed(const Duration(milliseconds: 50));
-    }
-    await _readerNoteMenuKey.currentState?.showNoteDialog(noteId);
-    _scheduleRecalculate(delay: const Duration(milliseconds: 300));
-  }
-
-  void _handleNoteCreated(int noteId) {
-    if (_noteId == noteId) {
+  Future<void> _commit({
+    String? color,
+    String? type,
+    String? thought,
+    bool delete = false,
+  }) async {
+    if (_busy) return;
+    if (_editing && thought == null && !delete) {
+      setState(() {
+        _color = color ?? _color;
+        _type = type ?? _type;
+      });
       return;
     }
     setState(() {
-      _noteId = noteId;
+      _busy = true;
+      _failed = false;
     });
-  }
-
-  void _handleReaderNoteVisibilityChange(bool visible) {
-    epubPlayerKey.currentState?.setSelectionClearLocked(visible);
-    if (_showReaderNoteMenu == visible) {
-      return;
+    final player = epubPlayerKey.currentState;
+    try {
+      if (delete) {
+        await widget.notes.deleteBookNoteById(_note.id!, expected: _note);
+        VaultSession.device.schedule();
+        if (!mounted) return;
+        player?.removeAnnotation(_note.cfi);
+      } else {
+        final saved = await widget.notes.commit(
+          _note,
+          color: color ?? _color,
+          type: type ?? _type,
+          thought: thought == _note.readerNote ? null : thought,
+        );
+        VaultSession.device.schedule();
+        if (!mounted) return;
+        _note = saved;
+        if (color != null || _color != null) {
+          Prefs().annotationColor = saved.color;
+        }
+        if (type != null || _type != null) Prefs().annotationType = saved.type;
+        player?.addAnnotation(saved);
+      }
+      if (delete || thought != null || color != null) widget.onClose();
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    setState(() {
-      _showReaderNoteMenu = visible;
-    });
-    _scheduleRecalculate(
-      delay: visible ? const Duration(milliseconds: 300) : Duration.zero,
-    );
   }
 
   void _handleReaderNoteSizeChanged() {
@@ -511,9 +554,9 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
         child: Stack(
           children: [
             GestureDetector(
-              onTap: widget.onClose,
+              onTap: _busy ? null : widget.onClose,
               child: IgnorePointer(
-                ignoring: _waitingForFirstMeasurement,
+                ignoring: _waitingForFirstMeasurement || _busy,
                 child: Opacity(
                   opacity: _waitingForFirstMeasurement ? 0 : 1,
                   child: Container(
@@ -536,15 +579,23 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
                                 ExcerptMenu(
                                   annoCfi: widget.annoCfi,
                                   annoContent: widget.annoContent,
-                                  id: widget.annoId,
+                                  type: _type ?? _note.type,
+                                  color: _color ?? _note.color,
+                                  onDelete: _note.id == null
+                                      ? null
+                                      : () => _commit(delete: true),
+                                  onType: (type) => _commit(type: type),
+                                  onColor: (color) => _commit(color: color),
                                   onClose: widget.onClose,
                                   footnote: widget.footnote,
                                   decoration: widget.decoration,
                                   toggleTranslationMenu: _toggleTranslationMenu,
-                                  toggleReaderNoteMenu: _toggleReaderNoteMenu,
+
                                   toggleSearchMenu: _toggleSearchMenu,
-                                  openReaderNoteMenu: _openReaderNoteMenu,
-                                  onNoteCreated: _handleNoteCreated,
+                                  onEdit: () {
+                                    _editing = true;
+                                    _toggleReaderNoteMenu(show: true);
+                                  },
                                   axis: widget.axis,
                                   reverse: _reverse,
                                 ),
@@ -552,20 +603,29 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
                             ),
                           ],
                         ),
+                        if (_failed)
+                          Material(
+                            color: Theme.of(context).colorScheme.errorContainer,
+                            child: const Padding(
+                              padding: EdgeInsets.all(6),
+                              child: Text('批注未保存，请检查存储空间或重新加载最新笔记。'),
+                            ),
+                          ),
                         if (_showReaderNoteMenu) ...[
                           const SizedBox.square(dimension: 10),
                           AxisFlex(
                             axis: widget.axis,
                             children: [
                               ReaderNoteMenu(
-                                key: _readerNoteMenuKey,
-                                noteId: _noteId,
+                                initialText: _note.readerNote ?? '',
+                                busy: _busy,
+                                styleChanged: _type != null || _color != null,
+                                onChanged: () => _editing = true,
                                 decoration: widget.decoration,
                                 axis: widget.axis,
-                                onVisibilityChange:
-                                    _handleReaderNoteVisibilityChange,
+
                                 onSizeChanged: _handleReaderNoteSizeChanged,
-                                onSaved: widget.onClose,
+                                onSave: (text) => _commit(thought: text),
                               ),
                             ],
                           ),
@@ -580,10 +640,11 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
                               axis: widget.axis,
                               contextText: widget.contextText,
                               onModalChanged: (open) {
-                                epubPlayerKey.currentState?.setSelectionClearLocked(
-                                  open || _showReaderNoteMenu,
-                                  keepOverlay: true,
-                                );
+                                epubPlayerKey.currentState
+                                    ?.setSelectionClearLocked(
+                                      open || _showReaderNoteMenu,
+                                      keepOverlay: true,
+                                    );
                               },
                             ),
                           ),

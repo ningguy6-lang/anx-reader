@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/ai_prompts.dart';
 import 'package:anx_reader/enums/ai_chat_display_mode.dart';
@@ -71,10 +72,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
         "title": l10n.settingsAiPromptSummaryThePreviousContent,
         "variables": ["previous_content"],
       },
-      {
-        "identifier": AiPrompts.translate,
-        "title": l10n.selectionPrompt,
-      },
+      {"identifier": AiPrompts.translate, "title": l10n.selectionPrompt},
       {
         "identifier": AiPrompts.fullTextTranslate,
         "title": l10n.settingsAiPromptFullTextTranslate,
@@ -84,7 +82,12 @@ class _AISettingsState extends ConsumerState<AISettings> {
         "identifier": AiPrompts.mindmap,
         "title": l10n.settingsAiPromptMindmap,
         "variables": [],
-      }
+      },
+      {
+        "identifier": AiPrompts.readingAnalysis,
+        "title": "阅读统计分析",
+        "variables": [],
+      },
     ];
 
     var promptTile = CustomSettingsTile(
@@ -93,85 +96,80 @@ class _AISettingsState extends ConsumerState<AISettings> {
         shrinkWrap: true,
         itemCount: prompts.length,
         itemBuilder: (context, index) {
+          final identifier = prompts[index]["identifier"] as AiPrompts;
           return SettingsTile.navigation(
             title: Text(prompts[index]["title"]),
             onPressed: (context) {
-              if (prompts[index]["identifier"] == AiPrompts.translate) {
+              if (identifier == AiPrompts.translate) {
                 editSelectionPrompt(context);
                 return;
               }
-              SmartDialog.show(builder: (context) {
-                final controller = TextEditingController(
-                  text: Prefs().getAiPrompt(
-                    AiPrompts.values[index],
-                  ),
-                );
+              SmartDialog.show(
+                builder: (context) {
+                  final controller = TextEditingController(
+                    text: Prefs().getAiPrompt(identifier),
+                  );
 
-                return AlertDialog(
-                  title: Text(L10n.of(context).commonEdit),
-                  content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextField(
-                        maxLines: 10,
-                        controller: controller,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
+                  return AlertDialog(
+                    title: Text(L10n.of(context).commonEdit),
+                    content: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextField(
+                          maxLines: 10,
+                          controller: controller,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                          ),
                         ),
-                      ),
-                      Wrap(
-                        children: [
-                          for (var variable in prompts[index]["variables"])
-                            TextButton(
-                              onPressed: () {
-                                // insert the variables at the cursor
-                                if (controller.selection.start == -1 ||
-                                    controller.selection.end == -1) {
-                                  return;
-                                }
+                        Wrap(
+                          children: [
+                            for (var variable in prompts[index]["variables"])
+                              TextButton(
+                                onPressed: () {
+                                  // insert the variables at the cursor
+                                  if (controller.selection.start == -1 ||
+                                      controller.selection.end == -1) {
+                                    return;
+                                  }
 
-                                TextSelection.fromPosition(
-                                  TextPosition(
-                                    offset: controller.selection.start,
-                                  ),
-                                );
+                                  TextSelection.fromPosition(
+                                    TextPosition(
+                                      offset: controller.selection.start,
+                                    ),
+                                  );
 
-                                controller.text = controller.text.replaceRange(
-                                  controller.selection.start,
-                                  controller.selection.end,
-                                  '{{$variable}}',
-                                );
-                              },
-                              child: Text(
-                                '{{$variable}}',
+                                  controller.text = controller.text
+                                      .replaceRange(
+                                        controller.selection.start,
+                                        controller.selection.end,
+                                        '{{$variable}}',
+                                      );
+                                },
+                                child: Text('{{$variable}}'),
                               ),
-                            ),
-                        ],
-                      )
+                          ],
+                        ),
+                      ],
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () {
+                          Prefs().deleteAiPrompt(identifier);
+                          controller.text = Prefs().getAiPrompt(identifier);
+                        },
+                        child: Text(L10n.of(context).commonReset),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          Prefs().saveAiPrompt(identifier, controller.text);
+                        },
+                        child: Text(L10n.of(context).commonSave),
+                      ),
                     ],
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () {
-                        Prefs().deleteAiPrompt(AiPrompts.values[index]);
-                        controller.text = Prefs().getAiPrompt(
-                          AiPrompts.values[index],
-                        );
-                      },
-                      child: Text(L10n.of(context).commonReset),
-                    ),
-                    TextButton(
-                      onPressed: () {
-                        Prefs().saveAiPrompt(
-                          AiPrompts.values[index],
-                          controller.text,
-                        );
-                      },
-                      child: Text(L10n.of(context).commonSave),
-                    ),
-                  ],
-                );
-              });
+                  );
+                },
+              );
             },
           );
         },
@@ -214,104 +212,129 @@ class _AISettingsState extends ConsumerState<AISettings> {
       ),
     );
 
-    return settingsSections(sections: [
-      SettingsSection(
-        title: Text(L10n.of(context).settingsAiServices),
-        tiles: [
-          SettingsTile.navigation(
-            title: Text(l10n.settingsAiProviders),
-            description: _buildProviderDescription(),
-            onPressed: (context) {
-              Navigator.push(
+    return settingsSections(
+      sections: [
+        SettingsSection(
+          title: Text(L10n.of(context).settingsAiServices),
+          tiles: [
+            SettingsTile.navigation(
+              title: Text(l10n.settingsAiProviders),
+              description: _buildProviderDescription(),
+              onPressed: (context) {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const AiProviderListPage(),
+                  ),
+                );
+              },
+            ),
+            CustomSettingsTile(
+              child: SettingFocus.mark(
                 context,
-                MaterialPageRoute(
-                  builder: (context) => const AiProviderListPage(),
-                ),
-              );
-            },
-          ),
-          CustomSettingsTile(
-              child: _AiRpmTile(setState: () => setState(() {}))),
-          // SettingsTile.navigation(
-          //   leading: const Icon(Icons.chat),
-          //   title: Text(L10n.of(context).aiChat),
-          //   onPressed: (context) {
-          //     Navigator.push(
-          //       context,
-          //       CupertinoPageRoute(
-          //         builder: (context) => const AiChatPage(),
-          //       ),
-          //     );
-          //   },
-          // ),
-        ],
-      ),
-      SettingsSection(
-        title: Text(L10n.of(context).settingsAiChatDisplay),
-        tiles: [
-          aiChatDisplayModeTile(),
-          if (Prefs().aiChatDisplayMode != AiChatDisplayMode.popup)
-            aiPanelPositionTile(),
-        ],
-      ),
-      SettingsSection(
-        title: Text(L10n.of(context).settingsAiPrompt),
-        tiles: [
-          promptTile,
-        ],
-      ),
-      SettingsSection(
-        title: Text(L10n.of(context).settingsAiUserPrompts),
-        tiles: [
-          userPromptsTile(),
-        ],
-      ),
-      SettingsSection(
-        title: Text(l10n.settingsAiTools),
-        tiles: [
-          toolsTile,
-        ],
-      ),
-      SettingsSection(
-        title: Text(L10n.of(context).settingsAiCache),
-        tiles: [
-          CustomSettingsTile(
-            child: ListTile(
-              title: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(L10n.of(context).settingsAiCacheSize),
-                  Text(
-                    L10n.of(context).settingsAiCacheCurrentSize(ref
-                        .watch(aiCacheCountProvider)
-                        .when(
-                            data: (value) => value,
-                            loading: () => 0,
-                            error: (error, stack) => 0)),
-                  ),
-                ],
-              ),
-              subtitle: Row(
-                children: [
-                  Text(Prefs().maxAiCacheCount.toString()),
-                  Expanded(
-                    child: Slider(
-                      value: Prefs().maxAiCacheCount.toDouble(),
-                      min: 0,
-                      max: 1000,
-                      divisions: 100,
-                      label: Prefs().maxAiCacheCount.toString(),
-                      onChanged: (value) {
-                        Prefs().maxAiCacheCount = value.toInt();
-                        setState(() {});
-                      },
-                    ),
-                  ),
-                ],
+                L10n.of(context).settingsAiRpm,
+                _AiRpmTile(setState: () => setState(() {})),
               ),
             ),
-          ),
-          SettingsTile.navigation(
+            CustomSettingsTile(
+              child: ListenableBuilder(
+                listenable: Prefs(),
+                builder: (context, _) => SettingFocus.mark(
+                  context,
+                  '阅读统计分析发送提醒',
+                  ListTile(
+                    leading: const Icon(Icons.privacy_tip_outlined),
+                    title: const Text('阅读统计分析发送提醒'),
+                    subtitle: Text(
+                      Prefs().readingAnalysisApprovedScope == null
+                          ? '每次发送前确认数据和接收方'
+                          : '已对上次确认的模型和数据范围关闭提醒',
+                    ),
+                    trailing: Prefs().readingAnalysisApprovedScope == null
+                        ? null
+                        : TextButton(
+                            onPressed: () =>
+                                Prefs().setReadingAnalysisApprovedScope(null),
+                            child: const Text('恢复提醒'),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+            // SettingsTile.navigation(
+            //   leading: const Icon(Icons.chat),
+            //   title: Text(L10n.of(context).aiChat),
+            //   onPressed: (context) {
+            //     Navigator.push(
+            //       context,
+            //       CupertinoPageRoute(
+            //         builder: (context) => const AiChatPage(),
+            //       ),
+            //     );
+            //   },
+            // ),
+          ],
+        ),
+        SettingsSection(
+          title: Text(L10n.of(context).settingsAiChatDisplay),
+          tiles: [
+            aiChatDisplayModeTile(),
+            if (Prefs().aiChatDisplayMode != AiChatDisplayMode.popup)
+              aiPanelPositionTile(),
+          ],
+        ),
+        SettingsSection(
+          title: Text(L10n.of(context).settingsAiPrompt),
+          tiles: [promptTile],
+        ),
+        SettingsSection(
+          title: Text(L10n.of(context).settingsAiUserPrompts),
+          tiles: [userPromptsTile()],
+        ),
+        SettingsSection(title: Text(l10n.settingsAiTools), tiles: [toolsTile]),
+        SettingsSection(
+          title: Text(L10n.of(context).settingsAiCache),
+          tiles: [
+            CustomSettingsTile(
+              child: ListTile(
+                title: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(L10n.of(context).settingsAiCacheSize),
+                    Text(
+                      L10n.of(context).settingsAiCacheCurrentSize(
+                        ref
+                            .watch(aiCacheCountProvider)
+                            .when(
+                              data: (value) => value,
+                              loading: () => 0,
+                              error: (error, stack) => 0,
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
+                subtitle: Row(
+                  children: [
+                    Text(Prefs().maxAiCacheCount.toString()),
+                    Expanded(
+                      child: Slider(
+                        value: Prefs().maxAiCacheCount.toDouble(),
+                        min: 0,
+                        max: 1000,
+                        divisions: 100,
+                        label: Prefs().maxAiCacheCount.toString(),
+                        onChanged: (value) {
+                          Prefs().maxAiCacheCount = value.toInt();
+                          setState(() {});
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SettingsTile.navigation(
               title: Text(L10n.of(context).settingsAiCacheClear),
               onPressed: (context) {
                 SmartDialog.show(
@@ -334,16 +357,20 @@ class _AISettingsState extends ConsumerState<AISettings> {
                     ],
                   ),
                 );
-              }),
-        ],
-      ),
-    ]);
+              },
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   // Build description showing current selected provider
   Widget? _buildProviderDescription() {
-    final provider =
-        ref.read(aiProvidersProvider.notifier).getSelectedProvider();
+    ref.watch(aiProvidersProvider);
+    final provider = ref
+        .read(aiProvidersProvider.notifier)
+        .getSelectedProvider();
     if (provider == null) {
       return null;
     }
@@ -474,16 +501,16 @@ class _AISettingsState extends ConsumerState<AISettings> {
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    const Icon(Icons.info_outline,
-                        size: 16, color: Colors.grey),
+                    const Icon(
+                      Icons.info_outline,
+                      size: 16,
+                      color: Colors.grey,
+                    ),
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
                         L10n.of(context).settingsAiUserPromptsHint,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey[600],
-                        ),
+                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
                       ),
                     ),
                   ],

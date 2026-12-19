@@ -43,9 +43,10 @@ export class FixedLayout extends HTMLElement {
     #right
     #center
     #side
-    // 'paginated' (one or two pages per screen) or 'scrolled' (continuous
-    // vertical scrolling, pages fitted to the width of the view)
+    // Continuous pages fit the width for vertical scrolling, or the height
+    // for a right-to-left horizontal strip.
     #flow = 'paginated'
+    #horizontal = false
     // `spread` from the book's rendition, kept because `#maxColumnCount` can
     // override it
     #metaSpread
@@ -61,6 +62,7 @@ export class FixedLayout extends HTMLElement {
     #lastReportedIndex = -1
     #loadingRows = new Set()
     #scrollFrame = null
+    #slideFrame = null
     #aspect = 1000 / 1414
     #aspectInitialized = false
     // page that was asked for but could not be scrolled to yet, because the
@@ -95,6 +97,16 @@ export class FixedLayout extends HTMLElement {
         }
         .scroller::-webkit-scrollbar {
             display: none;
+        }
+        .scroller[dir="rtl"] {
+            display: flex;
+            align-items: flex-start;
+            /* We keep the leading page in place as real page sizes arrive. */
+            overflow-anchor: none;
+        }
+        .scroller[dir="rtl"] > .row {
+            flex: none;
+            direction: ltr;
         }
         .row {
             display: flex;
@@ -139,8 +151,18 @@ export class FixedLayout extends HTMLElement {
                 iframe.removeEventListener('load', onload)
                 const doc = iframe.contentDocument
                 doc.position = position
+                iframe.sectionIndex = index
                 this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
                 const { width, height } = getViewport(doc, this.defaultViewport)
+                this.dispatchEvent(new CustomEvent('create-overlayer', { detail: {
+                    doc, index, attach: overlayer => {
+                        iframe.overlayer = overlayer
+                        doc.body.append(overlayer.element)
+                        requestAnimationFrame(() => {
+                            if (iframe.isConnected) overlayer.redraw()
+                        })
+                    },
+                } }))
                 resolve({
                     element, iframe,
                     width: parseFloat(width),
@@ -267,6 +289,8 @@ export class FixedLayout extends HTMLElement {
     // rendition: 1 forces a single page, 2 forces two pages side by side.
     // In scrolled mode everything is a single page unless two are requested.
     #effectiveSpread() {
+        // The spine order alone determines the page order in the strip.
+        if (this.#horizontal) return 'none'
         if (this.#maxColumnCount === 1) return 'none'
         if (this.#maxColumnCount === 2) return 'both'
         if (this.#flow === 'scrolled') return 'none'
@@ -312,20 +336,19 @@ export class FixedLayout extends HTMLElement {
         }, [{}])
     }
     attributeChangedCallback(name, _, value) {
-        if (!this.book) return
         if (name === 'flow') {
-            const flow = value === 'scrolled' ? 'scrolled' : 'paginated'
-            if (flow === this.#flow) return
+            const horizontal = value === 'scrolled-rtl'
+            const flow = horizontal || value === 'scrolled' ? 'scrolled' : 'paginated'
+            if (flow === this.#flow && horizontal === this.#horizontal) return
+            this.#horizontal = horizontal
             this.#flow = flow
-            this.#applyLayout()
+            if (this.book) this.#applyLayout()
         } else if (name === 'max-column-count') {
             const count = parseInt(value)
             const maxColumnCount = Number.isNaN(count) ? 0 : count
             if (maxColumnCount === this.#maxColumnCount) return
             this.#maxColumnCount = maxColumnCount
-            this.spread = this.#effectiveSpread()
-            this.#buildSpreads()
-            this.#applyLayout()
+            if (this.book && this.spread !== this.#effectiveSpread()) this.#applyLayout()
         } else if (name === 'gap') {
             const gap = parseFloat(value)
             const next = Number.isNaN(gap) ? 0 : gap
@@ -336,18 +359,26 @@ export class FixedLayout extends HTMLElement {
     }
     // rebuild the current layout after a change that affects it
     #applyLayout() {
-        const index = this.#index < 0
-            ? 0
-            : Math.min(this.#index, this.#spreads.length - 1)
+        // A spread number is not a page number when switching to/from pairs.
+        const section = this.book.sections[this.index]
+        this.spread = this.#effectiveSpread()
+        this.#buildSpreads()
+        if (!section && this.#flow === 'paginated') return
+        const { index, side } = (section && this.getSpreadOf(section))
+            ?? { index: 0, side: 'center' }
         this.#destroyScroller()
         this.#clearFrames()
         if (this.#flow === 'scrolled') {
             this.#index = index
-            this.#buildScroller().then(() => this.#reportLocation('page'))
+            const ready = this.#buildScroller()
+            const generation = this.#generation
+            ready.then(() => {
+                if (generation === this.#generation) this.#reportLocation('page')
+            })
         } else {
             // force `goToSpread` to create the frames again
             this.#index = -1
-            this.goToSpread(index, 'center')
+            this.goToSpread(index, side)
         }
     }
     #clearFrames() {
@@ -368,7 +399,51 @@ export class FixedLayout extends HTMLElement {
     get writingMode() {
         return 'horizontal-tb'
     }
-    // zoom keeps the page fitted to the width of the view at 1
+    // Logical distance from the leading edge is positive on either axis.
+    get #offset() {
+        return this.#horizontal ? -this.#scroller.scrollLeft : this.#scroller.scrollTop
+    }
+    get #extent() {
+        return this.#horizontal ? this.#scroller.clientWidth : this.#scroller.clientHeight
+    }
+    #rowStart({ element }) {
+        return this.#horizontal
+            ? this.#extent - element.offsetLeft - element.offsetWidth
+            : element.offsetTop
+    }
+    #rowEnd(row) {
+        return this.#horizontal ? this.#extent - row.element.offsetLeft
+            : row.element.offsetTop + row.element.offsetHeight
+    }
+    #stopSlide() {
+        if (this.#slideFrame != null) cancelAnimationFrame(this.#slideFrame)
+        this.#slideFrame = null
+    }
+    #scrollTo(offset, immediate = false) {
+        const scroller = this.#scroller
+        if (!this.#horizontal) {
+            scroller.scrollTo({ top: offset, behavior: immediate ? 'auto' : 'smooth' })
+            return
+        }
+        this.#stopSlide()
+        if (immediate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            scroller.scrollLeft = -offset
+            return
+        }
+        // Native smooth scrolling tracks the left edge in some WebViews. It
+        // drifts when a newly loaded page changes the width of the strip.
+        const row = this.#rows[this.#index]
+        const origin = this.#rowStart(row)
+        const from = this.#offset
+        const start = performance.now()
+        const step = now => {
+            const t = Math.min(1, Math.max(0, (now - start) / 250))
+            const distance = (offset - from) * Math.sin(t * Math.PI / 2)
+            scroller.scrollLeft = -(from + distance + this.#rowStart(row) - origin)
+            this.#slideFrame = t < 1 ? requestAnimationFrame(step) : null
+        }
+        this.#slideFrame = requestAnimationFrame(step)
+    }
     setZoom(zoom, anchor) {
         if (this.#flow !== 'scrolled') return
         const scroller = this.#scroller
@@ -376,16 +451,18 @@ export class FixedLayout extends HTMLElement {
         const next = Math.min(5, Math.max(0.25, zoom))
         if (Math.abs(next - this.#zoom) < 0.005) return
         const previous = this.#zoom
-        const offset = anchor?.offsetY ?? scroller.clientHeight / 2
+        const offset = (this.#horizontal ? anchor?.offsetX : anchor?.offsetY)
+            ?? this.#extent / 2
+        const position = this.#offset + offset
         this.#zoom = next
         this.#relayoutScroller()
         // keep the point under the cursor in place while zooming
-        scroller.scrollTop =
-            (scroller.scrollTop + offset) * (next / previous) - offset
+        this.#scrollTo(position * (next / previous) - offset, true)
     }
     get index() {
         const spread = this.#spreads[this.#index]
-        const section = spread?.center ?? (this.side === 'left'
+        if (!spread) return -1
+        const section = spread.center ?? (this.#side === 'left'
             ? spread.left ?? spread.right : spread.right ?? spread.left)
         return this.book.sections.indexOf(section)
     }
@@ -445,24 +522,31 @@ export class FixedLayout extends HTMLElement {
             return
         }
         this.#pendingIndex = -1
-        const top = row.element.offsetTop
-        if (immediate) scroller.scrollTop = top
-        else scroller.scrollTo({ top, behavior: 'smooth' })
+        this.#scrollTo(this.#rowStart(row), immediate)
     }
     #reportVisibleRow() {
         const scroller = this.#scroller
         // do not report (and do not move the current page) while the page the
         // reader asked for is still waiting for the first layout
-        if (!scroller || this.#pendingIndex >= 0) return
-        const top = scroller.scrollTop
-        let row = this.#rows[this.#index]
-        for (const candidate of this.#rows)
-            if (candidate.element.offsetTop + candidate.element.offsetHeight > top + 1) {
-                row = candidate
-                break
+        if (!scroller || !this.#rows.length || this.#pendingIndex >= 0 ||
+            this.#slideFrame != null) return
+        const offset = this.#offset
+        let index = 0
+        let last = this.#rows.length - 1
+        if (this.#horizontal && scroller.scrollWidth > scroller.clientWidth
+            && scroller.scrollWidth - offset - scroller.clientWidth <= 1) {
+            // Several narrow pages may share the final screen. Keep a page
+            // selected via the TOC if its leading edge is still visible.
+            if (this.#rowStart(this.#rows[this.#index]) >= offset - 1) return
+            index = last
+        } else {
+            // Locate the first intersecting page without measuring the whole book.
+            while (index < last) {
+                const mid = Math.floor((index + last) / 2)
+                if (this.#rowEnd(this.#rows[mid]) > offset + 1) last = mid
+                else index = mid + 1
             }
-        if (!row) return
-        const index = this.#rows.indexOf(row)
+        }
         if (index === this.#lastReportedIndex) return
         this.#lastReportedIndex = index
         this.#index = index
@@ -482,6 +566,7 @@ export class FixedLayout extends HTMLElement {
         if (this.#flow !== 'scrolled') return
         const scroller = this.#scroller
         if (!scroller) return
+        this.#stopSlide()
         if (event.ctrlKey || event.metaKey) {
             event.preventDefault()
             this.#zoomByWheel(event)
@@ -490,12 +575,15 @@ export class FixedLayout extends HTMLElement {
         // wheel events over a page are dispatched to that page's own document
         // and do not always reach the scroller, so scroll here instead
         const unit = event.deltaMode === 1 ? 32
-            : event.deltaMode === 2 ? scroller.clientHeight : 1
+            : event.deltaMode === 2 ? this.#extent : 1
         let deltaX = event.deltaX * unit
         let deltaY = event.deltaY * unit
         const canScrollX = scroller.scrollWidth > scroller.clientWidth + 1
         const canScrollY = scroller.scrollHeight > scroller.clientHeight + 1
-        if (!canScrollX && canScrollY && Math.abs(deltaX) > Math.abs(deltaY)) {
+        if (this.#horizontal && canScrollX && !canScrollY) {
+            if (Math.abs(deltaY) > Math.abs(deltaX)) deltaX = -deltaY
+            deltaY = 0
+        } else if (!canScrollX && canScrollY && Math.abs(deltaX) > Math.abs(deltaY)) {
             // some precision touchpads report a two finger vertical swipe with
             // deltaX; with nothing to scroll sideways, treat it as vertical
             deltaY = -deltaX
@@ -510,7 +598,10 @@ export class FixedLayout extends HTMLElement {
     #zoomByWheel(event) {
         const scroller = this.#scroller
         const anchor = event.currentTarget === scroller
-            ? { offsetY: event.clientY - scroller.getBoundingClientRect().top }
+            ? {
+                offsetX: scroller.getBoundingClientRect().right - event.clientX,
+                offsetY: event.clientY - scroller.getBoundingClientRect().top,
+            }
             : undefined
         const unit = event.deltaMode === 1 ? 16 : 1
         let delta = event.deltaY * unit
@@ -541,6 +632,7 @@ export class FixedLayout extends HTMLElement {
         touches[0].clientX - touches[1].clientX,
         touches[0].clientY - touches[1].clientY)
     #onTouchStart = event => {
+        this.#stopSlide()
         if (event.touches.length !== 2) return
         this.#pinchStart = {
             distance: this.#pinchDistance(event.touches),
@@ -553,6 +645,8 @@ export class FixedLayout extends HTMLElement {
         event.preventDefault()
         const anchor = event.currentTarget === this.#scroller
             ? {
+                offsetX: this.#scroller.getBoundingClientRect().right
+                    - (event.touches[0].clientX + event.touches[1].clientX) / 2,
                 offsetY: (event.touches[0].clientY + event.touches[1].clientY) / 2
                     - this.#scroller.getBoundingClientRect().top,
             }
@@ -571,6 +665,7 @@ export class FixedLayout extends HTMLElement {
 
         const scroller = document.createElement('div')
         scroller.className = 'scroller'
+        scroller.dir = this.#horizontal ? 'rtl' : 'ltr'
         this.#scroller = scroller
         this.classList.add('scrolled')
         this.#root.append(scroller)
@@ -608,7 +703,7 @@ export class FixedLayout extends HTMLElement {
                 if (isIntersecting) this.#loadRow(row)
                 else if (Math.abs(index - this.#index) > 3) this.#unloadRow(row)
             }
-        }, { root: scroller, rootMargin: '200% 0px' })
+        }, { root: scroller, rootMargin: this.#horizontal ? '0px 200%' : '200% 0px' })
         for (const row of this.#rows) this.#rowObserver.observe(row.element)
 
         scroller.addEventListener('scroll', this.#onScroll, { passive: true })
@@ -635,6 +730,9 @@ export class FixedLayout extends HTMLElement {
         return this.#scrollToRow(this.#index, true)
     }
     #destroyScroller() {
+        this.#stopSlide()
+        if (this.#scrollFrame) cancelAnimationFrame(this.#scrollFrame)
+        this.#scrollFrame = null
         const scroller = this.#scroller
         this.#generation++
         if (scroller) {
@@ -660,7 +758,7 @@ export class FixedLayout extends HTMLElement {
     async #loadRow(row) {
         // frames are not created until the view has a size, otherwise every row
         // would look visible and the whole book would be loaded at once
-        if (!row || !this.#scroller?.clientWidth) return
+        if (!row || !this.#scroller?.clientWidth || !this.#scroller.clientHeight) return
         if (this.#loadingRows.has(row)) return
         const generation = this.#generation
         this.#loadingRows.add(row)
@@ -678,6 +776,7 @@ export class FixedLayout extends HTMLElement {
                     return
                 }
                 page.frame = frame
+                page.aspect = frame.width / frame.height
                 // wheel/touch events over a page go to its own document, so
                 // listen there as well to support zooming while reading
                 const doc = frame.iframe.contentDocument
@@ -710,22 +809,27 @@ export class FixedLayout extends HTMLElement {
         }
         this.#relayoutScroller()
     }
-    // fit every page to the width of the view (times the zoom level)
+    // Reserve space for unloaded pages, retaining measured aspect ratios.
     #relayoutScroller() {
         const scroller = this.#scroller
         if (!scroller) return false
         const width = scroller.clientWidth
-        if (!width) return false
+        const height = scroller.clientHeight
+        if (!width || !height) return false
+        const active = this.#horizontal && this.#slideFrame == null && this.#rows[this.#index]
+        const oldStart = active && this.#rowStart(active)
+        const oldOffset = this.#offset
         // the side margin of the app, half of it on each side of a page
         const inset = Math.min(this.#gap, 20) / 200 * width
         const contentWidth = Math.max(width - inset * 2, 1)
         for (const row of this.#rows) {
             const columnWidth = contentWidth / row.pages.length
             let rowHeight = 0
-            for (const { frame, holder } of row.pages) {
-                const pageWidth = frame?.width ?? columnWidth
-                const pageHeight = frame?.height ?? columnWidth / this.#aspect
-                const scale = columnWidth * this.#zoom / pageWidth
+            for (const { frame, holder, aspect } of row.pages) {
+                const pageWidth = frame?.width ?? (aspect ?? this.#aspect)
+                const pageHeight = frame?.height ?? 1
+                const scale = this.#zoom * (this.#horizontal
+                    ? height / pageHeight : columnWidth / pageWidth)
                 holder.style.width = `${pageWidth * scale}px`
                 holder.style.height = `${pageHeight * scale}px`
                 if (frame) {
@@ -741,6 +845,10 @@ export class FixedLayout extends HTMLElement {
                 rowHeight = Math.max(rowHeight, pageHeight * scale)
             }
             row.element.style.height = `${rowHeight}px`
+        }
+        if (active) {
+            const shift = this.#rowStart(active) - oldStart
+            if (shift) this.#scrollTo(oldOffset + shift, true)
         }
         // the page that was asked for before the view had a size is applied now
         if (this.#pendingIndex >= 0) {
@@ -768,11 +876,9 @@ export class FixedLayout extends HTMLElement {
             const row = this.#rows[this.#index]
             if (!scroller || !row) return
             // reveal the rest of the current page before moving on
-            const remaining = row.element.offsetTop + row.element.offsetHeight
-                - scroller.scrollTop - scroller.clientHeight
+            const remaining = this.#rowEnd(row) - this.#offset - this.#extent
             if (remaining > 1) {
-                this.#scrollTo(scroller, scroller.scrollTop
-                    + Math.min(remaining, scroller.clientHeight))
+                this.#scrollTo(this.#offset + Math.min(remaining, this.#extent))
                 this.#reportLocation('page')
                 return
             }
@@ -789,11 +895,10 @@ export class FixedLayout extends HTMLElement {
             const scroller = this.#scroller
             const row = this.#rows[this.#index]
             if (!scroller || !row) return
-            // go back to the top of the current page first
-            const offset = scroller.scrollTop - row.element.offsetTop
+            // Go back to the leading edge of the current page first.
+            const offset = this.#offset - this.#rowStart(row)
             if (offset > 1) {
-                this.#scrollTo(scroller, scroller.scrollTop
-                    - Math.min(offset, scroller.clientHeight))
+                this.#scrollTo(this.#offset - Math.min(offset, this.#extent))
                 this.#reportLocation('page')
                 return
             }
@@ -804,13 +909,11 @@ export class FixedLayout extends HTMLElement {
         if (s) this.#reportLocation('page')
         else return this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
-    #scrollTo(scroller, top) {
-        scroller.scrollTo({ top, behavior: 'smooth' })
-    }
     getContents() {
         return Array.from(this.#root.querySelectorAll('iframe'), frame => ({
             doc: frame.contentDocument,
-            // TODO: index, overlayer
+            index: frame.sectionIndex,
+            overlayer: frame.overlayer,
         }))
     }
     destroy() {

@@ -78,7 +78,7 @@ class GoogleApiTranslateProvider extends TranslateServiceProvider {
         yield* Stream.error(Exception('Google API Error: ${response.data}'));
       }
     } catch (e) {
-      AnxLog.severe("Translate Google API Error: error=$e");
+      AnxLog.severe("Translate Google API Error");
       yield* Stream.error(Exception(e));
     }
   }

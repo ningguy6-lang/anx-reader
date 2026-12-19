@@ -1,4 +1,10 @@
 import 'dart:io';
+import 'dart:convert';
+
+import 'package:anx_reader/service/book_player/import_session.dart';
+import 'package:anx_reader/service/book_cover.dart';
+import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/theme.dart';
@@ -20,12 +26,12 @@ import 'package:anx_reader/providers/toc_search.dart';
 import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
 import 'package:anx_reader/service/md5_service.dart';
 import 'package:anx_reader/service/vault/session.dart';
+import 'package:anx_reader/service/vault/library.dart' show fillCloudBook;
 import 'package:anx_reader/widgets/bookshelf/vault_book_actions.dart';
 import 'package:anx_reader/utils/webView/anx_headless_webview.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/page/reading_page.dart';
-import 'package:anx_reader/utils/import_book.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/utils/webView/gererate_url.dart';
@@ -36,22 +42,25 @@ import 'package:path/path.dart' as path;
 
 import 'book_player/book_player_server.dart';
 
-AnxHeadlessWebView? headlessInAppWebView;
 final allowBookExtensions = ["epub", "mobi", "azw3", "fb2", "txt", "pdf"];
 
-/// import book list and **delete file**
-void importBookList(List<File> fileList, BuildContext context, WidgetRef ref,
-    {int folderId = 0}) {
-  AnxLog.info('importBook fileList: ${fileList.toString()}');
-
+/// Original files are borrowed, including duplicates and unsupported entries.
+void importBookList(
+  List<File> fileList,
+  BuildContext context,
+  WidgetRef ref, {
+  int folderId = 0,
+}) {
   List<File> supportedFiles = fileList.where((file) {
-    return allowBookExtensions
-        .contains(file.path.split('.').last.toLowerCase());
+    return allowBookExtensions.contains(
+      file.path.split('.').last.toLowerCase(),
+    );
   }).toList();
 
   List<File> unsupportedFiles = fileList.where((file) {
-    return !allowBookExtensions
-        .contains(file.path.split('.').last.toLowerCase());
+    return !allowBookExtensions.contains(
+      file.path.split('.').last.toLowerCase(),
+    );
   }).toList();
 
   _checkDuplicatesAndShowDialog(
@@ -65,13 +74,15 @@ void importBookList(List<File> fileList, BuildContext context, WidgetRef ref,
 }
 
 void _checkDuplicatesAndShowDialog(
-    List<File> supportedFiles,
-    List<File> unsupportedFiles,
-    List<File> fileList,
-    BuildContext context,
-    WidgetRef ref,
-    int folderId) async {
-  showDialog(
+  List<File> supportedFiles,
+  List<File> unsupportedFiles,
+  List<File> fileList,
+  BuildContext context,
+  WidgetRef ref,
+  int folderId,
+) async {
+  final nav = Navigator.of(context, rootNavigator: true);
+  final dialog = DialogRoute<void>(
     context: context,
     barrierDismissible: false,
     builder: (context) => AlertDialog(
@@ -87,11 +98,13 @@ void _checkDuplicatesAndShowDialog(
     ),
   );
 
+  nav.push(dialog);
   try {
     final filePaths = supportedFiles.map((f) => f.path).toList();
     final checkResults = await MD5Service.checkImportFiles(filePaths);
+    if (!dialog.isActive) return;
+    nav.removeRoute(dialog);
     if (!context.mounted) return;
-    Navigator.of(context).pop();
 
     List<File> duplicateFiles = [];
     List<File> uniqueFiles = [];
@@ -119,8 +132,10 @@ void _checkDuplicatesAndShowDialog(
       folderId,
     );
   } catch (e) {
-    Navigator.of(navigatorKey.currentContext!).pop();
-    AnxLog.severe('MD5 check failed: $e');
+    if (!dialog.isActive) return;
+    nav.removeRoute(dialog);
+    if (!context.mounted) return;
+    AnxLog.severe('MD5 check failed');
     _showImportDialog(
       supportedFiles,
       [],
@@ -142,11 +157,6 @@ void _showImportDialog(
   WidgetRef ref,
   int folderId,
 ) {
-  // delete unsupported files
-  for (var file in unsupportedFiles) {
-    file.deleteSync();
-  }
-
   BuildContext context = navigatorKey.currentContext!;
 
   Widget bookItem(
@@ -161,11 +171,7 @@ void _showImportDialog(
       children: [
         Row(
           children: [
-            SizedBox(
-              width: 24,
-              height: 24,
-              child: icon,
-            ),
+            SizedBox(width: 24, height: 24, child: icon),
             Expanded(
               child: Text(
                 path.basename(filePath),
@@ -203,10 +209,7 @@ void _showImportDialog(
             padding: const EdgeInsets.only(left: 28, top: 2),
             child: Text(
               L10n.of(context).duplicateOf(duplicateTitle),
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.grey,
-              ),
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ),
         if (errorMessage != null)
@@ -214,28 +217,33 @@ void _showImportDialog(
             padding: const EdgeInsets.only(left: 28, top: 2),
             child: Text(
               'Error: ${errorMessage.length > 50 ? "${errorMessage.substring(0, 50)}..." : errorMessage}',
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.red,
-              ),
+              style: const TextStyle(fontSize: 12, color: Colors.red),
             ),
           ),
       ],
     );
   }
 
-  final supportedFiles = [...uniqueFiles, ...duplicateFiles];
+  bool running = false, aborted = false;
+  void stopImport(ImportSession? active) {
+    aborted = true;
+    active?.cancel();
+  }
+
+  ImportSession? pending;
   bool skipDuplicates = true;
 
   showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        String currentHandlingFile = '';
-        List<String> errorFiles = [];
-        bool finished = false;
-        Map<String, String> errorMessages = {};
+    barrierDismissible: false,
+    context: context,
+    builder: (BuildContext context) {
+      String currentHandlingFile = '';
+      List<String> errorFiles = [];
+      bool finished = false;
+      Map<String, String> errorMessages = {};
 
-        return StatefulBuilder(builder: (context, setState) {
+      return StatefulBuilder(
+        builder: (context, setState) {
           return AlertDialog(
             title: Text(L10n.of(context).importNBooksSelected(fileList.length)),
             contentPadding: const EdgeInsets.all(16),
@@ -243,8 +251,10 @@ void _showImportDialog(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(L10n.of(context)
-                      .importSupportTypes(allowBookExtensions.join(' / '))),
+                  Text(
+                    L10n.of(context)
+                        .importSupportTypes(allowBookExtensions.join(' / ')),
+                  ),
 
                   const SizedBox(height: 10),
 
@@ -258,7 +268,8 @@ void _showImportDialog(
                               width: 20,
                               height: 20,
                               child: const CircularProgressIndicator(),
-                            ))
+                            ),
+                          )
                         : bookItem(
                             file.path,
                             errorFiles.contains(file.path)
@@ -273,8 +284,10 @@ void _showImportDialog(
                   if (unsupportedFiles.isNotEmpty) ...[
                     Divider(),
                     SizedBox(height: 10),
-                    Text(L10n.of(context)
-                        .importNBooksNotSupport(unsupportedFiles.length))
+                    Text(
+                      L10n.of(context)
+                          .importNBooksNotSupport(unsupportedFiles.length),
+                    ),
                   ],
                   for (var file in unsupportedFiles)
                     bookItem(file.path, const Icon(Icons.error)),
@@ -343,86 +356,119 @@ void _showImportDialog(
             actions: [
               TextButton(
                 onPressed: () {
+                  stopImport(pending);
                   Navigator.pop(context);
-                  for (var file in supportedFiles) {
-                    file.deleteSync();
-                  }
                 },
                 child: Text(L10n.of(context).commonCancel),
               ),
               if (uniqueFiles.isNotEmpty ||
                   (duplicateFiles.isNotEmpty && !skipDuplicates))
                 TextButton(
-                    onPressed: () async {
-                      if (finished) {
-                        Navigator.of(context).pop('dialog');
-                        return;
-                      }
+                  onPressed: () async {
+                    if (running) return;
+                    if (finished) {
+                      Navigator.of(context).pop('dialog');
+                      return;
+                    }
 
-                      List<File> filesToImport = [...uniqueFiles];
-                      if (!skipDuplicates) {
-                        filesToImport.addAll(duplicateFiles);
-                      }
+                    running = true;
+                    List<File> filesToImport = [...uniqueFiles];
+                    if (!skipDuplicates) {
+                      filesToImport.addAll(duplicateFiles);
+                    }
 
-                      for (var file in filesToImport) {
-                        AnxToast.show(path.basename(file.path));
-                        setState(() {
-                          currentHandlingFile = file.path;
-                        });
-                        try {
-                          await importBook(file, ref, folderId: folderId);
-                          setState(() {
-                            currentHandlingFile = '';
-                          });
-                        } catch (e, stackTrace) {
-                          AnxLog.severe('Failed to import ${file.path}: $e');
-                          AnxLog.severe('Stack trace: $stackTrace');
-                          setState(() {
-                            errorFiles.add(file.path);
-                            errorMessages[file.path] = e.toString();
-                          });
-                        }
-                      }
-
-                      // dumplicateFiles will be deleted if skipDuplicates is true
-                      // if skipDuplicates is false, they will be imported
-                      // and then deleted in the importBook function
-                      if (skipDuplicates) {
-                        for (var file in duplicateFiles) {
-                          file.deleteSync();
-                        }
-                      }
-
+                    for (var file in filesToImport) {
+                      if (aborted || !context.mounted) return;
+                      AnxToast.show(path.basename(file.path));
                       setState(() {
-                        finished = true;
+                        currentHandlingFile = file.path;
                       });
-                      ref.read(syncProvider.notifier).syncData(
-                          SyncDirection.upload, ref,
-                          trigger: SyncTrigger.auto);
-                    },
-                    child: Text(finished
+                      try {
+                        final session = pending = ImportSession(
+                          Server().imports,
+                        );
+                        await importBook(
+                          file,
+                          ref,
+                          folderId: folderId,
+                          session: session,
+                        );
+                        if (aborted || !context.mounted) return;
+                        setState(() {
+                          currentHandlingFile = '';
+                        });
+                      } catch (e) {
+                        if (aborted || !context.mounted) return;
+                        AnxLog.severe('Book import failed');
+                        setState(() {
+                          errorFiles.add(file.path);
+                          errorMessages[file.path] = e.toString();
+                        });
+                      }
+                    }
+
+                    running = false;
+                    pending = null;
+                    setState(() {
+                      finished = true;
+                    });
+                    ref
+                        .read(syncProvider.notifier)
+                        .syncData(
+                          SyncDirection.upload,
+                          ref,
+                          trigger: SyncTrigger.auto,
+                        );
+                  },
+                  child: Text(
+                    finished
                         ? L10n.of(context).commonOk
                         : L10n.of(context).importImportNBooks(
                             uniqueFiles.length +
                                 (skipDuplicates ? 0 : duplicateFiles.length) -
-                                errorFiles.length))),
+                                errorFiles.length,
+                          ),
+                  ),
+                ),
             ],
           );
-        });
-      });
+        },
+      );
+    },
+  ).whenComplete(() => stopImport(pending));
 }
 
-Future<void> importBook(File file, WidgetRef ref, {int folderId = 0}) async {
-  String? md5 = await MD5Service.calculateFileMd5(file.path);
-
-  if (file.path.split('.').last == 'txt') {
-    final tempFile = await convertFromTxt(file);
-    file.deleteSync();
-    file = tempFile;
-  }
-
-  await getBookMetadata(file, md5: md5, ref: ref, folderId: folderId);
-  ref.read(bookListProvider.notifier).refresh();
+Future<void> importBook(
+  File file,
+  WidgetRef ref, {
+  int folderId = 0,
+  ImportSession? session,
+}) async {
+  final request = session ?? ImportSession(Server().imports);
+  await ImportSession.withCopy(file, await getAnxTempDir(), (copy, dir) async {
+    final digest = await MD5Service.calculateFileMd5(copy.path);
+    if (!request.active) return;
+    if (digest == null) throw StateError('无法校验选中的原书');
+    final source = path.extension(copy.path).toLowerCase() == '.txt'
+        ? await convertFromTxt(copy, workspace: dir)
+        : copy;
+    if (!request.active) return;
+    if (!await fillCloudBook(
+      await bookDao.database,
+      getFileDir(),
+      source,
+      active: () => request.active,
+    )) {
+      await getBookMetadata(
+        source,
+        md5: digest,
+        folderId: folderId,
+        session: request,
+      );
+    }
+    if (!request.cancelled) VaultSession.device.schedule();
+  });
+  if (ref.context.mounted) ref.invalidate(bookListProvider);
 }
 
 Future<void> pushToReadingPage(
@@ -445,11 +491,8 @@ Future<void> pushToReadingPage(
     );
 
     if (!isFeatureAvailable) {
-      Navigator.of(context).push(
-        CupertinoPageRoute(
-          builder: (context) => const IAPPage(),
-        ),
-      );
+      Navigator.of(context)
+          .push(CupertinoPageRoute(builder: (context) => const IAPPage()));
       return;
     }
   }
@@ -459,12 +502,9 @@ Future<void> pushToReadingPage(
   }
   ref.read(aiChatProvider.notifier).clear();
   final initialThemes = await themeDao.selectThemes();
-  ref.read(currentReadingProvider.notifier).start(
-        CurrentReadingState(
-          book: book,
-          cfi: cfi,
-        ),
-      );
+  ref
+      .read(currentReadingProvider.notifier)
+      .start(CurrentReadingState(book: book, cfi: cfi));
 
   final currentReading = ref.read(currentReadingProvider.notifier);
   final chapterContentBridge = ref.read(chapterContentBridgeProvider.notifier);
@@ -482,11 +522,9 @@ Future<void> pushToReadingPage(
       ),
     ),
   ).then((_) {
-    AnxLog.info('ReadingPage: poped: ${book.title}');
     currentReading.finish();
     chapterContentBridge.attach(null);
     tocSearch.clear();
-    AnxLog.info('Pop successfully ReadingPage: ${book.title}');
   });
 }
 
@@ -496,8 +534,11 @@ void updateBookRating(Book book, double rating) {
 }
 
 Future<void> resetBookCover(Book book) async {
-  File file = File(book.fileFullPath);
-  getBookMetadata(file);
+  try {
+    await getBookMetadata(File(book.fileFullPath), book: book);
+  } catch (_) {
+    AnxLog.warning('Book cover unavailable');
+  }
 }
 
 Future<void> saveBook(
@@ -508,58 +549,106 @@ Future<void> saveBook(
   String? md5,
   String cover, {
   Book? provideBook,
+  ImportSession? session,
   int folderId = 0,
 }) async {
-  // Extract original filename (without extension)
-  final fileNameWithoutExt = path.basenameWithoutExtension(file.path);
-
-  // Use original filename if title is invalid
-  final effectiveTitle =
-      (title == 'Unknown' || title.trim().isEmpty) ? fileNameWithoutExt : title;
-
-  final newBookName =
-      '${effectiveTitle.length > 20 ? effectiveTitle.substring(0, 20) : effectiveTitle}-${DateTime.now().millisecondsSinceEpoch}'
-          // Strip characters that some WebDAV servers (e.g. Jianguoyun) reject (#989)
-          .replaceAll(RegExp(r'[<>:"/\\|?*#%&@$^+=\[\]{}`~;!]'), '_')
-          .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '')
-          .trim();
-
-  final extension = file.path.split('.').last;
-
-  final dbFilePath = 'file/$newBookName.$extension';
-  final filePath = getBasePath(dbFilePath);
-  String? dbCoverPath = 'cover/$newBookName';
-  // final coverPath = getBasePath(dbCoverPath);
-
-  await file.copy(filePath);
-  // remove cached file
-  file.delete();
-
-  dbCoverPath = await saveImageToLocal(cover, dbCoverPath);
-  if (md5 != null) {
-    provideBook ??= await bookDao.getBookByMd5(md5);
+  final name = const Uuid().v4();
+  final relative = 'file/$name${path.extension(file.path).toLowerCase()}';
+  final target = File(getBasePath(relative));
+  final db = await bookDao.database;
+  File? image;
+  bool saved = false;
+  try {
+    if (cover.startsWith('data:image/') && cover.contains(';base64,')) {
+      final bytes = base64Decode(cover.split(',').last);
+      final ext = cover
+          .substring('data:image'.length + 1, cover.indexOf(';'))
+          .toLowerCase();
+      if (bytes.isNotEmpty && coverFormats.contains('.$ext')) {
+        image = await newCoverFile(getCoverDir(), '.$ext');
+        await image.writeAsBytes(bytes, flush: true);
+      }
+    }
+    final art = image == null
+        ? 'cover/$name.png'
+        : 'cover/${path.basename(image.path)}';
+    if (provideBook != null) {
+      if (image == null) return;
+      saved =
+          await db.update(
+            'tb_books',
+            {'cover_path': art},
+            where: "id=? AND file_path=? AND COALESCE(cover_path,'')=? AND is_deleted=0",
+            whereArgs: [
+              provideBook.id,
+              provideBook.filePath,
+              provideBook.coverPath,
+            ],
+          ) ==
+          1;
+      if (saved) {
+        await removeUnusedCover(db, getCoverDir(), provideBook.coverPath);
+      }
+      return;
+    }
+    if (session?.cancelled == true) return;
+    await file.copy(target.path);
+    if (session?.cancelled == true) return;
+    saved = await db.transaction((tx) async {
+      if (md5 != null) {
+        final existing = await tx.query(
+          'tb_books',
+          columns: ['id'],
+          where: 'file_md5=? AND is_deleted=0',
+          whereArgs: [md5],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) return false;
+      }
+      if (folderId != 0 &&
+          (await tx.query(
+            'tb_groups',
+            columns: ['id'],
+            where: 'id=? AND is_deleted=0',
+            whereArgs: [folderId],
+          )).isEmpty) {
+        throw StateError('目标文件夹已经不存在');
+      }
+      final now = DateTime.now();
+      final book = Book(
+        id: -1,
+        title: title == 'Unknown' || title.trim().isEmpty
+            ? path.basenameWithoutExtension(file.path)
+            : title,
+        coverPath: art,
+        filePath: relative,
+        lastReadPosition: '',
+        readingPercentage: 0,
+        author: author,
+        description: description,
+        groupId: folderId,
+        isDeleted: false,
+        rating: 0,
+        md5: md5,
+        createTime: now,
+        updateTime: now,
+      );
+      if (session?.cancelled == true) throw StateError('导入已停止');
+      final id = await tx.insert('tb_books', book.toMap());
+      if (session?.cancelled == true) throw StateError('导入已停止');
+      if (id <= 0) throw StateError('写入书架失败');
+      return true;
+    });
+    final ctx = navigatorKey.currentContext;
+    if (ctx != null && ctx.mounted) {
+      AnxToast.show(saved ? L10n.of(ctx).serviceImportSuccess : '该书已在书架中');
+    }
+  } finally {
+    if (!saved) {
+      if (await target.exists()) await target.delete();
+      if (image != null && await image.exists()) await image.delete();
+    }
   }
-
-  Book book = Book(
-      id: provideBook != null ? provideBook.id : -1,
-      title: provideBook?.title ?? effectiveTitle,
-      coverPath: dbCoverPath,
-      filePath: dbFilePath,
-      lastReadPosition: provideBook?.lastReadPosition ?? '',
-      readingPercentage: provideBook?.readingPercentage ?? 0,
-      author: provideBook?.author ?? author,
-      groupId: provideBook?.groupId ?? folderId,
-      isDeleted: false,
-      rating: provideBook?.rating ?? 0.0,
-      md5: md5,
-      createTime: provideBook?.createTime ?? DateTime.now(),
-      updateTime: DateTime.now());
-
-  book.id = await bookDao.insertBook(book);
-  AnxToast.show(L10n.of(navigatorKey.currentContext!).serviceImportSuccess);
-  await headlessInAppWebView?.dispose();
-  headlessInAppWebView = null;
-  return;
 }
 
 Future<void> getBookMetadata(
@@ -568,76 +657,70 @@ Future<void> getBookMetadata(
   String? md5,
   WidgetRef? ref,
   int folderId = 0,
+  ImportSession? session,
 }) async {
-  String serverFileName = Server().setTempFile(file);
-
-  String cfi = '';
-
-  String bookUrl = "http://127.0.0.1:${Server().port}/$serverFileName";
-  AnxLog.info("import start: book url: $bookUrl");
-
-  final importUrl = generateUrl(
-    bookUrl,
-    cfi,
-    importing: true,
-  );
-
-  AnxHeadlessWebView webview = AnxHeadlessWebView(
-    webViewEnvironment: webViewEnvironment,
-    initialUrl: importUrl,
-    onLoadStop: (controller, url) async {
-      controller.addJavaScriptHandler(
-          handlerName: 'onMetadata',
-          callback: (args) async {
-            Map<String, dynamic> metadata = args[0];
-            String title = metadata['title'] ?? 'Unknown';
-            dynamic authorData = metadata['author'];
-            String author = authorData is String
-                ? authorData
-                : authorData
-                        ?.map((author) =>
-                            author is String ? author : author['name'])
-                        ?.join(', ') ??
-                    'Unknown';
-
-            // base64 cover
-            String cover = metadata['cover'] ?? '';
-            String description = metadata['description'] ?? '';
-            await saveBook(
-              file,
-              title,
-              author,
-              description,
-              md5,
-              cover,
-              provideBook: book,
-              folderId: folderId,
-            );
-            ref?.read(bookListProvider.notifier).refresh();
-          });
+  final request = session ?? ImportSession(Server().imports);
+  AnxHeadlessWebView? view;
+  final metadata = await request.inspect(
+    file,
+    (key, ready, fail) async {
+      final url = generateUrl(
+        'http://127.0.0.1:${Server().port}/$key',
+        '',
+        importing: true,
+      );
+      view = AnxHeadlessWebView(
+        webViewEnvironment: webViewEnvironment,
+        initialUrl: url,
+        onWebViewCreated: (controller) {
+          controller.addJavaScriptHandler(
+            handlerName: 'onImportError',
+            callback: (_) {
+              if (request.active) fail();
+              return null;
+            },
+          );
+          controller.addJavaScriptHandler(
+            handlerName: 'onMetadata',
+            callback: (args) {
+              if (!request.active) return null;
+              final first = args.firstOrNull;
+              if (first is Map) {
+                ready(Map<String, dynamic>.from(first));
+              } else {
+                fail();
+              }
+              return null;
+            },
+          );
+        },
+        onLoadError: (_, _, _, _) => fail(),
+        onLoadHttpError: (_, _, _, _) => fail(),
+      );
+      await view!.run();
     },
-    onConsoleMessage: (controller, message, {required isError}) {
-      if (isError) {
-        headlessInAppWebView?.dispose();
-        headlessInAppWebView = null;
-        throw Exception('Webview: $message');
-      }
-      AnxLog.info('Webview: $message');
+    () async {
+      await view?.dispose();
     },
   );
-
-  await webview.run();
-  headlessInAppWebView = webview;
-  // max 30s
-  int count = 0;
-  while (count < 300) {
-    if (headlessInAppWebView == null) {
-      return;
-    }
-    await Future.delayed(const Duration(milliseconds: 100));
-    count++;
-  }
-  await headlessInAppWebView?.dispose();
-  headlessInAppWebView = null;
-  throw Exception('Import: Get book metadata timeout');
+  if (request.cancelled) return;
+  final authors = metadata['author'];
+  final author = authors is List
+      ? authors
+            .map((a) => a is Map ? a['name'] : a)
+            .whereType<String>()
+            .join(', ')
+      : authors?.toString() ?? 'Unknown';
+  await saveBook(
+    file,
+    metadata['title']?.toString() ?? 'Unknown',
+    author,
+    metadata['description']?.toString() ?? '',
+    md5,
+    metadata['cover'] as String? ?? '',
+    provideBook: book,
+    session: request,
+    folderId: folderId,
+  );
+  if (ref != null && ref.context.mounted) ref.invalidate(bookListProvider);
 }

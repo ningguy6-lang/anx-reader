@@ -11,24 +11,27 @@ void showUnsupportedWebviewDialog(int version) {
     animationType: SmartAnimationType.fade,
     builder: (context) {
       return AlertDialog(
-        title: const Center(
-          child: Icon(Icons.warning_rounded),
-        ),
+        title: const Center(child: Icon(Icons.warning_rounded)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(L10n.of(context).webviewUnsupportedVersion,
-                style: Theme.of(context).textTheme.titleMedium),
-            Text(L10n.of(context)
-                .webviewUnsupportedMessage(minWebviewVersion, version)),
+            Text(
+              L10n.of(context).webviewUnsupportedVersion,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Text(
+              L10n.of(context)
+                  .webviewUnsupportedMessage(minWebviewVersion, version),
+            ),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () {
-                SmartDialog.dismiss();
-              },
-              child: Text(L10n.of(context).webviewCancel)),
+            onPressed: () {
+              SmartDialog.dismiss();
+            },
+            child: Text(L10n.of(context).webviewCancel),
+          ),
         ],
       );
     },
@@ -52,7 +55,7 @@ void handleWebviewVersion(String message) {
     if (e.toString().contains("Invalid value: Only valid value is 0: 1")) {
       return;
     }
-    AnxLog.severe('Webview: $e');
+    AnxLog.severe('Webview version unavailable');
   }
 }
 
@@ -62,7 +65,7 @@ void webviewConsoleMessage(
 ) {
   const ignoreMsg = [
     'An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its sandboxing',
-    'JavaScript execution returned a result of an unsupported type'
+    'JavaScript execution returned a result of an unsupported type',
   ];
   // Chromium appends a trailing period; match by substring so harmless WebView noise stays out of logs.
   if (ignoreMsg.any((m) => consoleMessage.message.contains(m))) {
@@ -70,13 +73,12 @@ void webviewConsoleMessage(
   }
 
   if (consoleMessage.messageLevel == ConsoleMessageLevel.LOG) {
-    AnxLog.info('Webview: ${consoleMessage.message}');
     if (consoleMessage.message.contains("AnxUA")) {
       handleWebviewVersion(consoleMessage.message);
     }
   } else if (consoleMessage.messageLevel == ConsoleMessageLevel.WARNING) {
-    AnxLog.warning('Webview: ${consoleMessage.message}');
+    AnxLog.warning('Webview: reader event');
   } else if (consoleMessage.messageLevel == ConsoleMessageLevel.ERROR) {
-    AnxLog.severe('Webview: ${consoleMessage.message}');
+    AnxLog.severe('Webview: reader event');
   }
 }

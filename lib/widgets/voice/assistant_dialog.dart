@@ -14,6 +14,7 @@ import 'package:anx_reader/service/voice/config.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'file_recognition.dart';
 import 'recording.dart';
 
 Future<void> openVoiceAssistant(BuildContext context, {String? excerpt}) {
@@ -94,6 +95,7 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
       _recording =
           start &&
           config.configured &&
+          _chat != null &&
           ModalRoute.of(context)?.isCurrent == true;
     });
   }
@@ -124,7 +126,7 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
       builder: (context) => AlertDialog(
         title: const Text('使用第三方 AI 服务'),
         content: Text(
-          '将问题、本次对话的上下文和你勾选的选文发给 ${chat.label}。'
+          '仅将本次问题和你勾选的选文发给 ${chat.label}。'
           '语音服务只接收录音。是否同意使用第三方 AI 服务？',
         ),
         actions: [
@@ -171,7 +173,9 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
       }
       if (!mounted) return;
       if (chat.providerId case final String id) {
-        ref.read(aiProvidersProvider.notifier).advanceKeyIndex(id);
+        ref
+            .read(aiProvidersProvider.notifier)
+            .advanceKeyIndex(id, sent: chat.provider);
       }
       _input.clear();
       if (result == null) return;
@@ -228,6 +232,23 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
                   Icon(Icons.graphic_eq_rounded, color: colors.primary),
                   const SizedBox(width: 8),
                   Expanded(child: Text('语音助手', style: style.titleLarge)),
+                  if (!_recording &&
+                      !_busy &&
+                      voice != null &&
+                      voice.provider == SpeechProvider.doubao &&
+                      voice.configured)
+                    IconButton(
+                      tooltip: '转写已有音频',
+                      icon: const Icon(Icons.audio_file_outlined),
+                      onPressed: () => showDoubaoFileRecognition(
+                        context,
+                        () async => voice.keys[SpeechProvider.doubao],
+                        initialMode: voice.doubaoFileMode,
+                        onInsert: (text) {
+                          if (mounted) insertDictation(_input, text);
+                        },
+                      ),
+                    ),
                   if (voice != null && !_recording && !_busy)
                     IconButton(
                       tooltip: '语音设置',
@@ -251,7 +272,10 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (chat != null)
-                          Text('提问时发送给 ${chat.label}', style: style.bodySmall)
+                          Text(
+                            '仅发送本次问题和勾选的选文给 ${chat.label} · ${Uri.parse(chat.provider.url.trim()).origin}',
+                            style: style.bodySmall,
+                          )
                         else if (!_recording)
                           TextButton(
                             onPressed: () => _settings(model: true),
@@ -285,7 +309,6 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
                             onChanged: _busy
                                 ? null
                                 : (value) {
-                                    if (_include) chat?.clearHistory();
                                     setState(() => _include = value!);
                                   },
                           ),
@@ -293,12 +316,10 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
                         if (_recording)
                           RecordingPane(
                             config: voice,
-                            canAsk: chat != null,
                             onCancel: () => setState(() => _recording = false),
                             onResult: (text, ask) {
                               insertDictation(_input, text);
                               setState(() => _recording = false);
-                              if (ask) _ask();
                             },
                           )
                         else ...[
@@ -369,9 +390,10 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
                                   avatar: const Icon(Icons.translate, size: 18),
                                   label: const Text('翻译选文'),
                                   onPressed: () {
-                                    _input.text =
-                                        '请把选文翻译成${Prefs().translateTo.nativeName}。';
-                                    _ask();
+                                    insertDictation(
+                                      _input,
+                                      '请把选文翻译成${Prefs().translateTo.nativeName}。',
+                                    );
                                   },
                                 ),
                               ),
@@ -389,9 +411,11 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
                                 hintText: _answer == null && _webAnswer == null
                                     ? '输入问题'
                                     : '继续提问',
-                                prefixIcon: voice.configured
+                                prefixIcon: voice.configured && chat != null
                                     ? IconButton(
-                                        tooltip: '开始说话',
+                                        tooltip: voice.realtime
+                                            ? '边说边转文字'
+                                            : '开始说话',
                                         icon: const Icon(
                                           Icons.mic_none_rounded,
                                         ),

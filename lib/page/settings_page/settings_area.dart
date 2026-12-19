@@ -1,0 +1,92 @@
+import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/page/settings_page/advanced.dart';
+import 'package:anx_reader/page/settings_page/ai.dart';
+import 'package:anx_reader/page/settings_page/appearance.dart';
+import 'package:anx_reader/page/settings_page/conversion.dart';
+import 'package:anx_reader/page/settings_page/narrate.dart';
+import 'package:anx_reader/page/settings_page/reading.dart';
+import 'package:anx_reader/page/settings_page/storege.dart';
+import 'package:anx_reader/page/settings_page/sync.dart';
+import 'package:anx_reader/page/settings_page/translate.dart';
+import 'package:anx_reader/page/settings_page/voice.dart';
+import 'package:anx_reader/service/vault/session.dart';
+import 'package:anx_reader/utils/env_var.dart';
+import 'package:flutter/material.dart';
+import 'package:iconsx_plus/iconsx_plus.dart';
+
+/// Both the settings menu and search open these same pages. Subtitles can
+/// include local values and are deliberately kept out of the search index.
+enum SettingsArea {
+  appearance(Icons.color_lens_outlined, AppearanceSetting()),
+  reading(Icons.book_rounded, ReadingSettings()),
+  sync(Icons.sync_outlined, SyncSetting()),
+  conversion(Icons.picture_as_pdf_outlined, ConversionSettings()),
+  narrate(EvaIcons.headphones, NarrateSettings()),
+  translate(Icons.translate_outlined, TranslateSetting()),
+  ai(Icons.auto_awesome, AISettings()),
+  voice(Icons.mic_none_rounded, VoiceSettings()),
+  storage(Icons.storage_outlined, StorageSettings()),
+  advanced(Icons.shield_outlined, AdvancedSetting());
+
+  const SettingsArea(this.icon, this.page);
+  final IconData icon;
+  final Widget page;
+
+  static Iterable<SettingsArea> get available => values.where(
+    (area) => EnvVar.enableAIFeature || area != ai && area != voice,
+  );
+
+  String title(L10n l) => switch (this) {
+    appearance => l.settingsAppearance,
+    reading => l.settingsReading,
+    sync => l.settingsSync,
+    conversion => "PDF 转 EPUB",
+    narrate => l.settingsNarrate,
+    translate => l.settingsTranslate,
+    ai => l.settingsAi,
+    voice => "语音输入与助手",
+    storage => l.storage,
+    advanced => l.settingsAdvanced,
+  };
+
+  List<String> subtitles(L10n l) => switch (this) {
+    appearance => [
+      l.settingsAppearanceTheme,
+      l.settingsAppearanceDisplay,
+      '字体管理',
+      l.settingsBookshelfCover,
+    ],
+    reading => [
+      l.readingPageReading,
+      '字体管理',
+      l.readingPageStyle,
+      l.readingPageOther,
+    ],
+    sync => [
+      VaultSession.device.account?.backend.label ?? 'WebDAV / S3 / Azure',
+      '加密保险库',
+    ],
+    conversion => ["转换服务", "上传提醒"],
+    narrate => [l.settingsNarrateVoice, l.settingsNarrateVoiceModel],
+    translate => [l.settingsTranslate],
+    ai => [l.settingsAiServices, l.settingsAiPrompt],
+    voice => [
+      if (VoiceSettings.shortcutLabel case final String shortcut) ...[
+        "悬浮麦克风",
+        "快捷键 $shortcut",
+      ] else ...[
+        "豆包",
+        "DeepSeek",
+        "全局语音助手",
+      ],
+    ],
+    storage => [l.storageInfo, l.storageDataFileDetails],
+    advanced => [
+      l.chapterSplitting,
+      l.settingsAdvancedLog,
+      l.duplicateFile,
+      l.settingsAdvancedJavascript,
+      l.settingsAdvancedNetwork,
+    ],
+  };
+}

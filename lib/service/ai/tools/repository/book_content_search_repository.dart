@@ -1,21 +1,18 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/models/book.dart';
-import 'package:anx_reader/page/book_player/epub_player.dart';
+import 'package:anx_reader/service/book_player/book_search.dart';
 import 'package:anx_reader/page/home_page.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/providers/current_reading.dart';
-import 'package:anx_reader/providers/toc_search.dart';
 import 'package:anx_reader/service/ai/tools/input/book_content_search_input.dart';
-import 'package:anx_reader/service/ai/tools/repository/books_repository.dart';
+import 'package:anx_reader/service/ai/tools/repository/books_repository.dart'
+    show BooksRepository;
 import 'package:anx_reader/service/book_player/book_player_server.dart';
-import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/webView/gererate_url.dart';
 import 'package:anx_reader/utils/webView/anx_headless_webview.dart';
 import 'package:anx_reader/utils/webView/epub_webview_controller.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -23,148 +20,127 @@ class BookContentSearchRepository {
   BookContentSearchRepository({
     required this.ref,
     BooksRepository? booksRepository,
+    this.cancelled,
     Duration? searchTimeout,
-    Duration? sessionIdleTimeout,
-  })  : _booksRepository = booksRepository ?? const BooksRepository(),
-        _searchTimeout = searchTimeout ?? const Duration(seconds: 15),
-        _sessionIdleTimeout = sessionIdleTimeout ?? const Duration(minutes: 3);
+  }) : _booksRepository = booksRepository ?? const BooksRepository(),
+       _searchTimeout = searchTimeout ?? const Duration(minutes: 2);
 
   final WidgetRef ref;
+  final bool Function()? cancelled;
   final BooksRepository _booksRepository;
   final Duration _searchTimeout;
-  final Duration _sessionIdleTimeout;
-
-  final Map<int, _HeadlessSearchSession> _sessions = {};
 
   Future<Map<String, dynamic>> search(BookContentSearchInput input) async {
     final keyword = input.keyword.trim();
-    if (keyword.isEmpty) {
-      throw ArgumentError('keyword must not be empty');
-    }
-
+    if (keyword.isEmpty) throw ArgumentError('keyword must not be empty');
+    final watch = Stopwatch()..start();
     final book = await _resolveBook(input.bookId);
-    AnxLog.info(
-        'BookContentSearchRepository: Starting search for book=${book.id}, keyword="$keyword"');
-
+    final maxResults = input.resolvedMaxResults(),
+        maxSnippets = input.resolvedMaxSnippets();
+    final maxCharacters = input.resolvedMaxCharacters();
+    bool active() => cancelled?.call() != true && ref.context.mounted;
+    if (!active()) throw StateError('Search cancelled');
+    Future<BookSearchResult> run(
+      EpubWebViewController controller,
+      bool Function() current,
+    ) => searchBookText(
+      controller,
+      keyword,
+      maxResults: maxResults,
+      maxSnippets: maxSnippets,
+      timeout: _searchTimeout,
+      isCurrent: () => active() && current(),
+    );
+    final BookSearchResult response;
     if (Platform.isWindows) {
-      final playerState = epubPlayerKey.currentState;
-      final currentBookId = ref.read(currentReadingProvider).book?.id;
-      if (playerState != null && currentBookId == book.id) {
-        AnxLog.info('BookContentSearchRepository: using live reader search '
-            '(Windows, book=${book.id} is currently open)');
-        return _runLiveReaderSearch(
-          playerState: playerState,
-          book: book,
-          keyword: keyword,
-          maxResults: input.resolvedMaxResults(),
-          maxSnippets: input.resolvedMaxSnippets(),
-          maxCharacters: input.resolvedMaxCharacters(),
-        );
+      final player = epubPlayerKey.currentState;
+      bool current() =>
+          player != null &&
+          player.mounted &&
+          identical(player, epubPlayerKey.currentState) &&
+          ref.read(currentReadingProvider).book?.id == book.id &&
+          player.widget.book.id == book.id;
+      if (player == null || !current()) {
+        throw StateError('请先在 Windows 阅读器中打开所选书籍。');
       }
-      throw StateError(
-        'book_content_search is unavailable on Windows for books that are not '
-        'currently open in the reader (native WebView2 limitation). '
-        'Open book id=${book.id} ("${book.title}") and retry.',
-      );
+      response = await run(player.webViewController, current);
+    } else {
+      response = await _headless(book, active, run);
     }
-
-    final session = await _getOrCreateSession(book);
-
-    try {
-      final response = await session
-          .runSearch(
-            keyword: keyword,
-            maxResults: input.resolvedMaxResults(),
-            maxSnippets: input.resolvedMaxSnippets(),
-            maxCharacters: input.resolvedMaxCharacters(),
-            timeout: _searchTimeout,
-          )
-          .timeout(
-            _searchTimeout,
-            onTimeout: () => throw TimeoutException(
-              'Search timed out after ${_searchTimeout.inSeconds} seconds',
-            ),
-          );
-
-      return {
-        'bookId': book.id,
-        'bookTitle': book.title,
-        'keyword': keyword,
-        'results': response.results.map((result) => result.toMap()).toList(),
-        'searchDurationMs': response.duration.inMilliseconds,
-        'completed': response.completed,
-      };
-    } on Object catch (error, stackTrace) {
-      AnxLog.severe(
-          'BookContentSearchRepository: Search failed for book=${book.id}, keyword="$keyword": $error\n$stackTrace');
-      rethrow;
-    } finally {
-      if (session.isActive) {
-        session.scheduleDispose(_sessionIdleTimeout);
-      } else {
-        _sessions.remove(book.id);
-      }
-    }
+    if (!active()) throw StateError('Search cancelled');
+    final results = [
+      for (final result in response.results)
+        _SearchResult.fromJson(
+          result,
+          maxSnippets: maxSnippets,
+          maxCharacters: maxCharacters,
+        ).toMap(),
+    ];
+    return {
+      'bookId': book.id,
+      'bookTitle': book.title,
+      'keyword': keyword,
+      'results': results,
+      'searchDurationMs': watch.elapsedMilliseconds,
+      'completed': response.completed,
+      'coverage': response.coverage,
+      if (response.warning != null) 'warning': response.warning,
+    };
   }
 
-  Future<Map<String, dynamic>> _runLiveReaderSearch({
-    required EpubPlayerState playerState,
-    required Book book,
-    required String keyword,
-    required int maxResults,
-    required int maxSnippets,
-    required int? maxCharacters,
-  }) async {
-    final stopwatch = Stopwatch()..start();
+  // A hidden view can suspend callbacks and animation frames. Open just the
+  // book and TOC, then poll the same durable result queue as the live view.
+  Future<BookSearchResult> _headless(
+    Book book,
+    bool Function() active,
+    Future<BookSearchResult> Function(EpubWebViewController, bool Function())
+    run,
+  ) async {
+    final path = Uri.encodeComponent(book.fileFullPath);
+    final url = generateUrl(
+      'http://127.0.0.1:${Server().port}/book/$path',
+      '',
+      bookId: book.id,
+      importing: false,
+    );
+    final loaded = Completer<EpubWebViewController?>();
+    void failed() {
+      if (!loaded.isCompleted) loaded.complete(null);
+    }
+
+    final view = AnxHeadlessWebView(
+      webViewEnvironment: webViewEnvironment,
+      initialUrl: '$url&searchOnly=1',
+      initialSettings: InAppWebViewSettings(supportZoom: false),
+      onLoadStop: (controller, _) {
+        if (!loaded.isCompleted) loaded.complete(controller);
+      },
+      onLoadError: (_, _, _, _) => failed(),
+      onLoadHttpError: (_, _, _, _) => failed(),
+    );
+    const startTimeout = Duration(seconds: 20);
     try {
-      await playerState.runAiBookSearch(keyword);
-      final completed =
-          await _waitForTocSearchComplete(timeout: _searchTimeout);
-      stopwatch.stop();
-
-      final results = ref.read(tocSearchProvider).results;
-      final mapped = results
-          .take(maxResults)
-          .map((result) => _SearchResult(
-                chapterTitle: result.label,
-                chapterCfi: result.cfi,
-                matches: result.subitems
-                    .take(maxSnippets)
-                    .map((sub) => _SearchMatch(
-                          cfi: sub.cfi,
-                          pre: _SearchMatch._sanitizeSnippet(
-                              sub.pre, maxCharacters),
-                          match: _SearchMatch._sanitizeSnippet(
-                              sub.match, maxCharacters),
-                          post: _SearchMatch._sanitizeSnippet(
-                              sub.post, maxCharacters),
-                        ))
-                    .toList(),
-              ))
-          .toList();
-
-      return {
-        'bookId': book.id,
-        'bookTitle': book.title,
-        'keyword': keyword,
-        'results': mapped.map((result) => result.toMap()).toList(),
-        'searchDurationMs': stopwatch.elapsed.inMilliseconds,
-        'completed': completed,
-      };
-    } finally {
-      playerState.clearSearch();
-    }
-  }
-
-  Future<bool> _waitForTocSearchComplete({required Duration timeout}) async {
-    final deadline = DateTime.now().add(timeout);
-    while (DateTime.now().isBefore(deadline)) {
-      if (ref.read(tocSearchProvider).progress >= 1.0) {
-        return true;
+      await view.run().timeout(startTimeout);
+      final controller = await loaded.future.timeout(startTimeout);
+      if (controller == null) throw StateError('Reader failed to load');
+      final clock = Stopwatch()..start();
+      while (active()) {
+        final state = await controller
+            .evaluate(
+              'window.bookSearchFailed ? -1 : window.bookSearchReady ? 1 : 0',
+            )
+            .timeout(startTimeout);
+        if (state.toString() == '1') return await run(controller, active);
+        if (state.toString() == '-1') throw StateError('Book failed to load');
+        if (clock.elapsed >= startTimeout) {
+          throw TimeoutException('Reader did not initialize');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
       }
-      await Future.delayed(const Duration(milliseconds: 50));
+      throw StateError('Search cancelled');
+    } finally {
+      await view.dispose();
     }
-    return false;
   }
 
   Future<Book> _resolveBook(int bookId) async {
@@ -181,338 +157,6 @@ class BookContentSearchRepository {
       throw StateError('Book with id=$bookId has been deleted.');
     }
     return book;
-  }
-
-  Future<_HeadlessSearchSession> _getOrCreateSession(Book book) async {
-    final existing = _sessions[book.id];
-    if (existing != null && existing.isActive) {
-      existing.cancelDisposalTimer();
-      return existing;
-    }
-
-    final session = _HeadlessSearchSession(
-      book: book,
-      idleCallback: () {
-        _sessions.remove(book.id);
-      },
-    );
-
-    _sessions[book.id] = session;
-    await session.ensureInitialized();
-    return session;
-  }
-}
-
-class _HeadlessSearchSession {
-  _HeadlessSearchSession({
-    required this.book,
-    required this.idleCallback,
-  });
-
-  final Book book;
-  final VoidCallback idleCallback;
-
-  AnxHeadlessWebView? _webView;
-  EpubWebViewController? _controller;
-  final _AsyncLock _lock = _AsyncLock();
-  Completer<void>? _readyCompleter;
-  _ActiveSearch? _activeSearch;
-  Timer? _disposeTimer;
-
-  bool get isActive => _webView != null;
-
-  Future<void> ensureInitialized() async {
-    if (Platform.isWindows && webViewEnvironment == null) {
-      throw StateError(
-        'WebViewEnvironment is not initialized. '
-        'WebView2 Runtime may not be installed.',
-      );
-    }
-
-    final ready = _readyCompleter;
-    if (_webView != null &&
-        _controller != null &&
-        ready != null &&
-        ready.isCompleted) {
-      return;
-    }
-
-    final url = _buildBookUrl();
-
-    final loadCompleter = Completer<void>();
-    _readyCompleter = Completer<void>();
-
-    final headless = AnxHeadlessWebView(
-      webViewEnvironment: webViewEnvironment,
-      initialUrl: url,
-      initialSettings: InAppWebViewSettings(
-        supportZoom: false,
-        isInspectable: kDebugMode,
-      ),
-      onWebViewCreated: (controller) {
-        _controller = controller;
-        controller.addJavaScriptHandler(
-          handlerName: 'onSearch',
-          callback: (args) {
-            if (args.isEmpty) {
-              return null;
-            }
-            final data = args.first;
-            if (data is Map<String, dynamic>) {
-              _handleSearchEvent(data);
-            } else if (data is Map) {
-              _handleSearchEvent(Map<String, dynamic>.from(data));
-            }
-            return null;
-          },
-        );
-        controller.addJavaScriptHandler(
-          handlerName: 'onLoadEnd',
-          callback: (args) {
-            final ready = _readyCompleter;
-            if (ready != null && !ready.isCompleted) {
-              ready.complete();
-            }
-            return null;
-          },
-        );
-      },
-      onLoadStop: (controller, url) {
-        if (!loadCompleter.isCompleted) {
-          loadCompleter.complete();
-        }
-      },
-      onConsoleMessage: (controller, message, {required isError}) {
-        AnxLog.info('Headless search webview: $message');
-        if (isError) {
-          AnxLog.severe('Headless search webview error: $message');
-        }
-      },
-      onLoadError: (controller, url, code, message) {
-        if (!loadCompleter.isCompleted) {
-          loadCompleter.completeError(
-            Exception('Failed to load reader: [$code] $message'),
-          );
-        }
-      },
-      onLoadHttpError: (controller, url, statusCode, description) {
-        if (!loadCompleter.isCompleted) {
-          loadCompleter.completeError(
-            Exception(
-                'HTTP error while loading reader: [$statusCode] $description'),
-          );
-        }
-      },
-    );
-
-    _webView = headless;
-    await headless.run();
-    await loadCompleter.future.timeout(const Duration(seconds: 15),
-        onTimeout: () async {
-      await headless.dispose();
-      _webView = null;
-      _controller = null;
-      throw TimeoutException('Timed out loading reader for book ${book.id}');
-    });
-
-    final readyCompleter = _readyCompleter;
-    if (readyCompleter != null && !readyCompleter.isCompleted) {
-      await readyCompleter.future.timeout(
-        const Duration(seconds: 15),
-        onTimeout: () async {
-          await headless.dispose();
-          _webView = null;
-          _controller = null;
-          throw TimeoutException(
-            'Timed out waiting for reader initialization for book ${book.id}',
-          );
-        },
-      );
-    }
-  }
-
-  Future<_SearchResponse> runSearch({
-    required String keyword,
-    required int maxResults,
-    required int maxSnippets,
-    required int? maxCharacters,
-    required Duration timeout,
-  }) {
-    return _lock.synchronized(() async {
-      cancelDisposalTimer();
-      await ensureInitialized();
-      await _waitUntilReady();
-      final controller = _controller;
-      if (controller == null) {
-        throw StateError('WebView controller is not initialized');
-      }
-
-      final trimmedKeyword = keyword.trim();
-      if (trimmedKeyword.isEmpty) {
-        throw ArgumentError('keyword must not be empty');
-      }
-
-      final search = _ActiveSearch(
-        maxResults: maxResults,
-        maxSnippets: maxSnippets,
-        maxCharacters: maxCharacters,
-      );
-      _activeSearch = search;
-
-      final escapedKeyword = jsonEncode(trimmedKeyword);
-
-      final stopwatch = Stopwatch()..start();
-      search.stopwatch = stopwatch;
-
-      try {
-        await controller.execute('clearSearch()');
-        await controller.execute(
-          'search($escapedKeyword, {"scope":"book","matchCase":false,"matchDiacritics":false,"matchWholeWords":false})',
-        );
-      } on Object {
-        _activeSearch = null;
-        rethrow;
-      }
-
-      try {
-        final response =
-            await search.completer.future.timeout(timeout, onTimeout: () {
-          if (!search.completer.isCompleted) {
-            search.completer.completeError(TimeoutException(
-                'Search handler timeout after ${timeout.inSeconds} seconds'));
-          }
-          return search.completer.future;
-        });
-        stopwatch.stop();
-        return response.copyWith(duration: stopwatch.elapsed);
-      } finally {
-        await controller.execute('clearSearch()');
-        _activeSearch = null;
-      }
-    });
-  }
-
-  void scheduleDispose(Duration duration) {
-    cancelDisposalTimer();
-    _disposeTimer = Timer(duration, () async {
-      await dispose();
-      idleCallback();
-    });
-  }
-
-  void cancelDisposalTimer() {
-    _disposeTimer?.cancel();
-    _disposeTimer = null;
-  }
-
-  Future<void> dispose() async {
-    cancelDisposalTimer();
-    final webView = _webView;
-    _webView = null;
-    _controller = null;
-    _readyCompleter = null;
-    if (webView != null) {
-      try {
-        await webView.dispose();
-      } catch (error, stackTrace) {
-        AnxLog.warning(
-            'HeadlessSearchSession(${book.id}): Failed to dispose webview: $error\n$stackTrace');
-      }
-    }
-  }
-
-  void _handleSearchEvent(Map<String, dynamic> data) {
-    final active = _activeSearch;
-    if (active == null) {
-      return;
-    }
-
-    if (data.containsKey('process')) {
-      final progress = _toDouble(data['process']);
-      if (progress >= 1.0 && !active.completer.isCompleted) {
-        active.complete(completed: true);
-      }
-      return;
-    }
-
-    if (active.results.length >= active.maxResults) {
-      return;
-    }
-
-    try {
-      final result = _SearchResult.fromJson(
-        Map<String, dynamic>.from(data),
-        maxSnippets: active.maxSnippets,
-        maxCharacters: active.maxCharacters,
-      );
-      active.results.add(result);
-      if (active.results.length >= active.maxResults) {
-        active.complete(completed: true);
-      }
-    } on Object catch (error, stackTrace) {
-      if (!active.completer.isCompleted) {
-        active.completer.completeError(error, stackTrace);
-      }
-    }
-  }
-
-  double _toDouble(dynamic value) {
-    if (value is num) {
-      return value.toDouble();
-    }
-    if (value is String) {
-      return double.tryParse(value) ?? 0;
-    }
-    return 0;
-  }
-
-  Future<void> _waitUntilReady() async {
-    final completer = _readyCompleter;
-    if (completer == null) {
-      throw StateError('Reader not initialized');
-    }
-    if (completer.isCompleted) {
-      return;
-    }
-    await completer.future;
-  }
-
-  String _buildBookUrl() {
-    final encodedPath = Uri.encodeComponent(book.fileFullPath);
-    final url = 'http://127.0.0.1:${Server().port}/book/$encodedPath';
-    final initialCfi = book.lastReadPosition;
-    return generateUrl(
-      url,
-      initialCfi,
-      importing: false,
-    );
-  }
-}
-
-class _ActiveSearch {
-  _ActiveSearch({
-    required this.maxResults,
-    required this.maxSnippets,
-    required this.maxCharacters,
-  });
-
-  final int maxResults;
-  final int maxSnippets;
-  final int? maxCharacters;
-  final List<_SearchResult> results = [];
-  final Completer<_SearchResponse> completer = Completer<_SearchResponse>();
-  late Stopwatch stopwatch;
-
-  void complete({required bool completed}) {
-    if (completer.isCompleted) {
-      return;
-    }
-    stopwatch.stop();
-    completer.complete(_SearchResponse(
-      results: List<_SearchResult>.from(results),
-      completed: completed,
-      duration: stopwatch.elapsed,
-    ));
   }
 }
 
@@ -580,12 +224,7 @@ class _SearchMatch {
   final String post;
 
   Map<String, dynamic> toMap() {
-    return {
-      'cfi': cfi,
-      'pre': pre,
-      'match': match,
-      'post': post,
-    };
+    return {'cfi': cfi, 'pre': pre, 'match': match, 'post': post};
   }
 
   static _SearchMatch fromJson(
@@ -598,12 +237,7 @@ class _SearchMatch {
     final match = _sanitizeSnippet(excerpt['match'], maxCharacters);
     final post = _sanitizeSnippet(excerpt['post'], maxCharacters);
 
-    return _SearchMatch(
-      cfi: cfi,
-      pre: pre,
-      match: match,
-      post: post,
-    );
+    return _SearchMatch(cfi: cfi, pre: pre, match: match, post: post);
   }
 
   static String _sanitizeSnippet(dynamic value, int? maxCharacters) {
@@ -612,44 +246,5 @@ class _SearchMatch {
       return content;
     }
     return content.substring(0, maxCharacters);
-  }
-}
-
-class _SearchResponse {
-  const _SearchResponse({
-    required this.results,
-    required this.completed,
-    required this.duration,
-  });
-
-  final List<_SearchResult> results;
-  final bool completed;
-  final Duration duration;
-
-  _SearchResponse copyWith({
-    List<_SearchResult>? results,
-    bool? completed,
-    Duration? duration,
-  }) {
-    return _SearchResponse(
-      results: results ?? this.results,
-      completed: completed ?? this.completed,
-      duration: duration ?? this.duration,
-    );
-  }
-}
-
-class _AsyncLock {
-  Future<void> _pending = Future.value();
-
-  Future<T> synchronized<T>(Future<T> Function() action) {
-    final completer = Completer<void>();
-    final previous = _pending;
-    _pending = completer.future;
-    return previous.then((_) => action()).whenComplete(() {
-      if (!completer.isCompleted) {
-        completer.complete();
-      }
-    });
   }
 }

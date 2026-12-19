@@ -1,5 +1,11 @@
 import 'dart:async';
 
+import 'package:anx_reader/service/reading/evidence_report.dart';
+import 'package:anx_reader/widgets/reading_page/evidence_sheet.dart';
+import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/service/reading/reading_session.dart';
+import 'package:anx_reader/service/ai/model_gateway.dart';
+
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/hint_key.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -9,12 +15,11 @@ import 'package:anx_reader/widgets/voice/recording.dart';
 import 'package:anx_reader/providers/ai_chat.dart';
 import 'package:anx_reader/providers/ai_history.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
-import 'package:anx_reader/service/ai/ai_services.dart';
+import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:anx_reader/service/ai/ai_history.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
 import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/widgets/ai/web_search.dart';
-import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/utils/ai_reasoning_parser.dart';
@@ -39,13 +44,13 @@ class AiChatStream extends ConsumerStatefulWidget {
   const AiChatStream({
     super.key,
     this.initialMessage,
-    this.sendImmediate = false,
+    this.initialQuote,
     this.quickPromptChips = const [],
     this.trailing,
   });
 
   final String? initialMessage;
-  final bool sendImmediate;
+  final SourceRange? initialQuote;
   final List<AiQuickPromptChip> quickPromptChips;
   final List<Widget>? trailing;
 
@@ -56,12 +61,30 @@ class AiChatStream extends ConsumerStatefulWidget {
 class AiChatStreamState extends ConsumerState<AiChatStream> {
   final TextEditingController inputController = TextEditingController();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  Stream<List<ChatMessage>>? _messageStream;
-  StreamController<List<ChatMessage>>? _messageController;
+  int _generation = 0;
+  bool _selection = false;
+  ChatDelivery? _preview;
+  ChatDelivery? _authorizedTools;
+  AiChat? _chat;
+  final _quotes = <SourceRange>[];
+  void attachSelection(String text, {SourceRange? quote}) {
+    if (text.trim().isEmpty) return;
+    if (quote != null) _quotes.add(quote);
+    final draft = inputController.text;
+    inputController.text = draft.isEmpty ? text : '$draft\n\n$text';
+    inputController.selection = TextSelection.collapsed(
+      offset: inputController.text.length,
+    );
+    setState(() {
+      _selection = true;
+      _authorizedTools = null;
+      _searchChoice = null;
+    });
+  }
+
   StreamSubscription<List<ChatMessage>>? _messageSubscription;
   final ScrollController _scrollController = ScrollController();
   bool _isStreaming = false;
-  HostedSearch? _search;
   SearchChoice? _searchChoice;
   late List<String> _suggestedPrompts;
   late List<String> _starterPrompts;
@@ -110,55 +133,32 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       L10n.of(navigatorKey.currentContext!).quickPrompt12,
     ];
     _fontSize = Prefs().aiChatFontSize;
+    if (widget.initialQuote case final q?) _quotes.add(q);
     inputController.text = widget.initialMessage ?? '';
     _suggestedPrompts = _pickSuggestedPrompts();
-    if (widget.sendImmediate) {
-      _sendMessage();
-    }
+    _selection = inputController.text.isNotEmpty;
     _scrollToBottom();
   }
 
   @override
   void dispose() {
-    _search?.cancel();
+    _abort();
     inputController.dispose();
-    _messageSubscription?.cancel();
-    _messageController?.close();
     _scrollController.dispose();
     super.dispose();
   }
 
   AiProvider? _currentProvider(List<AiProvider> enabledProviders) {
-    final selectedId = Prefs().selectedAiService;
-    try {
-      return enabledProviders.firstWhere((p) => p.id == selectedId);
-    } catch (_) {
-      return enabledProviders.isNotEmpty ? enabledProviders.first : null;
-    }
+    return ModelGateway.resolve(providers: enabledProviders);
   }
 
-  String _modelLabel(AiProvider provider) {
-    final model = provider.model;
-    if (model.trim().isNotEmpty) return model;
-    // Fallback: look up default model from built-in templates
-    final defaults = buildDefaultAiServices();
-    for (final d in defaults) {
-      if (d.identifier == provider.id) return d.defaultModel;
-    }
-    return '';
-  }
+  String _modelLabel(AiProvider provider) => provider.model.trim();
 
   void _onProviderSelected(String providerId) {
     if (_isStreaming) return;
+    _authorizedTools = null;
     _searchChoice = null;
     ref.read(aiProvidersProvider.notifier).setSelectedProvider(providerId);
-  }
-
-  AiProvider? _providerById(List<AiProvider> providers, String id) {
-    for (final p in providers) {
-      if (p.id == id) return p;
-    }
-    return null;
   }
 
   List<String> _pickSuggestedPrompts() {
@@ -219,13 +219,11 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
   }
 
   Widget _buildHistoryTile(BuildContext context, AiChatHistoryEntry entry) {
-    final allProviders = ref.watch(aiProvidersProvider);
-    final provider = _providerById(allProviders, entry.serviceId);
     final statusColor = entry.completed
         ? Colors.green
         : Theme.of(context).colorScheme.tertiary;
     final title = _deriveTitle(entry);
-    final subtitle = _buildHistorySubtitle(provider, entry);
+    final subtitle = _buildHistorySubtitle(entry);
 
     return FilledContainer(
       margin: EdgeInsets.symmetric(horizontal: 8),
@@ -239,22 +237,23 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
             Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
             Row(
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                    Text(
-                      _formatTimestamp(entry.updatedAt),
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                  ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                      Text(
+                        _formatTimestamp(entry.updatedAt),
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    ],
+                  ),
                 ),
-                Spacer(),
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -273,8 +272,11 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     );
   }
 
-  String _buildHistorySubtitle(AiProvider? provider, AiChatHistoryEntry entry) {
-    final serviceLabel = provider?.title ?? entry.serviceId;
+  String _buildHistorySubtitle(AiChatHistoryEntry entry) {
+    if (entry.origins.isNotEmpty) {
+      return entry.origins.map((o) => o.recipient).toSet().join(' / ');
+    }
+    final serviceLabel = entry.serviceId;
     if (entry.model.isEmpty) {
       return serviceLabel;
     }
@@ -321,22 +323,12 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     BuildContext context,
     AiChatHistoryEntry entry,
   ) async {
-    if (_isStreaming) {
-      _cancelStreaming();
-    }
-    _messageSubscription?.cancel();
-    _messageSubscription = null;
-    final controller = _messageController;
-    if (controller != null && !controller.isClosed) {
-      await controller.close();
-    }
-    _messageController = null;
-
+    _abort();
+    _authorizedTools = null;
     if (!mounted || !context.mounted) return;
     ref.read(aiChatProvider.notifier).loadHistoryEntry(entry);
 
     setState(() {
-      _messageStream = null;
       _searchChoice = null;
     });
 
@@ -348,147 +340,164 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     BuildContext context,
     AiChatHistoryEntry entry,
   ) async {
-    await ref.read(aiHistoryProvider.notifier).remove(entry.id);
-
-    final currentSessionId = ref.read(aiChatProvider.notifier).currentSessionId;
-    if (currentSessionId == entry.id) {
-      ref.read(aiChatProvider.notifier).clear();
-      setState(() {
-        _messageStream = null;
-        _searchChoice = null;
-      });
+    if (ref.read(aiChatProvider.notifier).currentSessionId() == entry.id) {
+      _cancelStreaming();
     }
+    await ref.read(aiHistoryProvider.notifier).remove(entry.id);
   }
 
   Future<void> _confirmClearHistory(BuildContext context) async {
+    _cancelStreaming();
     await ref.read(aiHistoryProvider.notifier).clear();
-    ref.read(aiChatProvider.notifier).clear();
-    setState(() {
-      _messageStream = null;
-      _searchChoice = null;
-    });
+  }
+
+  Future<void> _selectTools(AiProvider provider) async {
+    final choices = <String>{};
+    final l10n = L10n.of(context);
+    final allowed = Prefs().enabledAiToolIds;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('仅授权下一次提问'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${ChatDelivery(provider).recipient}\n选中的工具可以访问其说明范围内的本机数据，可能跨书读取正文、笔记或阅读记录，并把结果发送给该服务。',
+                  ),
+                  for (final def in AiToolRegistry.definitions.where(
+                    (d) => allowed.contains(d.id),
+                  ))
+                    CheckboxListTile(
+                      title: Text(def.displayName(l10n)),
+                      subtitle: Text(def.description(l10n)),
+                      value: choices.contains(def.id),
+                      onChanged: (v) => update(() {
+                        if (v == true) {
+                          choices.add(def.id);
+                        } else {
+                          choices.remove(def.id);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(l10n.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(choices.isEmpty ? '不使用工具' : '允许所选工具'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || confirmed != true || _selection || _isStreaming) return;
+    setState(
+      () => _authorizedTools = ChatDelivery(provider, tools: choices.toList()),
+    );
   }
 
   void _sendMessage({bool isRegenerate = false}) {
-    if (_isStreaming) {
-      return;
-    }
-
-    if (inputController.text.trim().isEmpty) return;
-    final provider = _currentProvider(
-      ref.read(aiProvidersProvider).where((p) => p.enabled).toList(),
-    );
-    final mode = provider?.searchMode(_searchChoice) ?? SearchMode.off;
-    if (mode != SearchMode.off && provider?.hasValidKey != true) {
+    if (_isStreaming || inputController.text.trim().isEmpty) return;
+    final plan = _preview;
+    final current = ref
+        .read(aiProvidersProvider.notifier)
+        .getSelectedProvider();
+    if (plan == null ||
+        current != plan.provider ||
+        plan.selection != _selection ||
+        plan.mode != current!.searchMode(_searchChoice) ||
+        !plan.tools.every(Prefs().enabledAiToolIds.contains)) {
       AnxToast.show(L10n.of(context).aiServiceNotConfigured);
+      setState(() {});
       return;
     }
-    _search = mode == SearchMode.off ? null : HostedSearch(provider!, mode);
-    final message = inputController.text.trim();
+    final message = inputController.text;
+    final generation = ++_generation;
+    final chat = ref.read(aiChatProvider.notifier);
+    _chat = chat;
+    final stream = chat.sendMessageStream(
+      message,
+      ref,
+      isRegenerate,
+      delivery: plan,
+      owner: this,
+    );
+    final session = chat.currentSessionId();
     inputController.clear();
-
-    _messageSubscription?.cancel();
-    _messageController?.close();
-
-    final controller = StreamController<List<ChatMessage>>();
-    final stream = ref
-        .read(aiChatProvider.notifier)
-        .sendMessageStream(message, ref, isRegenerate, search: _search);
-
     setState(() {
-      _messageController = controller;
-      _messageStream = controller.stream;
       _isStreaming = true;
+      _authorizedTools = null;
+      _selection = false;
+      _quotes.clear();
     });
+    void done() {
+      if (!mounted || generation != _generation) return;
+      _messageSubscription = null;
+      setState(() => _isStreaming = false);
+    }
 
     _messageSubscription = stream.listen(
-      (event) {
-        controller.add(event);
-        _scrollToBottom();
+      (_) {
+        if (mounted && generation == _generation) _scrollToBottom();
       },
-      onError: (error, stack) {
-        if (_search != null && mounted) {
-          final status = error is SearchFailure ? error.status : null;
+      onError: (Object error) {
+        if (!mounted || generation != _generation) return;
+        if (chat.currentSessionId() == session) {
+          if (inputController.text.isEmpty) {
+            inputController.text = message;
+            _selection = plan.selection;
+            _quotes.addAll(plan.quotes);
+          }
           AnxToast.show(
-            '${L10n.of(context).aiWebFailed}${status == null ? '' : ' (HTTP $status)'}',
+            error is SearchFailure
+                ? L10n.of(context).aiWebFailed
+                : '发送失败，已停止本次请求',
           );
-          if (inputController.text.isEmpty) inputController.text = message;
-        } else {
-          controller.addError(error, stack);
         }
-        if (!controller.isClosed) {
-          controller.close();
-        }
-        if (mounted) {
-          setState(() {
-            if (_search != null) _messageStream = null;
-            _search = null;
-            _isStreaming = false;
-          });
-        }
+        done();
       },
-      onDone: () {
-        _search = null;
-        if (!controller.isClosed) {
-          controller.close();
-        }
-        if (mounted) {
-          setState(() {
-            _isStreaming = false;
-          });
-        }
-      },
-      cancelOnError: false,
+      onDone: done,
+      cancelOnError: true,
     );
   }
 
-  void _useQuickPrompt(String prompt, {bool sendImmediately = false}) {
-    final existing = inputController.text.trim();
+  void _useQuickPrompt(String prompt) {
+    final existing = inputController.text;
     inputController.text = existing.isEmpty ? prompt : '$prompt $existing';
     inputController.selection = TextSelection.collapsed(
       offset: inputController.text.length,
     );
-    if (sendImmediately) {
-      _sendMessage();
-    }
   }
 
   void _clearMessage() {
-    if (_isStreaming) {
-      return;
-    }
-    _messageSubscription?.cancel();
-    _messageSubscription = null;
-    _messageController?.close();
-    _messageController = null;
+    _abort();
+    ref.read(aiChatProvider.notifier).clear();
     setState(() {
-      ref.read(aiChatProvider.notifier).clear();
+      _authorizedTools = null;
       _searchChoice = null;
-      _messageStream = null;
       _suggestedPrompts = _pickSuggestedPrompts();
     });
   }
 
   void _regenerateLastMessage() {
-    if (_isStreaming) {
-      return;
-    }
+    if (_isStreaming) return;
     final messages = ref.read(aiChatProvider).value;
-    if (messages == null || messages.isEmpty) {
+    if (messages == null) return;
+    for (final message in messages.reversed.whereType<HumanChatMessage>()) {
+      // Re-send only after reviewing the draft and its current destination.
+      attachSelection(message.contentAsString);
       return;
-    }
-
-    for (int i = messages.length - 1; i >= 0; i--) {
-      final message = messages[i];
-      if (message is HumanChatMessage) {
-        final history = messages.take(i).toList(growable: false);
-        ref.read(aiChatProvider.notifier).restore(history);
-        setState(() {
-          inputController.text = message.contentAsString;
-          _sendMessage(isRegenerate: true);
-        });
-        break;
-      }
     }
   }
 
@@ -499,22 +508,22 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     AnxToast.show(L10n.of(context).notesPageCopied);
   }
 
-  void _cancelStreaming() {
-    if (!_isStreaming) return;
-    if (_search != null) {
-      _search!.cancel();
-      _search = null;
-    } else {
-      cancelActiveAiRequest();
-    }
+  void _abort() {
+    ++_generation;
+    if (_isStreaming) _chat?.stop(owner: this);
     _messageSubscription?.cancel();
     _messageSubscription = null;
-    _messageController?.close();
-    _messageController = null;
-    setState(() {
-      _isStreaming = false;
-      _messageStream = null;
-    });
+    _isStreaming = false;
+  }
+
+  void _cancelStreaming() {
+    _abort();
+    if (mounted) {
+      setState(() {
+        _authorizedTools = null;
+        _searchChoice = null;
+      });
+    }
   }
 
   void _showFontSizeMenu(BuildContext context) {
@@ -595,9 +604,26 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     final quickPrompts = _getQuickPrompts(context);
     final allProviders = ref.watch(aiProvidersProvider);
     final enabledProviders = allProviders.where((p) => p.enabled).toList();
-    final currentProvider = _currentProvider(enabledProviders);
-    final selectedId = Prefs().selectedAiService;
+    final currentProvider = _currentProvider(allProviders);
+    final selectedId = currentProvider?.id;
 
+    final mode = currentProvider?.searchMode(_searchChoice) ?? SearchMode.off;
+    final canUseTools = mode == SearchMode.off && !_selection;
+    final reader = epubPlayerKey.currentState?.source;
+    final plan = _preview =
+        currentProvider?.canSend == true &&
+            (!_selection || _quotes.isEmpty || reader != null)
+        ? ChatDelivery(
+            currentProvider!,
+            mode: mode,
+            selection: _selection,
+            reader: reader,
+            quotes: _selection ? _quotes : const [],
+            tools: canUseTools && _authorizedTools?.provider == currentProvider
+                ? _authorizedTools!.tools
+                : const [],
+          )
+        : null;
     var aiService = PopupMenuButton<String>(
       enabled: !_isStreaming,
       onSelected: _onProviderSelected,
@@ -660,6 +686,29 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
         child: Column(
           children: [
             Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    plan == null
+                        ? '请先选择并配置 AI 服务和模型'
+                        : '${plan.preview}${plan.tools.isEmpty ? '' : ' · ${plan.tools.map((id) => AiToolRegistry.displayNameForId(id, l10n: L10n.of(context))).join('、')}'}',
+                    key: const ValueKey('chat-recipient'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                if (canUseTools && plan != null)
+                  IconButton(
+                    tooltip: '选择本次工具',
+                    icon: Icon(
+                      plan.tools.isEmpty ? Icons.build_outlined : Icons.build,
+                    ),
+                    onPressed: _isStreaming
+                        ? null
+                        : () => _selectTools(plan.provider),
+                  ),
+              ],
+            ),
+            Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 if (currentProvider != null)
@@ -667,8 +716,10 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                     provider: currentProvider,
                     enabled: !_isStreaming,
                     choice: _searchChoice,
-                    onChanged: (choice) =>
-                        setState(() => _searchChoice = choice),
+                    onChanged: (choice) => setState(() {
+                      _searchChoice = choice;
+                      _authorizedTools = null;
+                    }),
                     switchModel: (model) => ref
                         .read(aiProvidersProvider.notifier)
                         .updateProvider(currentProvider.copyWith(model: model)),
@@ -694,6 +745,14 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
             SizedBox(height: 4),
             TextField(
               controller: inputController,
+              onChanged: (text) {
+                if (text.isEmpty && _selection) {
+                  setState(() {
+                    _selection = false;
+                    _quotes.clear();
+                  });
+                }
+              },
               decoration: InputDecoration(
                 isDense: true,
                 hintText: L10n.of(context).aiHintInputPlaceholder,
@@ -743,10 +802,15 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                     ],
                   ),
                 ),
-                DictationButton(controller: inputController),
+                if (plan != null && !_isStreaming)
+                  DictationButton(controller: inputController),
                 IconButton(
                   icon: Icon(_isStreaming ? Icons.stop : Icons.send, size: 18),
-                  onPressed: _isStreaming ? _cancelStreaming : _sendMessage,
+                  onPressed: _isStreaming
+                      ? _cancelStreaming
+                      : plan == null
+                      ? null
+                      : _sendMessage,
                 ),
               ],
             ),
@@ -770,8 +834,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
             Padding(
               padding: EdgeInsets.only(top: i == 0 ? 0 : 8.0),
               child: GestureDetector(
-                onLongPress: () =>
-                    _useQuickPrompt(chip.prompt, sendImmediately: true),
+                onLongPress: () => _useQuickPrompt(chip.prompt),
                 child: ActionChip(
                   avatar: Icon(chip.icon, size: 18),
                   label: Text(chip.label),
@@ -814,8 +877,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                     children: _suggestedPrompts
                         .map(
                           (prompt) => GestureDetector(
-                            onLongPress: () =>
-                                _useQuickPrompt(prompt, sendImmediately: true),
+                            onLongPress: () => _useQuickPrompt(prompt),
                             child: ActionChip(
                               label: Text(prompt),
                               onPressed: () => _useQuickPrompt(prompt),
@@ -864,37 +926,21 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
           : Column(
               children: [
                 Expanded(
-                  child: _messageStream != null
-                      ? StreamBuilder<List<ChatMessage>>(
-                          stream: _messageStream,
-                          builder: (context, snapshot) {
-                            if (!snapshot.hasData) {
-                              return Skeletonizer.zone(child: Bone.multiText());
-                            }
+                  child: ref
+                      .watch(aiChatProvider)
+                      .when(
+                        data: (messages) {
+                          if (messages.isEmpty) {
+                            return buildEmptyState();
+                          }
 
-                            final messages = snapshot.data!;
-                            if (messages.isEmpty) {
-                              return buildEmptyState();
-                            }
-
-                            return _buildMessageList(messages);
-                          },
-                        )
-                      : ref
-                            .watch(aiChatProvider)
-                            .when(
-                              data: (messages) {
-                                if (messages.isEmpty) {
-                                  return buildEmptyState();
-                                }
-
-                                return _buildMessageList(messages);
-                              },
-                              loading: () =>
-                                  Skeletonizer.zone(child: Bone.multiText()),
-                              error: (error, stack) =>
-                                  Center(child: Text('error: $error')),
-                            ),
+                          return _buildMessageList(messages);
+                        },
+                        loading: () =>
+                            Skeletonizer.zone(child: Bone.multiText()),
+                        error: (error, stack) =>
+                            Center(child: Text('error: $error')),
+                      ),
                 ),
                 inputBox,
               ],
@@ -962,8 +1008,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       itemCount: messages.length,
       itemBuilder: (context, index) {
         final message = messages[index];
-        final isStreaming =
-            _messageStream != null && index == messages.length - 1;
+        final isStreaming = _isStreaming && index == messages.length - 1;
         return _buildMessageItem(message, index, isStreaming);
       },
     );
@@ -971,6 +1016,15 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
   Widget _buildMessageItem(ChatMessage message, int index, bool isStreaming) {
     final isUser = message is HumanChatMessage;
+    final id = ref.read(aiChatProvider.notifier).currentSessionId();
+    final origin = id == null || isUser || isStreaming
+        ? null
+        : ref
+              .read(aiHistoryProvider.notifier)
+              .findById(id)
+              ?.origins
+              .where((e) => e.index == index)
+              .firstOrNull;
     final content = chatMessageDisplayContent(message);
     final parsed = message is WebChatMessage
         ? null
@@ -1008,6 +1062,69 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (origin != null) ...[
+                    Text(
+                      origin.recipient,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                    for (final quote in origin.quotes)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.format_quote),
+                        title: Text(
+                          quote.text,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text('${quote.label} · 回到原文'),
+                        onTap: () async {
+                          final ok = await epubPlayerKey.currentState
+                              ?.returnToSource(quote);
+                          if (ok != true) {
+                            AnxToast.show('请先打开对应版本的原书，未跳转');
+                            return;
+                          }
+                          if (mounted && ModalRoute.of(context) is PopupRoute) {
+                            Navigator.pop(context);
+                          }
+                        },
+                      ),
+                    if (origin.quotes.isNotEmpty && parsed != null)
+                      ReportExports(
+                        EvidenceReport(
+                          version: origin.quotes.first.version,
+                          scope: 'selection',
+                          order: origin.quotes
+                              .map((q) => q.index)
+                              .toSet()
+                              .toList(),
+                          recipient: origin.recipient,
+                          created: ref
+                              .read(aiHistoryProvider.notifier)
+                              .findById(id!)!
+                              .updatedAt,
+                          ledger: [
+                            for (final q in origin.quotes)
+                              Coverage(
+                                q.index,
+                                q.start,
+                                q.end,
+                                q.total,
+                                null,
+                                page: q.page,
+                              ),
+                          ],
+                          items: [
+                            for (final q in origin.quotes)
+                              Evidence(
+                                EvidenceKind.inference,
+                                splitReasoningEnvelope(content).answerContent,
+                                q,
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
                   if (message is WebChatMessage)
                     WebAnswerView(message.answer, fontSize: _fontSize)
                   else

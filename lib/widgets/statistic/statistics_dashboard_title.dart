@@ -1,12 +1,15 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/dashboard_tiles_provider.dart';
+import 'package:anx_reader/providers/statistic_data.dart';
 import 'package:anx_reader/providers/total_reading_time.dart';
+import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/highlight_digit.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
+import 'package:anx_reader/widgets/statistic/reading_analysis_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:introduction_screen/introduction_screen.dart';
@@ -51,8 +54,25 @@ class _StatisticDashboardTitleState
 
     return Row(
       children: [
-        TotalReadTime(),
-        const Spacer(),
+        const Expanded(
+          child: FittedBox(
+            alignment: AlignmentDirectional.centerStart,
+            fit: BoxFit.scaleDown,
+            child: TotalReadTime(),
+          ),
+        ),
+        const SizedBox(width: 8),
+        if (EnvVar.enableAIFeature && !tilesState.isEditing)
+          Consumer(builder: (context, ref, _) {
+            final data = ref.watch(statisticDataProvider).asData?.value;
+            return FilledButton.tonalIcon(
+              icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+              label: const Text('AI 分析'),
+              onPressed: data == null
+                  ? null
+                  : () => showReadingAnalysis(context, data),
+            );
+          }),
         if (tilesState.isEditing)
           Row(
             mainAxisSize: MainAxisSize.min,

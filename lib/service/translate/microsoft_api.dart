@@ -81,7 +81,7 @@ class MicrosoftApiTranslateProvider extends TranslateServiceProvider {
         yield* Stream.error(Exception('Microsoft API Error: ${response.data}'));
       }
     } catch (e) {
-      AnxLog.severe("Translate Microsoft API Error: error=$e");
+      AnxLog.severe("Translate Microsoft API Error");
       yield* Stream.error(Exception(e));
     }
   }

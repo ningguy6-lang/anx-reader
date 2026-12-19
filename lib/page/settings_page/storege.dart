@@ -1,3 +1,5 @@
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
+
 import 'dart:io';
 import 'dart:math';
 
@@ -78,8 +80,9 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
 
     // Check write permission by creating a test file
     try {
-      final testFile =
-          File('$result${Platform.pathSeparator}.anx_permission_test');
+      final testFile = File(
+        '$result${Platform.pathSeparator}.anx_permission_test',
+      );
       await testFile.writeAsString('test');
       await testFile.delete();
     } catch (e) {
@@ -134,9 +137,7 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
           _selectedNewPath = null;
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(L10n.of(context).storageMigrationSuccess),
-          ),
+          SnackBar(content: Text(L10n.of(context).storageMigrationSuccess)),
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -166,10 +167,7 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
       if (size == null) {
         return const CircularProgressIndicator.adaptive();
       }
-      return Text(
-        size,
-        style: Theme.of(context).textTheme.bodyMedium,
-      );
+      return Text(size, style: Theme.of(context).textTheme.bodyMedium);
     }
 
     Widget cacheSizeTriling(String? size) {
@@ -185,172 +183,220 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
       );
     }
 
-    return settingsSections(sections: [
-      SettingsSection(
-        title: Text(L10n.of(context).storageInfo),
-        tiles: [
-          CustomSettingsTile(
-            child: Column(
-              children: [
-                ListTile(
-                  title: Text(L10n.of(context).storageTotalSize),
-                  trailing:
-                      fileSizeTriling(storageInfoAsync.value?.totalSizeStr),
-                ),
-                ListTile(
-                  title: Text(L10n.of(context).storageDatabaseFile),
-                  trailing:
-                      fileSizeTriling(storageInfoAsync.value?.databaseSizeStr),
-                ),
-                ListTile(
-                  title: Text(L10n.of(context).storageLogFile),
-                  trailing: fileSizeTriling(storageInfoAsync.value?.logSizeStr),
-                ),
-                ListTile(
-                  title: Text(L10n.of(context).storageCacheFile),
-                  trailing:
-                      cacheSizeTriling(storageInfoAsync.value?.cacheSizeStr),
-                ),
-                Column(
-                  children: [
-                    ListTile(
-                      title: Text(L10n.of(context).storageDataFile),
-                      trailing: fileSizeTriling(
-                          storageInfoAsync.value?.dataFilesSizeStr),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 20.0),
-                      child: Column(
-                        children: [
-                          ListTile(
-                            title: Text(L10n.of(context).storageBookFile),
-                            trailing: fileSizeTriling(
-                                storageInfoAsync.value?.booksSizeStr),
-                          ),
-                          ListTile(
-                            title: Text(L10n.of(context).storageCoverFile),
-                            trailing: fileSizeTriling(
-                                storageInfoAsync.value?.coverSizeStr),
-                          ),
-                          ListTile(
-                            title: Text(L10n.of(context).storageFontFile),
-                            trailing: fileSizeTriling(
-                                storageInfoAsync.value?.fontSizeStr),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-
-      // Custom storage location (Windows only)
-      if (AnxPlatform.isWindows)
+    return settingsSections(
+      sections: [
         SettingsSection(
-          title: Text(L10n.of(context).storageCustomLocation),
+          title: Text(L10n.of(context).storageInfo),
           tiles: [
             CustomSettingsTile(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Current storage path
-                  ListTile(
-                    title: Text(L10n.of(context).storageCurrentPath),
-                    subtitle: Text(
-                      _currentStoragePath ?? '...',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                  // Selected new path (if any)
-                  if (_selectedNewPath != null) ...[
+                  SettingFocus.mark(
+                    context,
+                    L10n.of(context).storageTotalSize,
                     ListTile(
-                      title: Text(L10n.of(context).storageNewPath),
-                      subtitle: Text(
-                        _selectedNewPath!,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
+                      title: Text(L10n.of(context).storageTotalSize),
+                      trailing: fileSizeTriling(
+                        storageInfoAsync.value?.totalSizeStr,
                       ),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () {
-                          setState(() {
-                            _selectedNewPath = null;
-                          });
-                        },
-                      ),
-                    ),
-                  ],
-                  // Action buttons
-                  Padding(
-                    padding: const EdgeInsets.all(16.0),
-                    child: Row(
-                      children: [
-                        if (_selectedNewPath == null)
-                          Expanded(
-                            child: AnxButton(
-                              onPressed: _selectNewPath,
-                              child: Text(L10n.of(context).storageSelectPath),
-                            ),
-                          )
-                        else
-                          Expanded(
-                            child: AnxButton(
-                              onPressed: _isMigrating ? null : _startMigration,
-                              isLoading: _isMigrating,
-                              child: Text(L10n.of(context).storageMigrateData),
-                            ),
-                          ),
-                        const SizedBox(width: 8),
-                        if (Prefs().customStoragePath != null &&
-                            _selectedNewPath == null)
-                          AnxButton.outlined(
-                            onPressed:
-                                _isMigrating ? null : _resetToDefaultPath,
-                            child: Text(L10n.of(context).storageResetPath),
-                          ),
-                      ],
                     ),
                   ),
-                  // Migration progress
-                  if (_isMigrating) ...[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                      child: Column(
-                        children: [
-                          LinearProgressIndicator(
-                            value: _migrationTotal > 0
-                                ? _migrationProgress / _migrationTotal
-                                : null,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _migrationCurrentItem.isNotEmpty
-                                ? '${L10n.of(context).migrationCurrentItem}: $_migrationCurrentItem'
-                                : L10n.of(context).migrationPreparing,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          Text(
-                            '$_migrationProgress / $_migrationTotal',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: 16),
-                        ],
+                  SettingFocus.mark(
+                    context,
+                    L10n.of(context).storageDatabaseFile,
+                    ListTile(
+                      title: Text(L10n.of(context).storageDatabaseFile),
+                      trailing: fileSizeTriling(
+                        storageInfoAsync.value?.databaseSizeStr,
                       ),
                     ),
-                  ],
+                  ),
+                  SettingFocus.mark(
+                    context,
+                    L10n.of(context).storageLogFile,
+                    ListTile(
+                      title: Text(L10n.of(context).storageLogFile),
+                      trailing: fileSizeTriling(
+                        storageInfoAsync.value?.logSizeStr,
+                      ),
+                    ),
+                  ),
+                  SettingFocus.mark(
+                    context,
+                    L10n.of(context).storageCacheFile,
+                    ListTile(
+                      title: Text(L10n.of(context).storageCacheFile),
+                      trailing: cacheSizeTriling(
+                        storageInfoAsync.value?.cacheSizeStr,
+                      ),
+                    ),
+                  ),
+                  Column(
+                    children: [
+                      SettingFocus.mark(
+                        context,
+                        L10n.of(context).storageDataFile,
+                        ListTile(
+                          title: Text(L10n.of(context).storageDataFile),
+                          trailing: fileSizeTriling(
+                            storageInfoAsync.value?.dataFilesSizeStr,
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 20.0),
+                        child: Column(
+                          children: [
+                            SettingFocus.mark(
+                              context,
+                              L10n.of(context).storageBookFile,
+                              ListTile(
+                                title: Text(L10n.of(context).storageBookFile),
+                                trailing: fileSizeTriling(
+                                  storageInfoAsync.value?.booksSizeStr,
+                                ),
+                              ),
+                            ),
+                            SettingFocus.mark(
+                              context,
+                              L10n.of(context).storageCoverFile,
+                              ListTile(
+                                title: Text(L10n.of(context).storageCoverFile),
+                                trailing: fileSizeTriling(
+                                  storageInfoAsync.value?.coverSizeStr,
+                                ),
+                              ),
+                            ),
+                            SettingFocus.mark(
+                              context,
+                              L10n.of(context).storageFontFile,
+                              ListTile(
+                                title: Text(L10n.of(context).storageFontFile),
+                                trailing: fileSizeTriling(
+                                  storageInfoAsync.value?.fontSizeStr,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
           ],
         ),
 
-      // Tab view for data files details
-      SettingsSection(
+        // Custom storage location (Windows only)
+        if (AnxPlatform.isWindows)
+          SettingsSection(
+            title: Text(L10n.of(context).storageCustomLocation),
+            tiles: [
+              CustomSettingsTile(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Current storage path
+                    ListTile(
+                      title: Text(L10n.of(context).storageCurrentPath),
+                      subtitle: Text(
+                        _currentStoragePath ?? '...',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    // Selected new path (if any)
+                    if (_selectedNewPath != null) ...[
+                      ListTile(
+                        title: Text(L10n.of(context).storageNewPath),
+                        subtitle: Text(
+                          _selectedNewPath!,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () {
+                            setState(() {
+                              _selectedNewPath = null;
+                            });
+                          },
+                        ),
+                      ),
+                    ],
+                    // Action buttons
+                    Padding(
+                      padding: const EdgeInsets.all(16.0),
+                      child: Row(
+                        children: [
+                          if (_selectedNewPath == null)
+                            Expanded(
+                              child: AnxButton(
+                                onPressed: _selectNewPath,
+                                child: Text(L10n.of(context).storageSelectPath),
+                              ),
+                            )
+                          else
+                            Expanded(
+                              child: AnxButton(
+                                onPressed: _isMigrating
+                                    ? null
+                                    : _startMigration,
+                                isLoading: _isMigrating,
+                                child: Text(
+                                  L10n.of(context).storageMigrateData,
+                                ),
+                              ),
+                            ),
+                          const SizedBox(width: 8),
+                          if (Prefs().customStoragePath != null &&
+                              _selectedNewPath == null)
+                            AnxButton.outlined(
+                              onPressed: _isMigrating
+                                  ? null
+                                  : _resetToDefaultPath,
+                              child: Text(L10n.of(context).storageResetPath),
+                            ),
+                        ],
+                      ),
+                    ),
+                    // Migration progress
+                    if (_isMigrating) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                        child: Column(
+                          children: [
+                            LinearProgressIndicator(
+                              value: _migrationTotal > 0
+                                  ? _migrationProgress / _migrationTotal
+                                  : null,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _migrationCurrentItem.isNotEmpty
+                                  ? '${L10n.of(context).migrationCurrentItem}: $_migrationCurrentItem'
+                                  : L10n.of(context).migrationPreparing,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            Text(
+                              '$_migrationProgress / $_migrationTotal',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+        // Tab view for data files details
+        SettingsSection(
           title: Text(L10n.of(context).storageDataFileDetails),
           tiles: [
             CustomSettingsTile(
@@ -362,18 +408,22 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                       controller: _tabController,
                       tabs: [
                         Tab(
-                            text: L10n.of(context).storageBookFile,
-                            icon: const Icon(Icons.book)),
+                          text: L10n.of(context).storageBookFile,
+                          icon: const Icon(Icons.book),
+                        ),
                         Tab(
-                            text: L10n.of(context).storageCoverFile,
-                            icon: const Icon(Icons.image)),
+                          text: L10n.of(context).storageCoverFile,
+                          icon: const Icon(Icons.image),
+                        ),
                         Tab(
-                            text: L10n.of(context).storageFontFile,
-                            icon: const Icon(Icons.font_download)),
+                          text: L10n.of(context).storageFontFile,
+                          icon: const Icon(Icons.font_download),
+                        ),
                       ],
                     ),
                     SizedBox(
-                      height: MediaQuery.of(context).size.height -
+                      height:
+                          MediaQuery.of(context).size.height -
                           MediaQuery.of(context).padding.top -
                           MediaQuery.of(context).padding.bottom -
                           kToolbarHeight -
@@ -393,9 +443,11 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                               ref: ref,
                             ),
                             loading: () => const Center(
-                                child: CircularProgressIndicator.adaptive()),
+                              child: CircularProgressIndicator.adaptive(),
+                            ),
                             error: (_, __) => Center(
-                                child: Text(L10n.of(context).commonError)),
+                              child: Text(L10n.of(context).commonError),
+                            ),
                           ),
                           // Covers tab
                           storageInfoAsync.when(
@@ -409,9 +461,11 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                               ref: ref,
                             ),
                             loading: () => const Center(
-                                child: CircularProgressIndicator.adaptive()),
+                              child: CircularProgressIndicator.adaptive(),
+                            ),
                             error: (_, __) => Center(
-                                child: Text(L10n.of(context).commonError)),
+                              child: Text(L10n.of(context).commonError),
+                            ),
                           ),
                           // Fonts tab
                           storageInfoAsync.when(
@@ -425,9 +479,11 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                               ref: ref,
                             ),
                             loading: () => const Center(
-                                child: CircularProgressIndicator.adaptive()),
+                              child: CircularProgressIndicator.adaptive(),
+                            ),
                             error: (_, __) => Center(
-                                child: Text(L10n.of(context).commonError)),
+                              child: Text(L10n.of(context).commonError),
+                            ),
                           ),
                         ],
                       ),
@@ -436,8 +492,10 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                 ),
               ),
             ),
-          ])
-    ]);
+          ],
+        ),
+      ],
+    );
   }
 }
 
@@ -496,17 +554,17 @@ class DataFilesDetailTab extends StatelessWidget {
                       subtitle: showDelete ? fileSizeWidget(file) : null,
                       trailing: showDelete
                           ? file.path.endsWith('SourceHanSerifSC-Regular.otf')
-                              ? null
-                              : DeleteConfirm(
-                                  delete: () {
-                                    snapshot.data!.remove(file);
-                                    ref
-                                        .read(storageInfoProvider.notifier)
-                                        .deleteFile(file);
-                                  },
-                                  deleteIcon: const Icon(Icons.delete),
-                                  confirmIcon: const Icon(Icons.check),
-                                )
+                                ? null
+                                : DeleteConfirm(
+                                    delete: () {
+                                      snapshot.data!.remove(file);
+                                      ref
+                                          .read(storageInfoProvider.notifier)
+                                          .deleteFile(file);
+                                    },
+                                    deleteIcon: const Icon(Icons.delete),
+                                    confirmIcon: const Icon(Icons.check),
+                                  )
                           : fileSizeWidget(file),
                     );
                   },

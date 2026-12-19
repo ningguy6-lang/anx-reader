@@ -4,6 +4,10 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 part 'ai_provider.freezed.dart';
 part 'ai_provider.g.dart';
 
+// These profiles use device-only credentials and store a complete POST URL.
+const customAiPrefix = 'anx-custom-';
+bool isCustomAiProfile(String id) => id.startsWith(customAiPrefix);
+
 /// AI protocol type enumeration
 enum AiProtocol {
   openai('openai'),
@@ -63,17 +67,38 @@ abstract class AiProvider with _$AiProvider {
   factory AiProvider.fromJson(Map<String, dynamic> json) =>
       _$AiProviderFromJson(json);
 
-  /// Get the current active API key (based on enabled keys and keyIndex)
+  /// The exact selected endpoint and current key must be usable together.
+  bool get canSend {
+    final endpoint = Uri.tryParse(url.trim());
+    return enabled &&
+        model.trim().isNotEmpty &&
+        (currentApiKey?.trim().isNotEmpty ?? false) &&
+        currentApiKey?.trim() != 'YOUR_API_KEY' &&
+        endpoint != null &&
+        endpoint.host.isNotEmpty &&
+        const {'https', 'http'}.contains(endpoint.scheme) &&
+        endpoint.userInfo.isEmpty;
+  }
+
+  List<AiApiKey> get usableKeys => apiKeys
+      .where(
+        (k) =>
+            k.enabled &&
+            k.key.trim().isNotEmpty &&
+            k.key.trim() != 'YOUR_API_KEY',
+      )
+      .toList();
+
   String? get currentApiKey {
-    final enabledKeys = apiKeys.where((k) => k.enabled).toList();
+    final enabledKeys = usableKeys;
     if (enabledKeys.isEmpty) return null;
     final index = keyIndex % enabledKeys.length;
-    return enabledKeys[index].key;
+    return enabledKeys[index].key.trim();
   }
 
   /// Check if this provider has any enabled API keys
   bool get hasValidKey {
-    return apiKeys.any((k) => k.enabled && k.key.isNotEmpty);
+    return usableKeys.isNotEmpty;
   }
 }
 

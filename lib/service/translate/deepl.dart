@@ -106,7 +106,7 @@ class DeepLTranslateProvider extends TranslateServiceProvider {
       }
     } catch (e) {
       AnxLog.severe(
-          "Deepl ${L10n.of(navigatorKey.currentContext!).translateError}: $e");
+          "Deepl ${L10n.of(navigatorKey.currentContext!).translateError}");
       yield* Stream.error(Exception(e));
     }
   }

@@ -1,3 +1,5 @@
+import 'package:anx_reader/service/ai/model_gateway.dart';
+
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -15,13 +17,18 @@ import 'langchain_ai_config.dart';
 
 /// Factory responsible for building chat models based on user preferences.
 class LangchainAiRegistry {
-  const LangchainAiRegistry(this.ref);
+  const LangchainAiRegistry(
+    this.ref, {
+    this.toolIds = const [],
+    this.cancelled,
+    required this.job,
+  });
+  final ReadingJob job;
+  final bool Function()? cancelled;
+  final List<String> toolIds;
   final WidgetRef? ref;
 
-  LangchainPipeline resolve(
-    LangchainAiConfig config, {
-    bool useAgent = false,
-  }) {
+  LangchainPipeline resolve(LangchainAiConfig config, {bool useAgent = false}) {
     switch (config.identifier) {
       case 'claude':
         return _buildPipeline(
@@ -30,21 +37,13 @@ class LangchainAiRegistry {
           useAgent: useAgent,
         );
       case 'gemini':
-        return _buildPipeline(
-          config,
-          _buildGoogle(config),
-          useAgent: useAgent,
-        );
+        return _buildPipeline(config, _buildGoogle(config), useAgent: useAgent);
       case 'deepseek':
       case 'openrouter':
       case 'requesty':
       case 'openai':
       default:
-        return _buildPipeline(
-          config,
-          _buildOpenAi(config),
-          useAgent: useAgent,
-        );
+        return _buildPipeline(config, _buildOpenAi(config), useAgent: useAgent);
     }
   }
 
@@ -62,22 +61,15 @@ class LangchainAiRegistry {
           useAgent: useAgent,
         );
       case AiProtocol.gemini:
-        return _buildPipeline(
-          config,
-          _buildGoogle(config),
-          useAgent: useAgent,
-        );
+        return _buildPipeline(config, _buildGoogle(config), useAgent: useAgent);
       case AiProtocol.openai:
-        return _buildPipeline(
-          config,
-          _buildOpenAi(config),
-          useAgent: useAgent,
-        );
+        return _buildPipeline(config, _buildOpenAi(config), useAgent: useAgent);
     }
   }
 
   BaseChatModel _buildOpenAi(LangchainAiConfig config) {
     return ChatOpenAI(
+      client: ModelHttpClient.chat(job),
       apiKey: config.apiKey.isEmpty ? null : config.apiKey,
       baseUrl: config.baseUrl ?? 'https://api.openai.com/v1',
       headers: config.headers.isEmpty ? null : config.headers,
@@ -87,8 +79,9 @@ class LangchainAiRegistry {
 
   BaseChatModel _buildAnthropic(LangchainAiConfig config) {
     return ChatAnthropic(
+      client: ModelHttpClient.chat(job),
       apiKey: config.apiKey.isEmpty ? null : config.apiKey,
-      baseUrl: config.baseUrl ?? 'https://api.anthropic.com/v1',
+      baseUrl: config.baseUrl ?? 'https://api.anthropic.com',
       headers: config.headers.isEmpty ? null : config.headers,
       defaultOptions: config.toAnthropicOptions(),
     );
@@ -96,6 +89,8 @@ class LangchainAiRegistry {
 
   BaseChatModel _buildGoogle(LangchainAiConfig config) {
     return ChatGoogleGenerativeAI(
+      retries: 0,
+      client: ModelHttpClient(job),
       apiKey: config.apiKey.isEmpty ? null : config.apiKey,
       baseUrl: config.baseUrl,
       headers: config.headers.isEmpty ? null : config.headers,
@@ -119,8 +114,8 @@ class LangchainAiRegistry {
     ChatMessage? systemMessage;
 
     if (useAgent) {
-      final enabledIds = Prefs().enabledAiToolIds;
-      final toolContext = AiToolContext(ref: ref!);
+      final enabledIds = AiToolRegistry.sanitizeIds(toolIds);
+      final toolContext = AiToolContext(ref: ref!, cancelled: cancelled);
       tools = AiToolRegistry.buildTools(toolContext, enabledIds);
       final enabledDefs = AiToolRegistry.definitions
           .where((def) => enabledIds.contains(def.id))
@@ -163,7 +158,8 @@ class LangchainAiRegistry {
       'tr': 'Türkçe',
     };
 
-    final languageName = languageMap[currentLanguageCode] ??
+    final languageName =
+        languageMap[currentLanguageCode] ??
         languageMap[currentLanguageCode.split('_').first] ??
         currentLanguageCode;
 

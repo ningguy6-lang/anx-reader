@@ -6,10 +6,10 @@ const normalizeWhitespace = str => str.replace(/\s+/g, ' ')
 const makeExcerpt = (strs, { startIndex, startOffset, endIndex, endOffset }) => {
     const start = strs[startIndex]
     const end = strs[endIndex]
-    const match = start === end
+    const match = startIndex === endIndex
         ? start.slice(startOffset, endOffset)
         : start.slice(startOffset)
-            + strs.slice(start + 1, end).join('')
+            + strs.slice(startIndex + 1, endIndex).join('')
             + end.slice(0, endOffset)
     const trimmedStart = normalizeWhitespace(start.slice(0, startOffset)).trimStart()
     const trimmedEnd = normalizeWhitespace(end.slice(endOffset)).trimEnd()
@@ -37,9 +37,9 @@ const simpleSearch = function* (strs, query, options = {}) {
             const startIndex = strIndex
             const startOffset = index - (sum - strs[strIndex].length)
             const end = index + needleLength
-            while (sum <= end) sum += strs[++strIndex].length
-            const endIndex = strIndex
-            const endOffset = end - (sum - strs[strIndex].length)
+            let endIndex = strIndex, endSum = sum
+            while (endSum < end) endSum += strs[++endIndex].length
+            const endOffset = end - (endSum - strs[endIndex].length)
             const range = { startIndex, startOffset, endIndex, endOffset }
             yield { range, excerpt: makeExcerpt(strs, range) }
         }
@@ -88,8 +88,8 @@ const segmenterSearch = function* (strs, query, options = {}) {
         }
         const substr = substrArr.map(x => x.segment).join('')
         if (collator.compare(query, substr) === 0) {
-            const endIndex = strIndex
             const lastSeg = substrArr[substrArr.length - 1]
+            const endIndex = lastSeg.strIndex
             const endOffset = lastSeg.index + lastSeg.segment.length
             const startIndex = substrArr[0].strIndex
             const startOffset = substrArr[0].index
@@ -109,11 +109,12 @@ export const search = (strs, query, options) => {
 }
 
 export const searchMatcher = (textWalker, opts) => {
-    const { defalutLocale, matchCase, matchDiacritics, matchWholeWords } = opts
+    const { defaultLocale, matchCase, matchDiacritics, matchWholeWords } = opts
     return function* (doc, query) {
         const iter = textWalker(doc, function* (strs, makeRange) {
+            if (!query || !strs.length) return
             for (const result of search(strs, query, {
-                locales: doc.body.lang || doc.documentElement.lang || defalutLocale || 'en',
+                locales: doc.body?.lang || doc.documentElement.lang || defaultLocale?.canonical || 'en',
                 granularity: matchWholeWords ? 'word' : 'grapheme',
                 sensitivity: matchDiacritics && matchCase ? 'variant'
                 : matchDiacritics && !matchCase ? 'accent'

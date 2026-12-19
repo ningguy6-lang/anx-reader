@@ -21,11 +21,27 @@ class VaultFailure implements Exception {
   VaultFailure(this.reason);
 }
 
+class VaultRetry extends VaultFailure {
+  VaultRetry(super.reason);
+}
+
+void checkStable(bool stable, String reason) {
+  if (!stable) throw VaultRetry(reason);
+}
+
+class VaultHistoryFailure extends VaultFailure {
+  VaultHistoryFailure(super.reason);
+}
+
 class InvalidBookRange extends VaultFailure {
   InvalidBookRange() : super('续传位置或版本不一致，重新打开将从头下载');
 }
 
-class DavAuthorizationFailure extends VaultFailure {
+class StorageAuthorizationFailure extends VaultFailure {
+  StorageAuthorizationFailure(super.reason);
+}
+
+class DavAuthorizationFailure extends StorageAuthorizationFailure {
   DavAuthorizationFailure() : super('WebDAV 登录失效，请重新输入应用专用密码。');
 }
 
@@ -46,84 +62,47 @@ abstract interface class Store {
   Future<bool> put(String name, List<int> bytes, {String? match});
 }
 
-class DavStore implements Store {
-  final Uri _base;
-  final String _auth;
+const vaultRoot = 'anx-vault-v1/';
+
+abstract class HttpStore implements Store {
+  final String backendName;
   final HttpClient _http;
-  bool _conditionalCreation = true;
-  DavStore(String url, String user, String password, {SecurityContext? context})
-    : _base = Uri.parse(url.endsWith('/') ? url : '$url/'),
-      _auth = 'Basic ${base64.encode(utf8.encode('$user:$password'))}',
-      _http = HttpClient(context: context) {
-    check(
-      _base.isScheme('https') &&
-          _base.host.isNotEmpty &&
-          _base.userInfo.isEmpty &&
-          !_base.hasQuery &&
-          !_base.hasFragment &&
-          !user.contains(':'),
-      '仅支持无内嵌凭据的 HTTPS WebDAV 目录',
-    );
+  HttpStore(this.backendName, SecurityContext? context)
+    : _http = HttpClient(context: context) {
     // Override the application's optional trust-all callback.
     _http.badCertificateCallback = null;
     _http.connectionTimeout = const Duration(seconds: 12);
     _http.autoUncompress = false;
   }
   void close() => _http.close(force: true);
-  static const root = 'anx-vault-v1/';
-  Future<HttpClientRequest> _open(
-    String method,
-    String path, {
-    String? match,
-  }) async {
-    check(RegExp(r'^[A-Za-z0-9_/-]+$').hasMatch(path));
+
+  StorageAuthorizationFailure get authorizationFailure;
+  Future<HttpClientRequest> requestBook(String name, int offset, String? tag);
+
+  Future<HttpClientRequest> openRequest(String method, Uri uri) async {
     final req = await _http
-        .openUrl(method, _base.resolve(path))
+        .openUrl(method, uri)
         .timeout(const Duration(seconds: 20));
     req.followRedirects = false;
-    req.headers.set('Authorization', _auth);
     req.headers.set('Cache-Control', 'no-cache, no-store');
-    if (method == 'PUT') {
-      if (match != null) check(strong(match));
-      if (match != null || _conditionalCreation) {
-        req.headers.set(
-          match == null ? 'If-None-Match' : 'If-Match',
-          match ?? '*',
-        );
-      }
-      req.headers.contentType = ContentType.binary;
-    }
     return req;
   }
 
-  Future<HttpClientResponse> _send(HttpClientRequest req) async {
+  Future<HttpClientResponse> sendRequest(HttpClientRequest req) async {
     final res = await req.close().timeout(const Duration(seconds: 40));
     if (res.statusCode == 401 || res.statusCode == 403) {
       await res.listen(null).cancel();
-      throw DavAuthorizationFailure();
+      throw authorizationFailure;
+    }
+    if ([408, 429, 500, 502, 503, 504].contains(res.statusCode)) {
+      await res.listen(null).cancel();
+      throw VaultRetry('$backendName 暂时不可用 (${res.statusCode})');
     }
     return res;
   }
 
-  Future<(int, Blob)> _request(
-    String method,
-    String path, {
-    List<int>? data,
-    String? match,
-  }) async {
-    final req = await _open(method, path, match: match);
-    if (method == 'PROPFIND') {
-      req.headers.set('Depth', '1');
-      req.headers.contentType = ContentType('application', 'xml');
-      data = utf8.encode(
-        '<propfind xmlns="DAV:"><prop><getetag/></prop></propfind>',
-      );
-    }
-    if (data != null) {
-      req.contentLength = data.length;
-      req.add(data);
-    }
-    final res = await _send(req);
+  Future<(int, Blob)> sendSmall(HttpClientRequest req) async {
+    final res = await sendRequest(req);
     final out = BytesBuilder(copy: false);
     await for (final part in res.timeout(const Duration(seconds: 30))) {
       check(out.length + part.length <= 32 * 1024 * 1024);
@@ -145,16 +124,11 @@ class DavStore implements Store {
     String? tag,
   }) async {
     check(validId.hasMatch(name) && offset >= 0 && offset < length);
-    final req = await _open('GET', root + name);
-    req.headers.set('Accept-Encoding', 'identity');
-    if (offset > 0) {
-      check(strong(tag));
-      req.headers.set('Range', 'bytes=$offset-');
-      req.headers.set('If-Range', tag!);
-    }
-    final res = await _send(req);
+    if (offset > 0) check(strong(tag));
+    final req = await requestBook(name, offset, tag);
+    final res = await sendRequest(req);
     final code = res.statusCode;
-    if ([400, 416, 501].contains(code) && offset > 0) {
+    if ([400, 412, 416, 501].contains(code) && offset > 0) {
       await res.listen(null).cancel();
       return openBook(name, length);
     }
@@ -189,16 +163,7 @@ class DavStore implements Store {
     }
   }
 
-  @override
-  Future<void> putBook(String name, File source) async {
-    check(validId.hasMatch(name));
-    if (!_conditionalCreation) {
-      final found = await _send(await _open('GET', root + name));
-      await found.listen(null).cancel();
-      if (found.statusCode == 200) return; // Caller always checks readback.
-      check(found.statusCode == 404, '无法检查云端原书');
-    }
-    final req = await _open('PUT', root + name);
+  Future<void> sendFile(HttpClientRequest req, File source) async {
     req.contentLength = await source.length();
     Timer? idle;
     void reset() {
@@ -216,7 +181,7 @@ class DavStore implements Store {
           return chunk;
         }),
       );
-      final res = await _send(req);
+      final res = await sendRequest(req);
       await res.drain<void>().timeout(const Duration(seconds: 30));
       check(
         [200, 201, 204, 412].contains(res.statusCode),
@@ -228,6 +193,100 @@ class DavStore implements Store {
     } finally {
       idle?.cancel();
     }
+  }
+}
+
+class DavStore extends HttpStore {
+  final Uri _base;
+  final String _auth;
+  bool _conditionalCreation = true;
+  DavStore(String url, String user, String password, {SecurityContext? context})
+    : _base = Uri.parse(url.endsWith('/') ? url : '$url/'),
+      _auth = 'Basic ${base64.encode(utf8.encode('$user:$password'))}',
+      super('WebDAV', context) {
+    check(
+      _base.isScheme('https') &&
+          _base.host.isNotEmpty &&
+          _base.userInfo.isEmpty &&
+          !_base.hasQuery &&
+          !_base.hasFragment &&
+          !user.contains(':'),
+      '仅支持无内嵌凭据的 HTTPS WebDAV 目录',
+    );
+  }
+
+  @override
+  StorageAuthorizationFailure get authorizationFailure =>
+      DavAuthorizationFailure();
+
+  Future<HttpClientRequest> _open(
+    String method,
+    String path, {
+    String? match,
+  }) async {
+    check(RegExp(r'^[A-Za-z0-9_/-]+$').hasMatch(path));
+    final req = await openRequest(method, _base.resolve(path));
+    req.headers.set('Authorization', _auth);
+    if (method == 'PUT') {
+      if (match != null) check(strong(match));
+      if (match != null || _conditionalCreation) {
+        req.headers.set(
+          match == null ? 'If-None-Match' : 'If-Match',
+          match ?? '*',
+        );
+      }
+      req.headers.contentType = ContentType.binary;
+    }
+    return req;
+  }
+
+  Future<(int, Blob)> _request(
+    String method,
+    String path, {
+    List<int>? data,
+    String? match,
+  }) async {
+    final req = await _open(method, path, match: match);
+    if (method == 'PROPFIND') {
+      req.headers.set('Depth', '1');
+      req.headers.contentType = ContentType('application', 'xml');
+      data = utf8.encode(
+        '<propfind xmlns="DAV:"><prop><getetag/></prop></propfind>',
+      );
+    }
+    if (data != null) {
+      req.contentLength = data.length;
+      req.add(data);
+    }
+    return sendSmall(req);
+  }
+
+  @override
+  Future<HttpClientRequest> requestBook(
+    String name,
+    int offset,
+    String? tag,
+  ) async {
+    final req = await _open('GET', vaultRoot + name);
+    req.headers.set('Accept-Encoding', 'identity');
+    if (offset > 0) {
+      req.headers.set('Range', 'bytes=$offset-');
+      req.headers.set('If-Range', tag!);
+    }
+    return req;
+  }
+
+  @override
+  Future<void> putBook(String name, File source) async {
+    check(validId.hasMatch(name));
+    if (!_conditionalCreation) {
+      final found = await sendRequest(await _open('GET', vaultRoot + name));
+      await found.listen(null).cancel();
+      if (found.statusCode == 200) return; // Caller always checks readback.
+      check(found.statusCode == 404, '无法检查云端原书');
+    }
+    final req = await _open('PUT', vaultRoot + name);
+    await sendFile(req, source);
   }
 
   Future<List<String>> _list(String path) async {
@@ -301,16 +360,16 @@ class DavStore implements Store {
       await _request('DELETE', path);
       await _request('DELETE', dir);
     }
-    check([201, 405].contains((await _request('MKCOL', root)).$1));
+    check([201, 405].contains((await _request('MKCOL', vaultRoot)).$1));
     return cas;
   }
 
   @override
   Future<List<String>> branches() async =>
-      (await _list(root)).where((s) => s.startsWith('branch-')).toList();
+      (await _list(vaultRoot)).where((s) => s.startsWith('branch-')).toList();
   @override
   Future<Blob?> get(String name) async {
-    final (code, blob) = await _request('GET', root + name);
+    final (code, blob) = await _request('GET', vaultRoot + name);
     if (code == 404) return null;
     check(code == 200, '远端读取失败 ($code)');
     return blob;
@@ -329,7 +388,7 @@ class DavStore implements Store {
     }
     final (code, _) = await _request(
       'PUT',
-      root + name,
+      vaultRoot + name,
       data: bytes,
       match: match,
     );

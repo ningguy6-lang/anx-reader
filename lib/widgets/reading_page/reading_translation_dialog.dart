@@ -1,4 +1,3 @@
-import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/enums/translation_mode.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -44,8 +43,11 @@ class _ReadingTranslationDialogState
   late var _from = widget.initial.from;
   late var _to = widget.initial.to;
   late var _display = widget.initial.display;
-  late var _quality = widget.initial.quality;
-  late var _ahead = widget.initial.ahead;
+  late var _quality = widget.active
+      ? widget.initial.quality
+      : ReadingQuality.standard;
+  late bool _previous = widget.active && widget.initial.includePrevious;
+  late var _ahead = widget.active ? widget.initial.ahead : 0;
 
   String _hint(L10n l) => switch (_quality) {
     ReadingQuality.standard => l.readAlongStandardHint,
@@ -60,6 +62,7 @@ class _ReadingTranslationDialogState
         from: _from,
         to: _to,
         ahead: _ahead,
+        includePrevious: _quality == ReadingQuality.research && _previous,
         display: stop ? TranslationModeEnum.off : _display,
         quality: _service == TranslateService.ai
             ? _quality
@@ -70,7 +73,7 @@ class _ReadingTranslationDialogState
     final options = _options();
     if (options.ai) {
       if (!TranslationModelSession.configured(provider)) return;
-      final costly = options.extended || options.quality == ReadingQuality.web;
+      final costly = options.quality != ReadingQuality.standard;
       final l = L10n.of(context);
       final accepted = await showDialog<bool>(
         context: context,
@@ -86,7 +89,7 @@ class _ReadingTranslationDialogState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${provider!.title} · ${provider.model}',
+                '${provider!.title} · ${provider.model} · ${Uri.parse(provider.url).origin}',
                 style: Theme.of(context).textTheme.titleSmall,
               ),
               const SizedBox(height: 8),
@@ -96,6 +99,10 @@ class _ReadingTranslationDialogState
               const SizedBox(height: 12),
               Text(_hint(l)),
               const SizedBox(height: 12),
+              const Text('跟读范围为与可见区相交的段落，长段按片段处理。'),
+              Text(
+                '提前翻译：${_ahead == 0 ? "关闭" : "约 $_ahead 屏"} · 前情：${options.extended ? "允许" : "关闭"} · 书内选词检索：${_quality == ReadingQuality.research ? "允许" : "关闭"}',
+              ),
               Text(l.readAlongSending),
             ],
           ),
@@ -160,7 +167,7 @@ class _ReadingTranslationDialogState
     final ai = _service == TranslateService.ai;
     final providers = ai ? ref.watch(aiProvidersProvider.notifier) : null;
     if (ai) ref.watch(aiProvidersProvider);
-    final provider = providers?.getProviderById(Prefs().selectedAiService);
+    final provider = providers?.getSelectedProvider();
     final webAvailable =
         SearchApi.forProvider(provider)?.supportsBatches == true;
     if (_quality == ReadingQuality.web && !webAvailable) {
@@ -293,6 +300,16 @@ class _ReadingTranslationDialogState
                 ],
               ),
               Text(_hint(l), style: theme.textTheme.bodySmall),
+              if (_quality == ReadingQuality.research)
+                CheckboxListTile(
+                  key: const ValueKey('read-along-previous'),
+                  value: _previous,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('同时附带前情'),
+                  subtitle: Text(l.readAlongLongHint),
+                  onChanged: (value) =>
+                      setState(() => _previous = value == true),
+                ),
               if (widget.sources.isNotEmpty)
                 ExpansionTile(
                   title: Text('${l.aiWebSources} · ${widget.sources.length}'),

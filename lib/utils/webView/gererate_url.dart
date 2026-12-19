@@ -10,6 +10,7 @@ String generateUrl(
   String url,
   String cfi, {
   BookStyle? bookStyle,
+  int? bookId,
   int? textIndent,
   String? textColor,
   String? fontName,
@@ -24,8 +25,9 @@ String generateUrl(
   ReadTheme readTheme = Prefs().readTheme;
   bookStyle ??= Prefs().bookStyle;
   textColor ??= readTheme.textColor;
-  fontName ??= Prefs().font.name;
-  fontPath ??= Prefs().font.path;
+  final face = Prefs().readingFontFor(bookId);
+  fontName ??= face.name;
+  fontPath ??= face.readerPath;
   backgroundColor ??= readTheme.backgroundColor;
   importing ??= false;
 

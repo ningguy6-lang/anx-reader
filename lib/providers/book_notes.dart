@@ -5,6 +5,7 @@ import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/models/book_notes_state.dart';
 import 'package:anx_reader/providers/bookmark.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:flutter/material.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -43,10 +44,7 @@ class BookNotesController extends _$BookNotesController {
   @override
   Future<BookNotesState> build(Book book) async {
     final notes = await bookNoteDao.selectBookNotesByBookId(book.id);
-    return _createState(
-      book: book,
-      notes: notes,
-    );
+    return _createState(book: book, notes: notes);
   }
 
   Future<void> refresh() async {
@@ -54,11 +52,7 @@ class BookNotesController extends _$BookNotesController {
     try {
       final notes = await bookNoteDao.selectBookNotesByBookId(book.id);
       state = AsyncValue.data(
-        _createState(
-          book: book,
-          notes: notes,
-          previous: current,
-        ),
+        _createState(book: book, notes: notes, previous: current),
       );
     } catch (error, stackTrace) {
       state = AsyncValue.error(error, stackTrace);
@@ -76,22 +70,14 @@ class BookNotesController extends _$BookNotesController {
     } else {
       updatedSelection.add(note.id!);
     }
-    _emit(
-      current.copyWith(
-        selectedNoteIds: updatedSelection,
-      ),
-    );
+    _emit(current.copyWith(selectedNoteIds: updatedSelection));
   }
 
   void clearSelection() {
     final current = state.value;
     if (current == null) return;
     if (current.selectedNoteIds.isEmpty) return;
-    _emit(
-      current.copyWith(
-        selectedNoteIds: {},
-      ),
-    );
+    _emit(current.copyWith(selectedNoteIds: {}));
   }
 
   void selectAllVisible() {
@@ -101,9 +87,7 @@ class BookNotesController extends _$BookNotesController {
         .where((note) => note.id != null)
         .map((note) => note.id!)
         .toSet();
-    _emit(
-      current.copyWith(selectedNoteIds: ids),
-    );
+    _emit(current.copyWith(selectedNoteIds: ids));
   }
 
   void toggleShowBookmarks() {
@@ -134,11 +118,7 @@ class BookNotesController extends _$BookNotesController {
         updated.add(key);
       }
     }
-    _emit(
-      _recomputeVisible(
-        current.copyWith(enabledTypeColors: updated),
-      ),
-    );
+    _emit(_recomputeVisible(current.copyWith(enabledTypeColors: updated)));
   }
 
   void toggleTypeColor(String type, String color) {
@@ -151,11 +131,7 @@ class BookNotesController extends _$BookNotesController {
     } else {
       updated.add(key);
     }
-    _emit(
-      _recomputeVisible(
-        current.copyWith(enabledTypeColors: updated),
-      ),
-    );
+    _emit(_recomputeVisible(current.copyWith(enabledTypeColors: updated)));
   }
 
   void resetFilters() {
@@ -164,10 +140,7 @@ class BookNotesController extends _$BookNotesController {
     final defaults = NoteFilterDefaults.initialTypeColorSelection();
     _emit(
       _recomputeVisible(
-        current.copyWith(
-          enabledTypeColors: defaults,
-          showBookmarks: true,
-        ),
+        current.copyWith(enabledTypeColors: defaults, showBookmarks: true),
       ),
     );
   }
@@ -197,9 +170,7 @@ class BookNotesController extends _$BookNotesController {
     if (current == null) return;
     final newMode = current.exportSortMode.copyWith(field: field);
     _persistExportSort(newMode);
-    _emit(
-      current.copyWith(exportSortMode: newMode),
-    );
+    _emit(current.copyWith(exportSortMode: newMode));
   }
 
   void toggleExportSortDirection() {
@@ -207,22 +178,20 @@ class BookNotesController extends _$BookNotesController {
     if (current == null) return;
     final updated = current.exportSortMode.toggleDirection();
     _persistExportSort(updated);
-    _emit(
-      current.copyWith(
-        exportSortMode: updated,
-      ),
-    );
+    _emit(current.copyWith(exportSortMode: updated));
   }
 
-  Future<void> updateNote(BookNote note) async {
-    final current = state.value;
-    if (current == null) return;
-    await bookNoteDao.updateBookNoteById(note);
-    // await Sync().syncData(
-    //   SyncDirection.upload,
-    //   null,
-    //   trigger: SyncTrigger.manual,
-    // );
+  Future<void> updateNote(BookNote original, BookNote note) async {
+    await bookNoteDao.commit(
+      original,
+      color: note.color == original.color ? null : note.color,
+      type: note.type == original.type ? null : note.type,
+      thought: note.readerNote == (original.readerNote ?? '')
+          ? null
+          : note.readerNote,
+      content: note.content == original.content ? null : note.content,
+    );
+    VaultSession.device.schedule();
     await refresh();
   }
 
@@ -232,15 +201,11 @@ class BookNotesController extends _$BookNotesController {
     }
     for (final note in notesToDelete) {
       if (note.id != null) {
-        await bookNoteDao.deleteBookNoteById(note.id!);
+        await bookNoteDao.deleteBookNoteById(note.id!, expected: note);
       }
     }
 
-    // await Sync().syncData(
-    //   SyncDirection.upload,
-    //   null,
-    //   trigger: SyncTrigger.auto,
-    // );
+    VaultSession.device.schedule();
 
     ref.read(bookmarkProvider(book.id).notifier).refreshBookmarks();
 
@@ -276,7 +241,8 @@ class BookNotesController extends _$BookNotesController {
     required List<BookNote> notes,
     BookNotesState? previous,
   }) {
-    final enabledTypeColors = previous?.enabledTypeColors ??
+    final enabledTypeColors =
+        previous?.enabledTypeColors ??
         NoteFilterDefaults.initialTypeColorSelection();
     final showBookmarks = previous?.showBookmarks ?? true;
     final viewSort = previous?.viewSortMode ?? _viewSortFromPrefs();

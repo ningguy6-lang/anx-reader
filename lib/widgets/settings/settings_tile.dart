@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:flutter/material.dart';
 
 abstract class AbstractSettingsTile extends StatelessWidget {
@@ -79,18 +80,22 @@ class SettingsTile extends AbstractSettingsTile {
 
   @override
   Widget build(BuildContext context) {
-    return AndroidSettingsTile(
-      description: description,
-      onPressed: onPressed,
-      onToggle: onToggle,
-      tileType: tileType,
-      value: value,
-      leading: leading,
-      title: title,
-      enabled: enabled,
-      activeSwitchColor: activeSwitchColor,
-      initialValue: initialValue ?? false,
-      trailing: trailing,
+    return SettingFocus.mark(
+      context,
+      title is Text ? (title as Text).data : null,
+      AndroidSettingsTile(
+        description: description,
+        onPressed: onPressed,
+        onToggle: onToggle,
+        tileType: tileType,
+        value: value,
+        leading: leading,
+        title: title,
+        enabled: enabled,
+        activeSwitchColor: activeSwitchColor,
+        initialValue: initialValue ?? false,
+        trailing: trailing,
+      ),
     );
   }
 }
@@ -188,9 +193,9 @@ class AndroidSettingsTile extends StatelessWidget {
                             style: TextStyle(
                               color: enabled
                                   ? Theme.of(context)
-                                      .textTheme
-                                      .bodySmall!
-                                      .color!
+                                        .textTheme
+                                        .bodySmall!
+                                        .color!
                                   : Theme.of(context).disabledColor,
                             ),
                             child: value!,
@@ -203,9 +208,9 @@ class AndroidSettingsTile extends StatelessWidget {
                             style: TextStyle(
                               color: enabled
                                   ? Theme.of(context)
-                                      .textTheme
-                                      .bodySmall!
-                                      .color!
+                                        .textTheme
+                                        .bodySmall!
+                                        .color!
                                   : Theme.of(context).disabledColor,
                             ),
                             child: description!,
@@ -245,7 +250,8 @@ class AndroidSettingsTile extends StatelessWidget {
               else if (tileType == SettingsTileType.navigationTile)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: trailing ??
+                  child:
+                      trailing ??
                       Icon(
                         Icons.chevron_right_sharp,
                         color: enabled
@@ -257,7 +263,7 @@ class AndroidSettingsTile extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: trailing!,
-                )
+                ),
             ],
           ),
         ),
@@ -267,10 +273,7 @@ class AndroidSettingsTile extends StatelessWidget {
 }
 
 class CustomSettingsTile extends AbstractSettingsTile {
-  const CustomSettingsTile({
-    required this.child,
-    super.key,
-  });
+  const CustomSettingsTile({required this.child, super.key});
 
   final Widget child;
 

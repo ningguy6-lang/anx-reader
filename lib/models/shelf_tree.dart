@@ -65,6 +65,22 @@ class ShelfTree {
   List<Book> booksIn(int id) => _books[id] ?? const [];
   int countIn(int id) => _counts[id] ?? 0;
 
+  /// Prefer the books visible on opening this folder, then fill any free
+  /// slots from child folders in shelf order. Only visit nonempty branches.
+  List<Book> previewIn(int id) {
+    final preview = <Book>[];
+    final pending = [id];
+    for (var i = 0; i < pending.length; i++) {
+      final folder = pending[i];
+      preview.addAll(booksIn(folder).take(4 - preview.length));
+      if (preview.length == 4) break;
+      for (final child in childrenOf(folder)) {
+        if (countIn(child.id) > 0) pending.add(child.id);
+      }
+    }
+    return preview;
+  }
+
   List<int> pathTo(int folder) {
     final path = <int>[];
     for (var id = resolve(folder); id != 0; id = parentOf(id)) {

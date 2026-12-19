@@ -110,6 +110,36 @@ void main() {
     },
   );
 
+  test(
+    'ahead and prior context require separate approval from keyword lookup',
+    () async {
+      final standard = options(ReadingQuality.research);
+      expect(standard.bridge(0)['context'], 0);
+      final session = ReadingTranslationSession(
+        standard,
+        model: TranslationModelSession(model, generate),
+      );
+      await expectLater(
+        session.translate(['book'], 'private', page: 1),
+        throwsStateError,
+      );
+      expect(prompts, isEmpty);
+      const opted = ReadingTranslationOptions(
+        service: TranslateService.ai,
+        to: LangListEnum.simplifiedChinese,
+        quality: ReadingQuality.research,
+        includePrevious: true,
+      );
+      expect(opted.sameTranslation(standard), isFalse);
+      expect(opted.bridge(1)['context'], 12000);
+      await ReadingTranslationSession(
+        opted,
+        model: TranslationModelSession(model, generate),
+      ).translate(['book'], 'approved');
+      expect(prompts.single, contains('approved'));
+    },
+  );
+
   test('research requests one current-book example lookup per batch', () async {
     final session = ReadingTranslationSession(
       options(ReadingQuality.research),
@@ -131,7 +161,7 @@ void main() {
     await session.translate(['on the bank'], 'longer context');
     expect(prompts, hasLength(2));
     expect(prompts.first, isNot(contains('longer context')));
-    expect(prompts.last, contains('longer context'));
+    expect(prompts.last, isNot(contains('longer context')));
     expect(prompts.last, contains('example bank 3'));
     expect(prompts.last, isNot(contains('example bank 4')));
   });
@@ -204,7 +234,7 @@ void main() {
     expect(loaded.to, LangListEnum.japanese);
     expect(loaded.quality, ReadingQuality.research);
     expect(loaded.display, TranslationModeEnum.translationOnly);
-    expect(ReadingTranslationOptions.load(44).ahead, 2);
+    expect(ReadingTranslationOptions.load(44).ahead, 0);
     expect(Prefs().translateService, TranslateService.googleApi);
     expect(Prefs().getBookTranslationMode(43), TranslationModeEnum.off);
     expect(jsonEncode(loaded.bridge(1)), isNot(contains('test-only')));

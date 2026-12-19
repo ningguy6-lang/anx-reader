@@ -4,33 +4,28 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 import 'package:uuid/uuid.dart';
 
 import 'config.dart';
+import 'doubao_file.dart';
+import 'speech_transport.dart';
+
+export 'speech_transport.dart' show SpeechError, createSpeechClient;
 
 const sampleRate = 16000;
 const maxSeconds = 120;
 const maxPcmBytes = sampleRate * 2 * maxSeconds;
-
-class SpeechError implements Exception {
-  const SpeechError(this.message);
-  final String message;
-  static const auth = SpeechError('请检查语音 API Key 和服务开通状态。');
-  static const network = SpeechError('语音服务连接中断，请检查网络后重试。');
-  static const empty = SpeechError('没有听清，请再说一次。');
-}
-
-HttpClient _client() => HttpClient()
-  ..badCertificateCallback = null
-  ..connectionTimeout = const Duration(seconds: 10);
 
 abstract interface class SpeechEngine {
   static SpeechEngine create(VoiceConfig config) {
     final key = config.keys[config.provider]!;
     return switch (config.provider) {
       SpeechProvider.deepseek => DeepSeekSpeech(key),
-      SpeechProvider.doubao => DoubaoSpeech(key),
+      SpeechProvider.doubao when config.realtime => DoubaoSpeech(key),
+      SpeechProvider.doubao => DoubaoRecordedSpeech(
+        key,
+        mode: config.doubaoFileMode,
+      ),
     };
   }
 
@@ -43,13 +38,9 @@ abstract interface class SpeechEngine {
   void close();
 }
 
-/// DeepSeek accepts a complete PCM WAV in the multipart file field.
-class DeepSeekSpeech implements SpeechEngine {
-  DeepSeekSpeech(this._key, {http.Client? client})
-    : _http = client ?? IOClient(_client());
-
-  final String _key;
-  final http.Client _http;
+/// Both batch APIs take one WAV. The recorder calls finish only after consent.
+abstract class _RecordedSpeech implements SpeechEngine {
+  bool _closed = false;
   final _pcm = BytesBuilder(copy: false);
 
   @override
@@ -60,6 +51,7 @@ class DeepSeekSpeech implements SpeechEngine {
 
   @override
   void add(Uint8List pcm) {
+    if (_closed) return;
     if (_pcm.length + pcm.length > maxPcmBytes) {
       throw const SpeechError('单次语音最长 120 秒。');
     }
@@ -68,7 +60,68 @@ class DeepSeekSpeech implements SpeechEngine {
 
   @override
   Future<String> finish() async {
-    if (_pcm.isEmpty) throw SpeechError.empty;
+    if (_closed || _pcm.isEmpty) throw SpeechError.empty;
+    return _transcribe(_wav(_pcm.takeBytes()));
+  }
+
+  Future<String> _transcribe(Uint8List wav);
+
+  Uint8List _wav(Uint8List pcm) {
+    final data = Uint8List(44 + pcm.length);
+    data.setRange(0, 4, ascii.encode('RIFF'));
+    data.setRange(8, 16, ascii.encode('WAVEfmt '));
+    data.setRange(36, 40, ascii.encode('data'));
+    ByteData.sublistView(data)
+      ..setUint32(4, data.length - 8, Endian.little)
+      ..setUint32(16, 16, Endian.little)
+      ..setUint16(20, 1, Endian.little)
+      ..setUint16(22, 1, Endian.little)
+      ..setUint32(24, sampleRate, Endian.little)
+      ..setUint32(28, sampleRate * 2, Endian.little)
+      ..setUint16(32, 2, Endian.little)
+      ..setUint16(34, 16, Endian.little)
+      ..setUint32(40, pcm.length, Endian.little);
+    data.setRange(44, data.length, pcm);
+    return data;
+  }
+
+  @override
+  void close() {
+    _pcm.clear();
+    _closed = true;
+  }
+}
+
+class DoubaoRecordedSpeech extends _RecordedSpeech {
+  DoubaoRecordedSpeech(
+    String key, {
+    http.Client? client,
+    DoubaoFileMode mode = DoubaoFileMode.standard,
+  }) : _job = DoubaoFileSpeech(key, client: client, mode: mode, maxQueries: 64);
+
+  final DoubaoFileSpeech _job;
+  String? get taskId => _job.taskId;
+
+  @override
+  Future<String> _transcribe(Uint8List wav) => _job.recognizeRecording(wav);
+
+  @override
+  void close() {
+    super.close();
+    _job.close();
+  }
+}
+
+/// DeepSeek accepts a complete PCM WAV in the multipart file field.
+class DeepSeekSpeech extends _RecordedSpeech {
+  DeepSeekSpeech(this._key, {http.Client? client})
+    : _http = client ?? createSpeechClient();
+
+  final String _key;
+  final http.Client _http;
+
+  @override
+  Future<String> _transcribe(Uint8List wav) async {
     final request =
         http.MultipartRequest(
             'POST',
@@ -79,7 +132,7 @@ class DeepSeekSpeech implements SpeechEngine {
           ..files.add(
             http.MultipartFile.fromBytes(
               'file',
-              _wav(_pcm.takeBytes()),
+              wav,
               filename: 'speech.wav',
               contentType: http.MediaType('audio', 'wav'),
             ),
@@ -105,28 +158,9 @@ class DeepSeekSpeech implements SpeechEngine {
     throw SpeechError.empty;
   }
 
-  Uint8List _wav(Uint8List pcm) {
-    final data = Uint8List(44 + pcm.length);
-    data.setRange(0, 4, ascii.encode('RIFF'));
-    data.setRange(8, 16, ascii.encode('WAVEfmt '));
-    data.setRange(36, 40, ascii.encode('data'));
-    ByteData.sublistView(data)
-      ..setUint32(4, data.length - 8, Endian.little)
-      ..setUint32(16, 16, Endian.little)
-      ..setUint16(20, 1, Endian.little)
-      ..setUint16(22, 1, Endian.little)
-      ..setUint32(24, sampleRate, Endian.little)
-      ..setUint32(28, sampleRate * 2, Endian.little)
-      ..setUint16(32, 2, Endian.little)
-      ..setUint16(34, 16, Endian.little)
-      ..setUint32(40, pcm.length, Endian.little);
-    data.setRange(44, data.length, pcm);
-    return data;
-  }
-
   @override
   void close() {
-    _pcm.clear();
+    super.close();
     _http.close();
   }
 }
@@ -148,7 +182,7 @@ class DoubaoSpeech implements SpeechEngine {
 
   final String _key;
   final SpeechSocket _connect;
-  final _http = _client();
+  final _http = createSpeechHttpClient();
   final _ready = Completer<void>();
   final _done = Completer<void>();
   final _segments = <String, String>{};
@@ -164,6 +198,7 @@ class DoubaoSpeech implements SpeechEngine {
     void Function(String) preview,
     void Function(SpeechError) fail,
   ) async {
+    if (_disposed) throw SpeechError.network;
     final WebSocket socket;
     try {
       socket = await _connect(
@@ -240,7 +275,7 @@ class DoubaoSpeech implements SpeechEngine {
             'format': {'type': 'pcm', 'rate': sampleRate},
             'transcription': {
               'model': 'seed-asr-realtime-2.0',
-              'delay': 'high',
+              'delay': 'medium',
             },
             'turn_detection': {
               'type': 'server_vad',
@@ -262,6 +297,7 @@ class DoubaoSpeech implements SpeechEngine {
 
   @override
   void add(Uint8List pcm) {
+    if (_disposed || _closing || _done.isCompleted) return;
     const frame = sampleRate * 2 ~/ 20; // 50 ms of 16-bit mono
     _buffer.add(pcm);
     if (_buffer.length < frame) return;
@@ -282,6 +318,9 @@ class DoubaoSpeech implements SpeechEngine {
 
   @override
   Future<String> finish() async {
+    if (_disposed || _closing || _done.isCompleted) {
+      throw _error ?? SpeechError.network;
+    }
     _closing = true;
     if (_buffer.isNotEmpty) {
       _send('input_audio_buffer.append', {
@@ -304,8 +343,11 @@ class DoubaoSpeech implements SpeechEngine {
 
   @override
   void close() {
+    if (_disposed) return;
     _disposed = true;
     _buffer.clear();
+    _segments.clear();
+    _confirmed.clear();
     if (!_ready.isCompleted) _ready.complete();
     if (!_done.isCompleted) _done.complete();
     unawaited(_socket?.close());

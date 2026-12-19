@@ -1,4 +1,6 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/model_gateway.dart';
+import 'package:anx_reader/service/ai/custom_ai_keys.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/service/ai/ai_services.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -19,9 +21,7 @@ class AiProviders extends _$AiProviders {
 
     // Convert from JSON
     try {
-      return rawProviders
-          .map((json) => AiProvider.fromJson(json as Map<String, dynamic>))
-          .toList();
+      return ModelGateway.storedProviders().toList();
     } catch (e) {
       // If parsing fails, reinitialize
       return _initializeDefaultProviders();
@@ -68,7 +68,7 @@ class AiProviders extends _$AiProviders {
                   key: apiKey,
                   enabled: true,
                   createdAt: now,
-                )
+                ),
               ]
             : [],
         model: model,
@@ -86,14 +86,7 @@ class AiProviders extends _$AiProviders {
 
   /// Get the currently selected provider
   AiProvider? getSelectedProvider() {
-    final selectedId = Prefs().selectedAiService;
-    try {
-      return state.firstWhere((p) => p.id == selectedId);
-    } catch (_) {
-      // If not found, return first enabled provider
-      final enabled = state.where((p) => p.enabled).toList();
-      return enabled.isNotEmpty ? enabled.first : null;
-    }
+    return ModelGateway.resolve(providers: state);
   }
 
   /// Get a provider by its id, returns null if not found
@@ -131,28 +124,43 @@ class AiProviders extends _$AiProviders {
 
     state = [
       for (final p in state)
-        if (p.id == provider.id) updatedProvider else p
+        if (p.id == provider.id) updatedProvider else p,
+    ];
+    Prefs().saveAiProviders(state);
+  }
+
+  Future<void> saveCustom(AiProvider provider) async {
+    final now = DateTime.now();
+    final updated = provider.copyWith(
+      updatedAt: now,
+      createdAt: provider.createdAt ?? now,
+    );
+    await CustomAiKeys.device.save(updated);
+    state = [
+      updated,
+      for (final p in state)
+        if (p.id != updated.id) p,
     ];
     Prefs().saveAiProviders(state);
   }
 
   /// Delete a provider (only custom providers can be deleted)
-  void deleteProvider(String providerId) {
+  Future<void> deleteProvider(String providerId) async {
     final provider = state.firstWhere((p) => p.id == providerId);
 
     if (provider.isBuiltin) {
       throw Exception('Cannot delete built-in provider');
     }
 
+    if (isCustomAiProfile(providerId)) {
+      await CustomAiKeys.device.remove(providerId);
+    }
     state = state.where((p) => p.id != providerId).toList();
     Prefs().saveAiProviders(state);
 
-    // If deleted provider was selected, select another
+    // Require a new explicit destination before any subsequent request.
     if (Prefs().selectedAiService == providerId) {
-      final enabled = state.where((p) => p.enabled).toList();
-      if (enabled.isNotEmpty) {
-        setSelectedProvider(enabled.first.id);
-      }
+      setSelectedProvider('');
     }
   }
 
@@ -160,20 +168,19 @@ class AiProviders extends _$AiProviders {
   void toggleProvider(String providerId, bool enabled) {
     state = [
       for (final p in state)
-        if (p.id == providerId) p.copyWith(enabled: enabled) else p
+        if (p.id == providerId) p.copyWith(enabled: enabled) else p,
     ];
     Prefs().saveAiProviders(state);
   }
 
   /// Advance the key index for round-robin (called after successful API call)
-  void advanceKeyIndex(String providerId) {
-    state = [
-      for (final p in state)
-        if (p.id == providerId)
-          p.copyWith(keyIndex: p.keyIndex + 1, updatedAt: DateTime.now())
-        else
-          p
-    ];
+  void advanceKeyIndex(String providerId, {AiProvider? sent}) {
+    final recipient =
+        sent ?? ModelGateway.resolve(providers: state, id: providerId);
+    if (recipient == null || recipient.id != providerId) return;
+    final next = ModelGateway.rotate(state, recipient);
+    if (identical(next, state)) return;
+    state = next;
     Prefs().saveAiProviders(state);
   }
 
@@ -197,8 +204,13 @@ class AiProviders extends _$AiProviders {
   }
 
   /// Update an API key
-  void updateApiKey(String providerId, String keyId,
-      {String? key, String? label, bool? enabled}) {
+  void updateApiKey(
+    String providerId,
+    String keyId, {
+    String? key,
+    String? label,
+    bool? enabled,
+  }) {
     final provider = state.firstWhere((p) => p.id == providerId);
 
     final updatedKeys = provider.apiKeys.map((k) {
@@ -236,9 +248,6 @@ class AiProviders extends _$AiProviders {
 
   /// Refresh providers (reload from storage)
   void refresh() {
-    final providers = Prefs().getAiProviders();
-    state = providers
-        .map((json) => AiProvider.fromJson(json as Map<String, dynamic>))
-        .toList();
+    state = ModelGateway.storedProviders().toList();
   }
 }

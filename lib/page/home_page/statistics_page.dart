@@ -1,3 +1,4 @@
+import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/reading_time.dart';
 import 'package:anx_reader/enums/chart_mode.dart';
@@ -131,9 +132,9 @@ class DateBooks extends ConsumerStatefulWidget {
 }
 
 class _DateBooksState extends ConsumerState<DateBooks> {
-  final TextStyle titleStyle = const TextStyle(
+  TextStyle get titleStyle => TextStyle(
     fontSize: 30,
-    fontFamily: 'SourceHanSerif',
+    fontFamily: Prefs().displayFont,
     fontWeight: FontWeight.bold,
     overflow: TextOverflow.ellipsis,
   );
@@ -294,9 +295,9 @@ class BookStatisticItem extends StatelessWidget {
 
   final int bookId;
   final int readingTime;
-  final TextStyle bookTitleStyle = const TextStyle(
+  TextStyle get bookTitleStyle => TextStyle(
     fontSize: 20,
-    fontFamily: 'SourceHanSerif',
+    fontFamily: Prefs().displayFont,
     fontWeight: FontWeight.bold,
     overflow: TextOverflow.ellipsis,
   );

@@ -75,7 +75,7 @@ ThemeData colorSchema(
             )
         };
 
-  return themeData
+  final theme = themeData
       .copyWith(
           sliderTheme: const SliderThemeData(year2023: false),
           progressIndicatorTheme:
@@ -100,6 +100,12 @@ ThemeData colorSchema(
               : themeData.pageTransitionsTheme,
         )
       .useSystemChineseFont(brightness);
+  final family = prefsNotifier.appFont?.name;
+  if (family == null) return theme;
+  return theme.copyWith(
+    textTheme: theme.textTheme.apply(fontFamily: family),
+    primaryTextTheme: theme.primaryTextTheme.apply(fontFamily: family),
+  );
 }
 
 class _NoAnimationPageTransitionsBuilder extends PageTransitionsBuilder {

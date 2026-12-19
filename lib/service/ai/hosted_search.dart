@@ -1,5 +1,5 @@
 import 'package:anx_reader/models/ai_provider.dart';
-import 'package:anx_reader/service/ai/index.dart' show throttleAiRequests;
+import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:anx_reader/utils/ai_reasoning_parser.dart';
 import 'package:dio/dio.dart';
 import 'package:langchain_core/chat_models.dart';
@@ -141,7 +141,13 @@ class HostedSearch {
   bool get cancelled => _cancel.isCancelled;
   void cancel() => _cancel.cancel();
 
-  Future<WebAnswer> ask(List<ChatMessage> messages) async {
+  Future<WebAnswer> ask(
+    List<ChatMessage> messages, {
+    ReadingJob? request,
+  }) async {
+    if (request != null && request.provider != provider) {
+      throw const SearchFailure();
+    }
     final api = SearchApi.forProvider(provider);
     final model = provider.model.trim();
     final key = provider.currentApiKey?.trim() ?? '';
@@ -269,8 +275,15 @@ class HostedSearch {
         }
     }
 
-    await throttleAiRequests();
-    if (cancelled) throw const SearchFailure();
+    final job =
+        request ??
+        ReadingJob(
+          provider,
+          grants: {ReadingGrant.web},
+          active: () => !cancelled,
+        );
+    await job.before(messages, ReadingGrant.web);
+    if (cancelled || !job.current) throw const SearchFailure();
     final dio =
         _client ??
         Dio(BaseOptions(connectTimeout: const Duration(seconds: 20)));
@@ -287,7 +300,9 @@ class HostedSearch {
           responseType: ResponseType.json,
         ),
       );
-      if (cancelled || response.data is! Map) throw const SearchFailure();
+      if (!job.current || cancelled || response.data is! Map) {
+        throw const SearchFailure();
+      }
       return WebAnswer.parse(
         response.data as Map,
         allowGoogleSuggestions: api == SearchApi.gemini,

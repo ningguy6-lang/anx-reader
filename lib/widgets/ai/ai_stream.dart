@@ -1,3 +1,5 @@
+import 'package:anx_reader/service/ai/langchain_runner.dart';
+import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/service/ai/prompt_generate.dart';
@@ -18,7 +20,7 @@ class AiStream extends ConsumerStatefulWidget {
     super.key,
     required this.prompt,
     this.identifier,
-    this.config,
+    this.recipient,
     this.canCopy = true,
     this.regenerate = false,
     this.useAgent = false,
@@ -26,7 +28,7 @@ class AiStream extends ConsumerStatefulWidget {
 
   final PromptTemplatePayload prompt;
   final String? identifier;
-  final Map<String, String>? config;
+  final AiProvider? recipient;
   final bool canCopy;
   final bool regenerate;
   final bool useAgent;
@@ -37,6 +39,12 @@ class AiStream extends ConsumerStatefulWidget {
 
 class AiStreamState extends ConsumerState<AiStream> {
   late Stream<String> stream;
+  CancelableLangchainRunner? _run;
+  @override
+  void dispose() {
+    _run?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -45,11 +53,14 @@ class AiStreamState extends ConsumerState<AiStream> {
   }
 
   Stream<String> _createStream(bool regenerate) {
+    _run?.cancel();
+    _run = CancelableLangchainRunner();
     final messages = widget.prompt.buildMessages();
     return aiGenerateStream(
       messages,
       identifier: widget.identifier,
-      config: widget.config,
+      recipient: widget.recipient,
+      runner: _run,
       regenerate: regenerate,
       useAgent: widget.useAgent,
       ref: ref,
@@ -67,11 +78,10 @@ class AiStreamState extends ConsumerState<AiStream> {
 
         if (!snapshot.hasData) {
           return SizedBox(
-              width: 300,
-              height: 60,
-              child: Skeletonizer.zone(
-                child: Bone.multiText(),
-              ));
+            width: 300,
+            height: 60,
+            child: Skeletonizer.zone(child: Bone.multiText()),
+          );
         }
 
         final l10n = L10n.of(context);

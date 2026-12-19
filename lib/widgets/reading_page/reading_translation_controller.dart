@@ -51,12 +51,17 @@ class ReadingTranslationController extends ChangeNotifier {
             request['id'] != _id) {
           return null;
         }
+        final page = request['page'] ?? 0;
+        if (page is! int || page < 0 || page > session.options.ahead) {
+          return null;
+        }
         _busy = true;
         notifyListeners();
         try {
           final result = await session.translate(
             (request['parts'] as List).cast<String>(),
             request['context'] as String? ?? '',
+            page: page,
           );
           return session == _session && !_closed ? result : null;
         } catch (_) {

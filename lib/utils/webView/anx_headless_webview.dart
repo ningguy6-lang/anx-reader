@@ -10,14 +10,23 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 typedef AnxHeadlessCreatedCallback = void Function(
-    EpubWebViewController controller);
+  EpubWebViewController controller,
+);
 typedef AnxHeadlessLoadStopCallback = void Function(
-    EpubWebViewController controller, Uri? url);
+  EpubWebViewController controller,
+  Uri? url,
+);
 typedef AnxHeadlessConsoleCallback = void Function(
-    EpubWebViewController controller, String message,
-    {required bool isError});
+  EpubWebViewController controller,
+  String message, {
+  required bool isError,
+});
 typedef AnxHeadlessLoadErrorCallback = void Function(
-    EpubWebViewController controller, Uri? url, int code, String message);
+  EpubWebViewController controller,
+  Uri? url,
+  int code,
+  String message,
+);
 
 /// Headless (or offstage) webview for import/search.
 ///
@@ -48,7 +57,9 @@ class AnxHeadlessWebView {
     this.webViewEnvironment,
   });
 
+  bool _disposed = false;
   Future<void> run() async {
+    if (_disposed) return;
     if (AnxPlatform.isLinux) {
       _runLinuxCefOverlay();
       return;
@@ -65,7 +76,8 @@ class AnxHeadlessWebView {
 
     if (Platform.isWindows && webViewEnvironment == null) {
       AnxLog.severe(
-          'AnxHeadlessWebView: webViewEnvironment is null on Windows, falling back to Overlay');
+        'AnxHeadlessWebView: webViewEnvironment is null on Windows, falling back to Overlay',
+      );
       _runInAppOverlay();
       return;
     }
@@ -109,9 +121,12 @@ class AnxHeadlessWebView {
       await _headlessWebView?.run();
     } catch (e) {
       AnxLog.info(
-          "HeadlessInAppWebView failed to run, falling back to Overlay: $e");
+        "HeadlessInAppWebView failed to run, falling back to Overlay",
+      );
+      final failed = _headlessWebView;
       _headlessWebView = null;
-      _runInAppOverlay();
+      await failed?.dispose();
+      if (!_disposed) _runInAppOverlay();
     }
   }
 
@@ -119,7 +134,8 @@ class AnxHeadlessWebView {
     final context = navigatorKey.currentContext;
     if (context == null) {
       AnxLog.severe(
-          "No context available for AnxHeadlessWebView Linux overlay");
+        "No context available for AnxHeadlessWebView Linux overlay",
+      );
       return;
     }
 
@@ -199,6 +215,8 @@ class AnxHeadlessWebView {
   }
 
   Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
     if (_headlessWebView != null) {
       await _headlessWebView?.dispose();
       _headlessWebView = null;

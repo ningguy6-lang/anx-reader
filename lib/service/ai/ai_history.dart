@@ -1,10 +1,43 @@
 import 'dart:convert';
+
+import 'package:anx_reader/service/reading/reading_session.dart';
+
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/utils/get_path/get_cache_dir.dart';
 import 'package:langchain_core/chat_models.dart';
+
+class TurnOrigin {
+  TurnOrigin(
+    this.index,
+    this.service,
+    this.model,
+    this.recipient,
+    this.scope,
+    this.quotes,
+  );
+  final int index;
+  final String service, model, recipient, scope;
+  final List<SourceRange> quotes;
+  Map<String, dynamic> toJson() => {
+    'index': index,
+    'service': service,
+    'model': model,
+    'recipient': recipient,
+    'scope': scope,
+    'quotes': [for (final q in quotes) q.toJson()],
+  };
+  factory TurnOrigin.fromJson(Map m) => TurnOrigin(
+    m['index'],
+    m['service'],
+    m['model'],
+    m['recipient'],
+    m['scope'],
+    [for (final q in m['quotes']) SourceRange.fromJson(q)],
+  );
+}
 
 class AiChatHistoryEntry {
   const AiChatHistoryEntry({
@@ -15,15 +48,20 @@ class AiChatHistoryEntry {
     required this.updatedAt,
     required this.messages,
     required this.completed,
+    this.isCurrent,
+    this.origins = const [],
   });
 
   final String id;
+  final List<TurnOrigin> origins;
   final String serviceId;
   final String model;
   final int createdAt;
   final int updatedAt;
   final List<ChatMessage> messages;
   final bool completed;
+  // In-memory commit guard. Never serialized.
+  final bool Function()? isCurrent;
 
   AiChatHistoryEntry copyWith({
     List<ChatMessage>? messages,
@@ -33,6 +71,8 @@ class AiChatHistoryEntry {
   }) {
     return AiChatHistoryEntry(
       id: id,
+      isCurrent: isCurrent,
+      origins: origins,
       serviceId: serviceId,
       model: model ?? this.model,
       createdAt: createdAt,
@@ -50,6 +90,7 @@ class AiChatHistoryEntry {
       'createdAt': createdAt,
       'updatedAt': updatedAt,
       'completed': completed,
+      'origins': [for (final o in origins) o.toJson()],
       'messages': messages.map((m) => m.toMap()).toList(growable: false),
     };
   }
@@ -80,6 +121,10 @@ class AiChatHistoryEntry {
       updatedAt: json['updatedAt'] is int
           ? json['updatedAt'] as int
           : DateTime.now().millisecondsSinceEpoch,
+      origins: [
+        for (final origin in json['origins'] ?? const [])
+          TurnOrigin.fromJson(origin),
+      ],
       completed: json['completed'] == true,
       messages: messages,
     );
@@ -95,68 +140,89 @@ class AiHistoryStore {
       return <AiChatHistoryEntry>[];
     }
 
-    try {
-      final content = await file.readAsString();
-      final decoded = json.decode(content);
-      if (decoded is List) {
-        return decoded
-            .whereType<Map>()
-            .map(
-              (e) => Map<String, dynamic>.fromEntries(
-                e.entries.map(
-                  (entry) => MapEntry(entry.key.toString(), entry.value),
-                ),
+    final content = await file.readAsString();
+    final decoded = json.decode(content);
+    if (decoded is List) {
+      return decoded
+          .whereType<Map>()
+          .map(
+            (e) => Map<String, dynamic>.fromEntries(
+              e.entries.map(
+                (entry) => MapEntry(entry.key.toString(), entry.value),
               ),
-            )
-            .map(AiChatHistoryEntry.fromJson)
-            .toList(growable: false);
-      }
-    } catch (_) {
-      await file.delete();
+            ),
+          )
+          .map(AiChatHistoryEntry.fromJson)
+          .toList(growable: false);
     }
-    return <AiChatHistoryEntry>[];
+    throw const FormatException('Invalid chat history');
   }
 
-  static Future<void> upsertEntry(AiChatHistoryEntry entry) async {
-    final file = await _resolveFile();
-    final history = List<AiChatHistoryEntry>.from(await readHistory());
-    final existingIndex = history.indexWhere(
-      (element) => element.id == entry.id,
-    );
-
-    if (existingIndex >= 0) {
-      history[existingIndex] = entry;
-    } else {
-      history.add(entry);
-    }
-
-    history.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    final maxCount = Prefs().maxAiCacheCount;
-    final limit = maxCount <= 0 ? history.length : maxCount;
-    final limited = history.take(limit).toList(growable: false);
-
-    await file.writeAsString(
-      json.encode(limited.map((e) => e.toJson()).toList(growable: false)),
-    );
+  static Future<void> _pending = Future.value();
+  static Future<void> _serialize(Future<void> Function() action) {
+    final result = _pending.then((_) => action());
+    _pending = result.catchError((Object _) {});
+    return result;
   }
 
-  static Future<void> removeEntry(String id) async {
+  static Future<void> _replace(
+    File file,
+    Iterable<AiChatHistoryEntry> data, [
+    bool Function()? allowed,
+  ]) async {
+    if (allowed?.call() == false) return;
+    final temp = File('${file.path}.partial');
+    try {
+      await temp.writeAsString(
+        jsonEncode(data.map((e) => e.toJson()).toList()),
+        flush: true,
+      );
+      if (allowed?.call() != false) temp.renameSync(file.path);
+    } finally {
+      if (await temp.exists()) await temp.delete();
+    }
+  }
+
+  static Future<void> upsertEntry(AiChatHistoryEntry entry) =>
+      _serialize(() async {
+        if (entry.isCurrent?.call() == false) return;
+        final file = await _resolveFile();
+        final history = List<AiChatHistoryEntry>.from(await readHistory());
+        final existingIndex = history.indexWhere(
+          (element) => element.id == entry.id,
+        );
+
+        if (existingIndex >= 0) {
+          history[existingIndex] = entry;
+        } else {
+          history.add(entry);
+        }
+
+        history.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        final maxCount = Prefs().maxAiCacheCount;
+        final limit = maxCount <= 0 ? history.length : maxCount;
+        final limited = history.take(limit).toList(growable: false);
+
+        await _replace(file, limited, entry.isCurrent);
+      });
+
+  static Future<void> removeEntry(String id) => _serialize(() async {
     final file = await _resolveFile();
     final history = List<AiChatHistoryEntry>.from(await readHistory());
     final filtered = history
         .where((element) => element.id != id)
         .toList(growable: false);
-    await file.writeAsString(
-      json.encode(filtered.map((e) => e.toJson()).toList(growable: false)),
-    );
-  }
+    await _replace(file, filtered);
+  });
 
-  static Future<void> clear() async {
+  static Future<void> clear() => _serialize(() async {
     final file = await _resolveFile();
+    final partial = File('${file.path}.partial');
+    if (await partial.exists()) await partial.delete();
     if (await file.exists()) {
       await file.delete();
     }
-  }
+  });
 
   static Future<File> _resolveFile() async {
     final cacheDir = await getAnxCacheDir();

@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:anx_reader/models/storege_info_model.dart';
 import 'package:anx_reader/providers/font_list.dart';
@@ -128,7 +130,10 @@ class StorageInfo extends _$StorageInfo {
 
   Future<void> deleteFile(File file) async {
     await file.delete();
+    if (p.equals(file.parent.path, getFontDir().path)) {
+      await Prefs().forgetFont(p.basename(file.path));
+      ref.invalidate(fontListProvider);
+    }
     state = AsyncData(await build());
-    ref.watch(fontListProvider.notifier).refresh();
   }
 }

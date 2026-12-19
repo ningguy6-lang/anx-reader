@@ -1,20 +1,10 @@
-import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { test } from 'node:test'
-import { once } from 'node:events'
-
-const chrome = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-const source = new URL('../assets/foliate-js/src/', import.meta.url)
-const load = name => readFile(new URL(name, source), 'utf8')
+import { browserTest } from './foliate_browser.mjs'
 
 // Run the actual Foliate paginator on local text with no account, network
 // endpoint or profile. Only machine-readable assertions leave the browser.
-async function exercise() {
+browserTest('headless Foliate layout, priority, preview cache, next chapter and failure pause', async () => {
+  await import('./src/paginator.js')
+  await import('./src/translator.js')
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   const check = (ok, message) => { if (!ok) throw Error(message) }
   const calls = []
@@ -127,52 +117,4 @@ async function exercise() {
   release(['LATE'])
   await wait(50)
   check(!renderer.getContents()[0].doc.querySelector('.translated-text'), 'late result after stop')
-  document.getElementById('result').textContent = 'PASS'
-}
-
-test('headless Foliate layout, priority, preview cache, next chapter and failure pause',
-  {skip: !existsSync(chrome)}, async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'anx-read-test-'))
-    const server = createServer()
-    let browser, timer
-    try {
-      const paginator = (await load('paginator.js')).replace('export class Paginator', 'class Paginator')
-      const js = await load('translator.js')
-      const html = '<!doctype html><body><pre id="result">WAIT</pre>' +
-        '<script>const report = body => fetch("/result", {method:"POST",body});window.onerror = report</script>' +
-        '<script>' + paginator + '</script><script>' + js + '</script>' +
-        '<script>(' + exercise.toString() + ')().then(()=>report(document.getElementById("result").textContent),e=>report(e.stack))</script>'
-      const result = new Promise((resolve, reject) => {
-        timer = setTimeout(() => reject(Error('Browser test timeout')), 35000)
-        server.on('result', resolve)
-      })
-      server.on('request', async (req, res) => {
-        if (req.url === '/result') {
-          let body = ''
-          for await (const chunk of req) body += chunk
-          res.end()
-          server.emit('result', body)
-          return
-        }
-        res.setHeader('Content-Type', 'text/html; charset=utf-8')
-        res.end(req.url === '/' ? html : '')
-      })
-      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-      browser = spawn(chrome, [
-        '--headless', '--no-first-run', '--disable-background-networking',
-        '--disable-default-apps','--disable-sync','--disable-extensions',
-        '--disable-component-update', '--user-data-dir=' + join(dir, 'profile'),
-        'http://127.0.0.1:' + server.address().port,
-      ], {stdio:'ignore'})
-      assert.equal(await result, 'PASS')
-    } finally {
-      clearTimeout(timer)
-      if (browser && browser.exitCode === null) {
-        const exited = once(browser, 'exit')
-        browser.kill()
-        await exited
-      }
-      server.close()
-      await rm(dir, {recursive:true, force:true, maxRetries:3})
-    }
-  })
+})

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/shelf_folders.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -8,6 +10,8 @@ import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/sync.dart';
 import 'package:anx_reader/providers/tags.dart';
 import 'package:anx_reader/providers/tb_groups.dart';
+import 'package:anx_reader/utils/get_path/get_base_path.dart' as paths;
+import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +34,11 @@ class _Tags extends TagList {
 }
 
 Finder key(String id) => find.byKey(ValueKey(id));
+
+Finder previews(int folder) => find.descendant(
+  of: key('folder-$folder'),
+  matching: find.byType(BookCover),
+);
 
 Future<void> tap(WidgetTester tester, Finder target) async {
   await tester.ensureVisible(target);
@@ -82,6 +91,102 @@ void main() {
   }
 
   testWidgets(
+    'cloud-only book uses its local cover inside a translucent frame',
+    (tester) async {
+      final previous = paths.documentPath;
+      paths.documentPath = Directory.current.path;
+      addTearDown(() => paths.documentPath = previous);
+      const coverPath = 'assets/icon/anx-reader-512.png';
+      await db.update('tb_books', {'cover_path': coverPath}, where: 'id = 1');
+      final id = await dao.create(0, '预览', books: [1]);
+      await show(tester);
+      final thumbnail = previews(id);
+      final book = tester.widget<BookCover>(thumbnail).book;
+      expect(File(book.fileFullPath).existsSync(), isFalse);
+      final boxes = tester
+          .widgetList<DecoratedBox>(
+            find.descendant(
+              of: key('folder-$id'),
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>();
+      final frame = boxes.singleWhere(
+        (box) => box.border != null && box.color != null,
+      );
+      expect(frame.color!.a, inExclusiveRange(0, 1));
+      final image =
+          boxes.singleWhere((box) => box.image != null).image!.image
+              as ResizeImage;
+      expect(
+        (image.imageProvider as FileImage).file.path,
+        paths.getBasePath(coverPath),
+      );
+      expect(image.width, lessThan(512));
+      expect(
+        find.byIcon(Icons.cloud_download_outlined),
+        findsOneWidget,
+      ); // Only the loose book.
+    },
+  );
+
+  testWidgets(
+    'the shelf field and its AI shortcut select distinct search scopes',
+    (tester) async {
+      await show(tester, width: 360);
+      await tap(tester, key('shelf-ai-settings'));
+      expect(
+        tester.widget<ChoiceChip>(key('search-settings')).selected,
+        isTrue,
+      );
+      expect(find.byType(TextField), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('搜索书籍、笔记或设置'));
+      expect(tester.widget<ChoiceChip>(key('search-all')).selected, isTrue);
+      expect(key('ai-find-settings'), findsOneWidget);
+    },
+  );
+
+  testWidgets('folder uses a two-by-two cover preview aligned with the books', (
+    tester,
+  ) async {
+    final id = await dao.create(0, '经典', books: [1]);
+    for (var i = 4; i <= 7; i++) {
+      final book = Book.mock().copyWith(
+        id: i,
+        groupId: id,
+        title: 'Book $i',
+        coverPath: 'cover/$i.png',
+      );
+      await db.insert('tb_books', {'id': i, ...book.toMap()});
+    }
+    await show(tester);
+    final covers = previews(id);
+    expect(covers, findsNWidgets(4));
+    expect(find.text('5 本'), findsOneWidget);
+    expect(
+      tester.getSize(key('folder-$id')).width,
+      tester.getSize(key('book-2')).width,
+    );
+    final rects = List.generate(4, (i) => tester.getRect(covers.at(i)));
+    expect(rects[0].left, rects[2].left);
+    expect(rects[0].top, rects[1].top);
+    expect(rects[0].right, lessThan(rects[1].left));
+    expect(rects[0].bottom, lessThan(rects[2].top));
+    expect(rects[3].left, rects[1].left);
+    expect(rects[3].top, rects[2].top);
+    for (final cover in tester.widgetList<BookCover>(covers)) {
+      expect(cover.cacheWidth, greaterThan(0));
+    }
+    await tap(tester, covers.first);
+    expect(key('book-1'), findsOneWidget);
+    expect(key('book-7'), findsOneWidget);
+    expect(key('book-2'), findsNothing);
+  });
+
+  testWidgets(
     'create nested folders, move books in, jump directly and return',
     (tester) async {
       await show(tester);
@@ -101,6 +206,7 @@ void main() {
       await tap(tester, key('crumb-0'));
       expect(key('folder-1'), findsOneWidget);
       expect(key('folder-2'), findsNothing);
+      expect(tester.widget<BookCover>(previews(1)).book.id, 1);
       expect(key('book-1'), findsNothing);
       expect(key('book-2'), findsOneWidget);
       await tap(tester, key('shelf-folders'));
@@ -121,6 +227,8 @@ void main() {
   ) async {
     final id = await dao.create(0, 'History');
     await show(tester);
+    expect(previews(id), findsNothing);
+    expect(find.byIcon(Icons.folder_outlined), findsOneWidget);
     await tap(tester, key('select-books'));
     await tap(tester, key('book-1'));
     await tap(tester, key('book-2'));
@@ -128,6 +236,7 @@ void main() {
     await tap(tester, key('pick-folder-$id'));
     await tap(tester, find.text('移到这里'));
     expect(find.text('2 本'), findsOneWidget);
+    expect(previews(id), findsNWidgets(2));
     expect(key('book-1'), findsNothing);
     await tap(tester, key('folder-menu-$id'));
     await tap(tester, find.text('重命名'));
@@ -146,19 +255,22 @@ void main() {
     'narrow screen with large text, filter finds nested book without flattening',
     (tester) async {
       const name = '一个很长很长的历史专题文件夹名称';
-      final id = await dao.create(0, name, books: [1]);
+      final id = await dao.create(0, name, books: [1, 2]);
       await show(tester, width: 320, scale: 1.35);
+      expect(previews(id), findsNWidgets(2));
       await tap(tester, key('shelf-filter'));
       await tap(tester, find.text('已读完'));
       await tap(tester, find.text('好'));
+      expect(tester.widget<BookCover>(previews(id)).book.id, 1);
       expect(key('book-1'), findsNothing);
       expect(key('book-2'), findsNothing);
       await tap(tester, key('folder-$id'));
       expect(key('book-1'), findsOneWidget);
       await tap(tester, key('clear-filters'));
+      expect(key('book-2'), findsOneWidget);
       await tap(tester, key('shelf-folders'));
       await tap(tester, key('pick-folder-0'));
-      expect(key('book-2'), findsOneWidget);
+      expect(previews(id), findsNWidgets(2));
       expect(tester.takeException(), isNull);
     },
   );
@@ -198,11 +310,13 @@ void main() {
 
     await dragTo(key('folder-$id'));
     expect(key('book-1'), findsNothing);
+    expect(tester.widget<BookCover>(previews(id)).book.id, 1);
     await tap(tester, key('folder-$id'));
     expect(key('book-1'), findsOneWidget);
     await dragTo(key('crumb-0'));
     expect(key('book-1'), findsNothing);
     await tap(tester, key('crumb-0'));
+    expect(previews(id), findsNothing);
     expect(key('book-1'), findsOneWidget);
   });
 

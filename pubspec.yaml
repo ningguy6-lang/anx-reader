@@ -94,6 +94,8 @@ dependencies:
   http: ^1.3.0
   web_socket_channel: ^3.0.2
   crypto: ^3.0.6
+  aws_common: ^0.7.17
+  aws_signature_v4: ^0.6.14
   audioplayers: ^6.4.0
   in_app_purchase: ^3.2.1
   asn1lib: ^1.6.2
@@ -169,6 +171,7 @@ dependency_overrides:
 
 
 dev_dependencies:
+  path_provider_platform_interface: ^2.1.2
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
@@ -191,6 +194,7 @@ flutter:
     - assets/foliate-js/src/
     - assets/foliate-js/src/vendor/
     - assets/foliate-js/src/vendor/pdfjs/
+    - assets/foliate-js/src/vendor/pdfjs/cmaps/
     - assets/foliate-js/src/vendor/prism/
     - assets/foliate-js/src/vendor/prism/components/
     - assets/foliate-js/src/vendor/prism/themes/

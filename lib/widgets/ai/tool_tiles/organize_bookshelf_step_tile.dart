@@ -4,7 +4,9 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/tb_groups.dart';
 import 'package:anx_reader/service/ai/tools/models/bookshelf_organize_plan.dart';
 import 'package:anx_reader/service/ai/tools/models/bookshelf_organize_plan_group.dart';
-import 'package:anx_reader/service/bookshelf/bookshelf_organize_service.dart';
+
+import 'shelf_approval.dart';
+
 import 'package:anx_reader/utils/ai_reasoning_parser.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/ai/tool_tiles/tool_tile_base.dart';
@@ -16,10 +18,7 @@ import 'package:flutter/services.dart';
 typedef _GroupNameLookup = Map<int, String>;
 
 class OrganizeBookshelfStepTile extends ConsumerStatefulWidget {
-  const OrganizeBookshelfStepTile({
-    super.key,
-    required this.step,
-  });
+  const OrganizeBookshelfStepTile({super.key, required this.step});
 
   final ParsedToolStep step;
 
@@ -30,8 +29,6 @@ class OrganizeBookshelfStepTile extends ConsumerStatefulWidget {
 
 class _OrganizeBookshelfStepTileState
     extends ConsumerState<OrganizeBookshelfStepTile> {
-  bool _isApplying = false;
-  bool _applied = false;
   bool _requiresConfirmation = false;
   BookshelfOrganizePlan? _plan;
   String? _parseError;
@@ -72,7 +69,8 @@ class _OrganizeBookshelfStepTileState
           if (data is! Map<String, dynamic>) {
             parseError = L10n.of(context).missingPlanPayload;
           } else {
-            requiresConfirmation = data['requiresConfirmation'] == true ||
+            requiresConfirmation =
+                data['requiresConfirmation'] == true ||
                 data['requires_confirmation'] == true;
             final planJson = data['plan'];
             if (planJson is! Map) {
@@ -94,10 +92,6 @@ class _OrganizeBookshelfStepTileState
       _plan = plan;
       _parseError = parseError;
       _requiresConfirmation = requiresConfirmation;
-      if (!initial) {
-        _applied = false;
-        _isApplying = false;
-      }
     }
 
     if (useSetState) {
@@ -127,8 +121,10 @@ class _OrganizeBookshelfStepTileState
     }
 
     if (_plan == null) {
-      return Text(L10n.of(context).noReorganizationPlanGenerated,
-          style: theme.textTheme.bodyMedium);
+      return Text(
+        L10n.of(context).noReorganizationPlanGenerated,
+        style: theme.textTheme.bodyMedium,
+      );
     }
 
     final groupLookup = _resolveGroupNames();
@@ -148,7 +144,8 @@ class _OrganizeBookshelfStepTileState
               mainAxisAlignment: MainAxisAlignment.start,
               children: [
                 ..._plan!.groups.map(
-                    (group) => _buildGroupBlock(group, groupLookup, theme)),
+                  (group) => _buildGroupBlock(group, groupLookup, theme),
+                ),
               ],
             ),
           ),
@@ -169,40 +166,20 @@ class _OrganizeBookshelfStepTileState
                   ? null
                   : () {
                       Clipboard.setData(
-                          ClipboardData(text: widget.step.output!));
+                        ClipboardData(text: widget.step.output!),
+                      );
                       AnxToast.show(L10n.of(context).planCopied);
                     },
               icon: const Icon(Icons.copy, size: 14),
               label: Text(L10n.of(context).copyJson),
             ),
             const SizedBox(width: 8),
-            FilledButton(
-              onPressed: _canApplyPlan ? _applyPlan : null,
-              child: _isApplying
-                  ? SizedBox(
-                      height: 16,
-                      width: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          theme.colorScheme.onPrimary,
-                        ),
-                      ),
-                    )
-                  : Text(
-                      _applied
-                          ? L10n.of(context).completed
-                          : L10n.of(context).applyToBookshelf,
-                    ),
-            ),
+            if (_requiresConfirmation) ShelfApproval(widget.step.output!),
           ],
         ),
       ],
     );
   }
-
-  bool get _canApplyPlan =>
-      !_isApplying && !_applied && _plan != null && _requiresConfirmation;
 
   Widget _buildGroupBlock(
     BookshelfOrganizePlanGroup group,
@@ -215,7 +192,8 @@ class _OrganizeBookshelfStepTileState
       chips.add(_buildChip(theme, L10n.of(context).newGroup));
     }
     if (group.willRename) {
-      final current = group.currentName ??
+      final current =
+          group.currentName ??
           groupLookup[group.groupId] ??
           L10n.of(context).unnamed;
       chips.add(_buildChip(theme, L10n.of(context).renameFrom(current)));
@@ -237,11 +215,7 @@ class _OrganizeBookshelfStepTileState
           if (chips.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4.0),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: chips,
-              ),
+              child: Wrap(spacing: 6, runSpacing: 4, children: chips),
             ),
           if (group.books.isNotEmpty)
             Padding(
@@ -282,8 +256,10 @@ class _OrganizeBookshelfStepTileState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(L10n.of(context).booksToUngroup,
-              style: theme.textTheme.titleSmall),
+          Text(
+            L10n.of(context).booksToUngroup,
+            style: theme.textTheme.titleSmall,
+          ),
           const SizedBox(height: 4),
           ..._plan!.ungroupedBooks.map(
             (book) => Padding(
@@ -299,10 +275,7 @@ class _OrganizeBookshelfStepTileState
     );
   }
 
-  Widget _buildCleanupSection(
-    _GroupNameLookup lookup,
-    ThemeData theme,
-  ) {
+  Widget _buildCleanupSection(_GroupNameLookup lookup, ThemeData theme) {
     return FilledContainer(
       color: theme.colorScheme.surfaceContainer,
       padding: const EdgeInsets.all(8),
@@ -310,8 +283,10 @@ class _OrganizeBookshelfStepTileState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(L10n.of(context).groupsToRemove,
-              style: theme.textTheme.titleSmall),
+          Text(
+            L10n.of(context).groupsToRemove,
+            style: theme.textTheme.titleSmall,
+          ),
           const SizedBox(height: 4),
           ..._plan!.cleanupGroupIds.map((id) {
             final name = lookup[id];
@@ -334,44 +309,14 @@ class _OrganizeBookshelfStepTileState
         borderRadius: BorderRadius.circular(12),
         color: theme.colorScheme.secondaryContainer,
       ),
-      child: Text(
-        text,
-        style: theme.textTheme.bodySmall,
-      ),
+      child: Text(text, style: theme.textTheme.bodySmall),
     );
-  }
-
-  Future<void> _applyPlan() async {
-    if (_plan == null) {
-      return;
-    }
-    setState(() {
-      _isApplying = true;
-    });
-
-    try {
-      await ref.read(bookshelfOrganizeServiceProvider).applyPlan(_plan!);
-      if (!mounted) return;
-      setState(() {
-        _isApplying = false;
-        _applied = true;
-      });
-      AnxToast.show(L10n.of(context).bookshelfUpdated);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _isApplying = false;
-      });
-      AnxToast.show(L10n.of(context).failedToApplyPlan(error));
-    }
   }
 
   _GroupNameLookup _resolveGroupNames() {
     final groups = ref.watch(groupDaoProvider);
     return groups.maybeWhen(
-      data: (items) => {
-        for (final group in items) group.id: group.name,
-      },
+      data: (items) => {for (final group in items) group.id: group.name},
       orElse: () => const {},
     );
   }

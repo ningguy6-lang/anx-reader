@@ -493,6 +493,18 @@ const annotationLayerBuilderCSS = `
 }
 `
 
+// Both paths use PDF.js's real text layer. The image sibling must also be
+// present in the search document so a CFI resolves in the visible iframe.
+const textLayer = async (page, viewport) => {
+    const container = document.createElement('div')
+    container.classList.add('textLayer')
+    await pdfjsLib.renderTextLayer({
+        textContentSource: await page.getTextContent(),
+        container, viewport,
+    }).promise
+    return container
+}
+
 const renderPage = async (page, getImageBlob) => {
 
     const naturalPdfSize = page.getViewport({ scale: 1 })
@@ -520,13 +532,7 @@ const renderPage = async (page, getImageBlob) => {
     const blob = new Blob([str], { type: 'image/svg+xml' })
     */
 
-    const container = document.createElement('div')
-    container.classList.add('textLayer')
-    await pdfjsLib.renderTextLayer({
-        textContentSource: await page.getTextContent(),
-        container, viewport,
-    }).promise
-
+    const container = await textLayer(page, viewport)
     const div = document.createElement('div')
     div.classList.add('annotationLayer')
     await new pdfjsLib.AnnotationLayer({ page, viewport, div }).render({
@@ -567,7 +573,10 @@ const makeTOCItem = item => ({
 
 export const makePDF = async file => {
     const data = new Uint8Array(await file.arrayBuffer())
-    const pdf = await pdfjsLib.getDocument({ data }).promise
+    const pdf = await pdfjsLib.getDocument({
+        data, cMapPacked: true,
+        cMapUrl: new URL('./src/vendor/pdfjs/cmaps/', document.baseURI).href,
+    }).promise
 
     const book = { rendition: { layout: 'pre-paginated' } }
 
@@ -583,6 +592,13 @@ export const makePDF = async file => {
     const cache = new Map()
     book.sections = Array.from({ length: pdf.numPages }).map((_, i) => ({
         id: i,
+        createDocument: async () => {
+            const page = await pdf.getPage(i + 1)
+            const doc = document.implementation.createHTMLDocument('')
+            const layer = await textLayer(page, page.getViewport({ scale: 1 }))
+            doc.body.append(doc.createElement('img'), layer)
+            return doc
+        },
         load: async () => {
             const cached = cache.get(i)
             if (cached) return cached
@@ -604,17 +620,12 @@ export const makePDF = async file => {
         const parsed = JSON.parse(href)
         const dest = typeof parsed === 'string'
             ? await pdf.getDestination(parsed) : parsed
-        if (!dest || !dest[0]) return { index: 0 }
-        const index = await pdf.getPageIndex(dest[0])
+        if (dest?.[0] == null) return { index: 0 }
+        const index = Number.isInteger(dest[0]) ? dest[0] : await pdf.getPageIndex(dest[0])
         return { index }
     }
     book.splitTOCHref = async href => {
-        const parsed = JSON.parse(href)
-        const dest = typeof parsed === 'string'
-            ? await pdf.getDestination(parsed) : parsed
-        if (!dest || !dest[0]) return [0, null]
-        const index = await pdf.getPageIndex(dest[0])
-        return [index, null]
+        return [(await book.resolveHref(href)).index, null]
     }
     book.getTOCFragment = doc => doc.documentElement
     book.getCover = async () => renderPage(await pdf.getPage(1), true)

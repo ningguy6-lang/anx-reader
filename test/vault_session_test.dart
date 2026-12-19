@@ -9,6 +9,8 @@ import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/service/vault/transport.dart';
 import 'package:anx_reader/service/vault/vault.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:anx_reader/widgets/bookshelf/sync_button.dart';
 import 'package:crypto/crypto.dart';
 
 import 'vault_test.dart' show Memory, note;
@@ -34,7 +36,10 @@ class TestStore implements DeviceStore {
 }
 
 void main() {
-  const endpoint = (address: 'https://example.org/dav/', user: 'reader');
+  const endpoint = VaultAccount.webdav(
+    address: 'https://example.org/dav/',
+    user: 'reader',
+  );
   const password = 'A!private-secret-01';
   const next = 'A!private-secret-02';
   const token = 'app-specific-login';
@@ -280,6 +285,56 @@ void main() {
     ).run();
     expect(check.digest, result.digest);
   });
+
+  testWidgets(
+    'shelf sync uses the unlocked vault, retries a local race then a network loss, refreshes once',
+    (tester) async {
+      await tester.runAsync(() => connect(make('shelf')));
+      var count = 0, refresh = 0;
+      final session = VaultSession(
+        store,
+        runner: (account, credential, cipher, previous, existing) async {
+          count++;
+          if (count == 2) throw VaultRetry('local edit');
+          if (count == 3) throw const SocketException('offline');
+          return (
+            version: 1,
+            digest: 'digest',
+            conflicts: 0,
+            count: 1,
+            missingCovers: 0,
+            conditional: true,
+          );
+        },
+      )..onSynced = () => refresh++;
+      sessions.add(session);
+      await session.initialize();
+      expect(session.unlocked, isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: SyncButton(session: session)),
+        ),
+      );
+      await tester.tap(find.byTooltip('加密同步'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('立即同步'));
+      await tester.pumpAndSettle();
+      expect(count, 1);
+      expect(refresh, 1);
+      await session.synchronize(automatic: true);
+      expect(session.message, contains('local edit'));
+      expect(session.paused, isFalse);
+      await tester.pump(const Duration(seconds: 5));
+      expect(count, 3);
+      expect(session.unlocked, isTrue);
+      await tester.pump(const Duration(seconds: 30));
+      expect(count, 4);
+      expect(refresh, 2);
+      await tester.pump(const Duration(minutes: 5));
+      expect(count, 4);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test('missing remote history cannot recreate a connected vault', () async {
     final session = make('existing');

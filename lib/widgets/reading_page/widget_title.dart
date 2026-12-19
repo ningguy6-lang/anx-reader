@@ -1,3 +1,4 @@
+import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart';
 import 'package:flutter/material.dart';
 
@@ -19,9 +20,9 @@ Widget widgetTitle(String title, ReadingSettings? settings) {
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 28,
-              fontFamily: 'SourceHanSerif',
+              fontFamily: Prefs().displayFont,
               fontWeight: FontWeight.bold,
             ),
           ),

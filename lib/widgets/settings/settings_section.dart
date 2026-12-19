@@ -1,4 +1,5 @@
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:flutter/material.dart';
 
@@ -20,7 +21,11 @@ class SettingsSection extends AbstractSettingsSection {
 
   @override
   Widget build(BuildContext context) {
-    return buildSectionBody(context);
+    return SettingFocus.mark(
+      context,
+      title is Text ? (title as Text).data : null,
+      buildSectionBody(context),
+    );
   }
 
   Widget buildSectionBody(BuildContext context) {
@@ -42,9 +47,7 @@ class SettingsSection extends AbstractSettingsSection {
             end: 24,
           ),
           child: DefaultTextStyle(
-            style: TextStyle(
-              color: Theme.of(context).primaryColor,
-            ),
+            style: TextStyle(color: Theme.of(context).primaryColor),
             child: title!,
           ),
         ),
@@ -52,7 +55,7 @@ class SettingsSection extends AbstractSettingsSection {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: FilledContainer(
             padding: EdgeInsetsGeometry.zero,
-            child: tileList,
+            child: Material(type: MaterialType.transparency, child: tileList),
           ),
         ),
       ],
@@ -60,17 +63,12 @@ class SettingsSection extends AbstractSettingsSection {
   }
 
   Widget buildTileList() {
-    return Column(
-      children: tiles,
-    );
+    return Column(children: tiles);
   }
 }
 
 class CustomSettingsSection extends AbstractSettingsSection {
-  const CustomSettingsSection({
-    required this.child,
-    super.key,
-  });
+  const CustomSettingsSection({required this.child, super.key});
 
   final Widget child;
 

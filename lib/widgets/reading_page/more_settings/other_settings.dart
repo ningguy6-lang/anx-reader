@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -37,17 +38,17 @@ class _OtherSettingsState extends State<OtherSettings> {
             Text(L10n.of(context).commonMinutes(Prefs().awakeTime)),
             Expanded(
               child: Slider(
-                  min: 0,
-                  max: 60,
-                  label: Prefs().awakeTime.toString(),
-                  value: Prefs().awakeTime.toDouble(),
-                  onChangeEnd: (value) => setState(() {
-                        readingPageKey.currentState
-                            ?.setAwakeTimer(value.toInt());
-                      }),
-                  onChanged: (value) => setState(() {
-                        Prefs().awakeTime = value.toInt();
-                      })),
+                min: 0,
+                max: 60,
+                label: Prefs().awakeTime.toString(),
+                value: Prefs().awakeTime.toDouble(),
+                onChangeEnd: (value) => setState(() {
+                  readingPageKey.currentState?.setAwakeTimer(value.toInt());
+                }),
+                onChanged: (value) => setState(() {
+                  Prefs().awakeTime = value.toInt();
+                }),
+              ),
             ),
           ],
         ),
@@ -58,15 +59,16 @@ class _OtherSettingsState extends State<OtherSettings> {
       return ListTile(
         contentPadding: EdgeInsets.zero,
         trailing: Switch(
-            value: Prefs().hideStatusBar,
-            onChanged: (bool? value) => setState(() {
-                  Prefs().saveHideStatusBar(value!);
-                  if (value) {
-                    hideStatusBar();
-                  } else {
-                    showStatusBar();
-                  }
-                })),
+          value: Prefs().hideStatusBar,
+          onChanged: (bool? value) => setState(() {
+            Prefs().saveHideStatusBar(value!);
+            if (value) {
+              hideStatusBar();
+            } else {
+              showStatusBar();
+            }
+          }),
+        ),
         title: Text(L10n.of(context).readingPageFullScreen),
       );
     }
@@ -76,134 +78,140 @@ class _OtherSettingsState extends State<OtherSettings> {
       ScrollController scrollController = ScrollController();
       PageTurnMode currentMode = PageTurnMode.fromCode(Prefs().pageTurnMode);
 
-      return StatefulBuilder(builder: (
-        BuildContext context,
-        void Function(void Function()) setState,
-      ) {
-        void onTap(int index) {
-          setState(() {
-            Prefs().pageTurningType = index;
-            currentType = index;
-          });
-        }
+      return StatefulBuilder(
+        builder:
+            (BuildContext context, void Function(void Function()) setState) {
+              void onTap(int index) {
+                setState(() {
+                  Prefs().pageTurningType = index;
+                  currentType = index;
+                });
+              }
 
-        void onModeChanged(Set<PageTurnMode> selected) {
-          setState(() {
-            currentMode = selected.first;
-            Prefs().pageTurnMode = selected.first.code;
-          });
-        }
+              void onModeChanged(Set<PageTurnMode> selected) {
+                setState(() {
+                  currentMode = selected.first;
+                  Prefs().pageTurnMode = selected.first.code;
+                });
+              }
 
-        void onCustomConfigChanged(int index, PageTurningType type) {
-          List<int> config = Prefs().customPageTurnConfig;
-          config[index] = type.index;
-          Prefs().customPageTurnConfig = config;
-        }
+              void onCustomConfigChanged(int index, PageTurningType type) {
+                List<int> config = Prefs().customPageTurnConfig;
+                config[index] = type.index;
+                Prefs().customPageTurnConfig = config;
+              }
 
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                L10n.of(context).readingPagePageTurningMethod,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const Spacer(),
-              AnxSegmentedButton<PageTurnMode>(
-                segments: [
-                  SegmentButtonItem(
-                    value: PageTurnMode.simple,
-                    label: L10n.of(context).pageTurnModeSimple,
-                  ),
-                  SegmentButtonItem(
-                    value: PageTurnMode.custom,
-                    label: L10n.of(context).pageTurnModeCustom,
-                  ),
-                ],
-                selected: {currentMode},
-                onSelectionChanged: onModeChanged,
-              ),
-            ],
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 12),
-              if (currentMode == PageTurnMode.simple) ...[
-                SizedBox(
-                  height: 120,
-                  child: ListView.builder(
-                    controller: scrollController,
-                    itemCount: pageTurningTypes.length,
-                    shrinkWrap: true,
-                    scrollDirection: Axis.horizontal,
-                    itemBuilder: (context, index) {
-                      return Padding(
-                        padding: const EdgeInsets.all(8.0),
-                        child: getPageTurningDiagram(
-                          context,
-                          pageTurningTypes[index],
-                          pageTurningIcons[index],
-                          currentType == index,
-                          () {
-                            onTap(index);
-                          },
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ] else ...[
-                Text(
-                  L10n.of(context).customPageTurnConfig,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 8),
-                Column(
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (int row = 0; row < 3; row++)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8.0),
-                        child: Row(
-                          children: [
-                            for (int col = 0; col < 3; col++)
-                              Expanded(
-                                child: Padding(
-                                  padding: EdgeInsets.only(
-                                    right: col < 2 ? 8.0 : 0,
-                                  ),
-                                  child: Builder(
-                                    builder: (context) {
-                                      int index = row * 3 + col;
-                                      List<int> config =
-                                          Prefs().customPageTurnConfig;
-                                      return PageTurnDropdown(
-                                        value: PageTurningType
-                                            .values[config[index]],
-                                        onChanged: (type) {
-                                          if (type != null) {
-                                            setState(() {
-                                              onCustomConfigChanged(
-                                                  index, type);
-                                            });
-                                          }
-                                        },
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ),
-                          ],
+                    Text(
+                      L10n.of(context).readingPagePageTurningMethod,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const Spacer(),
+                    AnxSegmentedButton<PageTurnMode>(
+                      segments: [
+                        SegmentButtonItem(
+                          value: PageTurnMode.simple,
+                          label: L10n.of(context).pageTurnModeSimple,
                         ),
-                      ),
+                        SegmentButtonItem(
+                          value: PageTurnMode.custom,
+                          label: L10n.of(context).pageTurnModeCustom,
+                        ),
+                      ],
+                      selected: {currentMode},
+                      onSelectionChanged: onModeChanged,
+                    ),
                   ],
                 ),
-              ],
-            ],
-          ),
-        );
-      });
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 12),
+                    if (currentMode == PageTurnMode.simple) ...[
+                      SizedBox(
+                        height: 120,
+                        child: ListView.builder(
+                          controller: scrollController,
+                          itemCount: pageTurningTypes.length,
+                          shrinkWrap: true,
+                          scrollDirection: Axis.horizontal,
+                          itemBuilder: (context, index) {
+                            return Padding(
+                              padding: const EdgeInsets.all(8.0),
+                              child: Directionality(
+                                textDirection:
+                                    Prefs().pageTurnStyle.isRightToLeft
+                                    ? TextDirection.rtl
+                                    : TextDirection.ltr,
+                                child: getPageTurningDiagram(
+                                  context,
+                                  pageTurningTypes[index],
+                                  pageTurningIcons[index],
+                                  currentType == index,
+                                  () => onTap(index),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ] else ...[
+                      Text(
+                        L10n.of(context).customPageTurnConfig,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Column(
+                        children: [
+                          for (int row = 0; row < 3; row++)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8.0),
+                              child: Row(
+                                children: [
+                                  for (int col = 0; col < 3; col++)
+                                    Expanded(
+                                      child: Padding(
+                                        padding: EdgeInsets.only(
+                                          right: col < 2 ? 8.0 : 0,
+                                        ),
+                                        child: Builder(
+                                          builder: (context) {
+                                            int index = row * 3 + col;
+                                            List<int> config =
+                                                Prefs().customPageTurnConfig;
+                                            return PageTurnDropdown(
+                                              value: PageTurningType
+                                                  .values[config[index]],
+                                              onChanged: (type) {
+                                                if (type != null) {
+                                                  setState(() {
+                                                    onCustomConfigChanged(
+                                                      index,
+                                                      type,
+                                                    );
+                                                  });
+                                                }
+                                              },
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            },
+      );
     }
 
     Widget autoTranslateSelection() {
@@ -271,7 +279,8 @@ class _OtherSettingsState extends State<OtherSettings> {
                     padding: const EdgeInsets.only(bottom: 8.0),
                     child: Text(
                       L10n.of(context).readingPageAutoSummaryDelaySubtitle(
-                          delayLabels[Prefs().autoSummaryDelayLevel]),
+                        delayLabels[Prefs().autoSummaryDelayLevel],
+                      ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
@@ -355,8 +364,9 @@ class _OtherSettingsState extends State<OtherSettings> {
       return ListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(L10n.of(context).readingPageKeyboardShortcutTurnPage),
-        subtitle:
-            Text(L10n.of(context).readingPageKeyboardShortcutTurnPageTips),
+        subtitle: Text(
+          L10n.of(context).readingPageKeyboardShortcutTurnPageTips,
+        ),
         trailing: Switch(
           value: Prefs().keyboardShortcutTurnPage,
           onChanged: (bool value) => setState(() {
@@ -370,19 +380,65 @@ class _OtherSettingsState extends State<OtherSettings> {
       padding: const EdgeInsets.all(8.0),
       child: Column(
         children: [
-          fullScreen(),
-          if (AnxPlatform.isAndroid) keyboardTurnPage(),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageFullScreen,
+            fullScreen(),
+          ),
+          if (AnxPlatform.isAndroid)
+            SettingFocus.mark(
+              context,
+              L10n.of(context).readingPageVolumeKeyTurnPage,
+              keyboardTurnPage(),
+            ),
           // if (PageTurnMode.fromCode(Prefs().pageTurnMode) ==
           //     PageTurnMode.simple)
-          swapPageTurnArea(),
-          showMenuOnHover(),
-          if (AnxPlatform.isDesktop) keyboardShortcutTurnPage(),
-          autoAdjustReadingTheme(),
-          autoTranslateSelection(),
-          autoMarkSelection(),
-          autoSummaryPreviousContent(),
-          screenTimeout(),
-          pageTurningControl(),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageSwapPageTurnArea,
+            swapPageTurnArea(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageShowMenuOnHover,
+            showMenuOnHover(),
+          ),
+          if (AnxPlatform.isDesktop)
+            SettingFocus.mark(
+              context,
+              L10n.of(context).readingPageKeyboardShortcutTurnPage,
+              keyboardShortcutTurnPage(),
+            ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageAutoAdjustReadingTheme,
+            autoAdjustReadingTheme(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageAutoTranslateSelection,
+            autoTranslateSelection(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageAutoMarkSelection,
+            autoMarkSelection(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageAutoSummaryPreviousContent,
+            autoSummaryPreviousContent(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageScreenTimeout,
+            screenTimeout(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPagePageTurningMethod,
+            pageTurningControl(),
+          ),
         ],
       ),
     );

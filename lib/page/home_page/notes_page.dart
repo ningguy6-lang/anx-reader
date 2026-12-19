@@ -1,3 +1,4 @@
+import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/page/book_notes_page.dart';
@@ -72,7 +73,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
       fontWeight: FontWeight.bold,
     );
     TextStyle textStyle =
-        const TextStyle(fontSize: 18, fontFamily: 'SourceHanSerif');
+        TextStyle(fontSize: 18, fontFamily: Prefs().displayFont);
 
     return notesStats.when(
       data: (data) {
@@ -143,10 +144,10 @@ class _NotesPageState extends ConsumerState<NotesPage> {
     TextStyle textStyle = const TextStyle(
       fontSize: 20,
     );
-    TextStyle titleStyle = const TextStyle(
+    TextStyle titleStyle = TextStyle(
       overflow: TextOverflow.ellipsis,
       fontSize: 18,
-      fontFamily: 'SourceHanSerif',
+      fontFamily: Prefs().displayFont,
       fontWeight: FontWeight.bold,
     );
     TextStyle readingTimeStyle = const TextStyle(

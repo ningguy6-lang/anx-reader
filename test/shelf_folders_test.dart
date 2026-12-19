@@ -215,6 +215,31 @@ void main() {
     },
   );
 
+  test('folder preview prefers direct books, then nearby children in shelf order', () {
+    final tree = ShelfTree(
+      const [
+        TbGroup(id: 1, name: 'Parent'),
+        TbGroup(id: 2, name: 'B', parentId: 1),
+        TbGroup(id: 3, name: 'A', parentId: 1),
+        TbGroup(id: 4, name: 'Nested', parentId: 3),
+        TbGroup(id: 5, name: 'Empty'),
+      ],
+      [
+        Book.mock().copyWith(id: 1, groupId: 4),
+        Book.mock().copyWith(id: 2, groupId: 2),
+        Book.mock().copyWith(id: 3, groupId: 1, isDeleted: true),
+        Book.mock().copyWith(id: 4, groupId: 3),
+        Book.mock().copyWith(id: 9, groupId: 1),
+        Book.mock().copyWith(id: 5, groupId: 1),
+        Book.mock().copyWith(id: 6),
+      ],
+    );
+    expect(tree.previewIn(1).map((b) => b.id), [9, 5, 4, 2]);
+    expect(tree.countIn(1), 5);
+    expect(tree.previewIn(3).map((b) => b.id), [4, 1]);
+    expect(tree.previewIn(5), isEmpty);
+  });
+
   test(
     'deep, orphaned or cyclic data is still reachable without recursion',
     () {
@@ -233,6 +258,7 @@ void main() {
         ],
       );
       expect(tree.countIn(0), 3);
+      expect(tree.previewIn(1).single.id, 1);
       expect(tree.booksIn(0).single.id, 3);
       expect(tree.pathTo(1000).length, 1001);
       expect(tree.pathTo(1101).first, 0);

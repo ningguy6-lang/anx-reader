@@ -1,3 +1,6 @@
+import 'package:anx_reader/service/bookshelf/shelf_commands.dart';
+import 'package:uuid/uuid.dart';
+
 import 'dart:async';
 
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -11,77 +14,65 @@ import 'base_tool.dart';
 
 class BookshelfOrganizeTool
     extends RepositoryTool<BookshelfOrganizeInput, Map<String, dynamic>> {
-  BookshelfOrganizeTool(
-    this._booksRepository,
-    this._groupsRepository,
-  ) : super(
-          name: 'bookshelf_organize',
-          description:
-              'Draft a re-organization plan for the user\'s bookshelf without mutating data yourself. Use this after you have discussed a grouping strategy and want to present concrete moves. Supply the desired groups and book IDs to relocate; the tool responds with a human-readable plan that still needs the user to click Apply inside the app.',
-          inputJsonSchema: const {
-            'type': 'object',
-            'properties': {
-              'groups': {
-                'type': 'array',
-                'description':
-                    'List every group you want to exist after re-organization, including its member books.',
-                'minItems': 1,
-                'items': {
-                  'type': 'object',
-                  'properties': {
-                    'groupId': {
-                      'type': 'integer',
-                      'description':
-                          'Use the existing folder ID for moves. For a new folder set createNew to true and use a unique placeholder ID within the plan.',
-                    },
-                    'bookIds': {
-                      'type': 'array',
-                      'items': {'type': 'integer'},
-                      'description':
-                          'One or more book IDs that should end up inside this group once the plan is applied.',
-                      'minItems': 1,
-                    },
-                    'name': {
-                      'type': 'string',
-                      'description':
-                          'Optional. Suggested name for the group when it already exists.',
-                    },
-                    'renameTo': {
-                      'type': 'string',
-                      'description':
-                          'Optional. New title you would like to assign to an existing group.',
-                    },
-                    'createNew': {
-                      'type': 'boolean',
-                      'description':
-                          'Optional. Set true when this group does not already exist and should be created.',
-                    },
+  BookshelfOrganizeTool(this._booksRepository, this._groupsRepository)
+    : super(
+        name: 'bookshelf_organize',
+        description: 'Draft a re-organization plan for the user\'s bookshelf without mutating data yourself. Use this after you have discussed a grouping strategy and want to present concrete moves. Supply the desired groups and book IDs to relocate; the tool responds with a human-readable plan that still needs the user to click Apply inside the app.',
+        inputJsonSchema: const {
+          'type': 'object',
+          'properties': {
+            'groups': {
+              'type': 'array',
+              'description': 'List every group you want to exist after re-organization, including its member books.',
+              'minItems': 1,
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'groupId': {
+                    'type': 'integer',
+                    'description': 'Use the existing folder ID for moves. For a new folder set createNew to true and use a unique placeholder ID within the plan.',
+                  },
+                  'bookIds': {
+                    'type': 'array',
+                    'items': {'type': 'integer'},
+                    'description': 'One or more book IDs that should end up inside this group once the plan is applied.',
+                    'minItems': 1,
+                  },
+                  'name': {
+                    'type': 'string',
+                    'description': 'Optional. Suggested name for the group when it already exists.',
+                  },
+                  'renameTo': {
+                    'type': 'string',
+                    'description': 'Optional. New title you would like to assign to an existing group.',
+                  },
+                  'createNew': {
+                    'type': 'boolean',
+                    'description': 'Optional. Set true when this group does not already exist and should be created.',
                   },
                 },
               },
-              'ungroupedBookIds': {
-                'type': 'array',
-                'items': {'type': 'integer'},
-                'description':
-                    'Optional. Any book IDs that should end up outside of all groups (i.e. moved to the Ungrouped list).',
-                'minItems': 1,
-              },
-              'cleanupGroupIds': {
-                'type': 'array',
-                'items': {'type': 'integer'},
-                'description':
-                    'Optional. IDs of groups to delete after the move (use for empty folders you want to remove).',
-                'minItems': 1,
-              },
-              'summary': {
-                'type': 'string',
-                'description':
-                    'Optional. Short explanation of the overall plan to display to the user.',
-              },
+            },
+            'ungroupedBookIds': {
+              'type': 'array',
+              'items': {'type': 'integer'},
+              'description': 'Optional. Any book IDs that should end up outside of all groups (i.e. moved to the Ungrouped list).',
+              'minItems': 1,
+            },
+            'cleanupGroupIds': {
+              'type': 'array',
+              'items': {'type': 'integer'},
+              'description': 'Optional. IDs of groups to delete after the move (use for empty folders you want to remove).',
+              'minItems': 1,
+            },
+            'summary': {
+              'type': 'string',
+              'description': 'Optional. Short explanation of the overall plan to display to the user.',
             },
           },
-          timeout: const Duration(seconds: 8),
-        );
+        },
+        timeout: const Duration(seconds: 8),
+      );
 
   final BooksRepository _booksRepository;
   final GroupsRepository _groupsRepository;
@@ -93,6 +84,7 @@ class BookshelfOrganizeTool
 
   @override
   Future<Map<String, dynamic>> run(BookshelfOrganizeInput input) async {
+    final revision = await ShelfCommands.device.revision();
     if (input.isEmpty) {
       throw ArgumentError('No bookshelf changes were provided.');
     }
@@ -170,21 +162,21 @@ class BookshelfOrganizeTool
         .map(_serializeBook)
         .toList(growable: false);
 
-    final cleanupGroupIds = input.cleanupGroupIds
-        .where((id) => id > 0)
-        .where((id) => !input.groups.any((group) => group.groupId == id))
-        .toSet()
-        .toList()
-      ..sort();
+    final cleanupGroupIds =
+        input.cleanupGroupIds
+            .where((id) => id > 0)
+            .where((id) => !input.groups.any((group) => group.groupId == id))
+            .toSet()
+            .toList()
+          ..sort();
 
-    final generatedSummary = input.summary ??
-        _buildSummary(
-          groupsPlan,
-          ungrouped,
-        );
+    final generatedSummary =
+        input.summary ?? _buildSummary(groupsPlan, ungrouped);
 
     return {
       'requiresConfirmation': true,
+      'commandId': const Uuid().v4(),
+      'revision': revision,
       'plan': {
         'summary': generatedSummary,
         'groups': groupsPlan,
@@ -244,7 +236,8 @@ final AiToolDefinition bookshelfOrganizeToolDefinition = AiToolDefinition(
   id: 'bookshelf_organize',
   displayNameBuilder: (L10n l10n) => l10n.aiToolBookshelfOrganizeName,
   descriptionBuilder: (L10n l10n) => l10n.aiToolBookshelfOrganizeDescription,
-  build: (context) =>
-      BookshelfOrganizeTool(context.booksRepository, context.groupsRepository)
-          .tool,
+  build: (context) => BookshelfOrganizeTool(
+    context.booksRepository,
+    context.groupsRepository,
+  ).tool,
 );

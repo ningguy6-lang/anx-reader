@@ -13,8 +13,10 @@ class AiProviderListPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = L10n.of(context);
     final providers = ref.watch(aiProvidersProvider);
-    final selectedId =
-        ref.watch(aiProvidersProvider.notifier).getSelectedProvider()?.id;
+    final selectedId = ref
+        .watch(aiProvidersProvider.notifier)
+        .getSelectedProvider()
+        ?.id;
 
     return Scaffold(
       appBar: AppBar(
@@ -22,26 +24,49 @@ class AiProviderListPage extends ConsumerWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
-            onPressed: () => _addProvider(context, ref),
+            onPressed: () => _addProvider(context),
             tooltip: l10n.settingsAiProvidersAdd,
           ),
         ],
       ),
       body: ListView.builder(
-        itemCount: providers.length,
+        itemCount: providers.length + 1,
         itemBuilder: (context, index) {
-          final provider = providers[index];
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  for (final protocol in [AiProtocol.openai, AiProtocol.claude])
+                    FilledButton.tonalIcon(
+                      onPressed: () => _addProvider(context, protocol),
+                      icon: const Icon(Icons.add),
+                      label: Text(customAiProviderTitle(l10n, protocol)),
+                    ),
+                ],
+              ),
+            );
+          }
+          final provider = providers[index - 1];
           final isSelected = provider.id == selectedId;
           final hasValidKey = provider.hasValidKey;
 
           return ListTile(
             leading: _buildProviderLogo(provider),
-            title: Text(provider.title),
+            title: Text(
+              provider.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  provider.url,
+                  isCustomAiProfile(provider.id)
+                      ? '${provider.protocol == AiProtocol.claude ? 'Claude' : 'OpenAI'} · ${provider.model}'
+                      : provider.url.split('?').first,
                   style: Theme.of(context).textTheme.bodySmall,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -49,9 +74,8 @@ class AiProviderListPage extends ConsumerWidget {
                 if (!hasValidKey)
                   Text(
                     l10n.settingsAiProviderNoValidKeys,
-                    style: TextTheme.of(context).bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
+                    style: TextTheme.of(context).bodySmall
+                        ?.copyWith(color: Theme.of(context).colorScheme.error),
                   ),
               ],
             ),
@@ -66,11 +90,13 @@ class AiProviderListPage extends ConsumerWidget {
                   )
                 else
                   TextButton(
-                    onPressed: () {
-                      ref
-                          .read(aiProvidersProvider.notifier)
-                          .setSelectedProvider(provider.id);
-                    },
+                    onPressed: !provider.enabled
+                        ? null
+                        : () {
+                            ref
+                                .read(aiProvidersProvider.notifier)
+                                .setSelectedProvider(provider.id);
+                          },
                     child: Text(l10n.settingsAiProviderSetDefault),
                   ),
                 const SizedBox(width: 8),
@@ -123,11 +149,15 @@ class AiProviderListPage extends ConsumerWidget {
     );
   }
 
-  Future<void> _addProvider(BuildContext context, WidgetRef ref) async {
+  Future<void> _addProvider(
+    BuildContext context, [
+    AiProtocol? protocol,
+  ]) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => const AiProviderDetailPage(providerId: null),
+        builder: (context) =>
+            AiProviderDetailPage(providerId: null, template: protocol),
       ),
     );
   }
@@ -164,7 +194,17 @@ class AiProviderListPage extends ConsumerWidget {
     );
 
     if (confirmed && context.mounted) {
-      ref.read(aiProvidersProvider.notifier).deleteProvider(provider.id);
+      try {
+        await ref
+            .read(aiProvidersProvider.notifier)
+            .deleteProvider(provider.id);
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('无法删除本机密钥，请解锁系统安全存储后重试。')),
+          );
+        }
+      }
     }
   }
 }

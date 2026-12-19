@@ -131,7 +131,7 @@ abstract class TranslateServiceProvider {
       } catch (e) {
         if (attempt < maxRetries) {
           AnxLog.warning(
-              'Translation attempt ${attempt + 1} failed with exception: $e. Retrying...');
+              'Translation attempt ${attempt + 1} failed. Retrying...');
           await Future.delayed(Duration(milliseconds: 100 * (attempt + 1)));
           continue;
         } else {

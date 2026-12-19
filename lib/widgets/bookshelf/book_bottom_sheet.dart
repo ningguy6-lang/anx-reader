@@ -18,6 +18,7 @@ import 'package:anx_reader/utils/share_file.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/bookshelf/folder_dialogs.dart';
+import 'package:anx_reader/widgets/bookshelf/pdf_conversion.dart';
 import 'package:anx_reader/widgets/delete_confirm.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
 import 'package:file_picker/file_picker.dart';
@@ -240,6 +241,14 @@ class BookBottomSheet extends ConsumerWidget {
     }
 
     final actions = [
+      if (p.extension(book.filePath).toLowerCase() == '.pdf') {
+        "icon": Icons.auto_stories_outlined,
+        "text": '转换为 EPUB',
+        "onTap": () async {
+          final success = await convertShelfPdf(context, ref, book);
+          if (success && context.mounted) Navigator.pop(context);
+        },
+      },
       if (local) {
         "icon": EvaIcons.share,
         "text": L10n.of(context).shareFile,

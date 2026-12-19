@@ -48,7 +48,7 @@ class LinuxEpubWebViewController implements EpubWebViewController {
           onConsoleMessage: (level, message, source, line) {
             onConsoleMessage?.call(level, message, source, line);
             if (kDebugMode) {
-              debugPrint('CEF console[$level] $source:$line $message');
+              debugPrint('CEF console[$level]');
             }
           },
           onLoadEnd: (controller, loadedUrl) {

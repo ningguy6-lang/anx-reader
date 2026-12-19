@@ -1,7 +1,6 @@
-import 'package:anx_reader/utils/toast/common.dart';
-import 'dart:io';
 import 'dart:ui';
 
+import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/reading_time.dart';
 import 'package:anx_reader/enums/hint_key.dart';
@@ -15,16 +14,16 @@ import 'package:anx_reader/providers/tags.dart';
 import 'package:anx_reader/service/book.dart';
 import 'package:anx_reader/utils/date/convert_seconds.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
-import 'package:anx_reader/service/book_cover.dart';
 import 'package:anx_reader/utils/color/hash_color.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
+import 'package:anx_reader/widgets/bookshelf/cover_editor.dart';
+import 'package:anx_reader/widgets/bookshelf/pdf_conversion.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/common/color_picker_sheet.dart';
 import 'package:anx_reader/widgets/common/tag_chip.dart';
 import 'package:anx_reader/widgets/highlight_digit.dart';
 import 'package:anx_reader/widgets/hint/hint_banner.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -68,6 +67,36 @@ class _BookDetailState extends ConsumerState<BookDetail> {
     super.dispose();
   }
 
+  Future<void> _changeCover() async {
+    final original = widget.book.copyWith();
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CoverEditor(
+        book: original,
+        onApply: (cover) async {
+          final updated = await cover.apply(
+            await bookDao.database,
+            getCoverDir(),
+            bookId: original.id,
+            filePath: original.filePath,
+            previous: original.coverPath,
+          );
+          VaultSession.device.schedule();
+          if (!mounted) return;
+          if (widget.book.id == original.id &&
+              widget.book.filePath == original.filePath) {
+            setState(() {
+              widget.book.coverPath = updated;
+              _book = widget.book;
+            });
+          }
+          ref.read(bookListProvider.notifier).refresh();
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     Widget buildBackground() {
@@ -105,13 +134,13 @@ class _BookDetailState extends ConsumerState<BookDetail> {
     Widget buildBookBaseDetail(double width) {
       TextStyle bookTitleStyle = TextStyle(
         fontSize: 24,
-        fontFamily: 'SourceHanSerif',
+        fontFamily: Prefs().displayFont,
         fontWeight: FontWeight.bold,
         color: Theme.of(context).textTheme.bodyLarge!.color,
       );
       TextStyle bookAuthorStyle = TextStyle(
         fontSize: 15,
-        fontFamily: 'SourceHanSerif',
+        fontFamily: Prefs().displayFont,
         color: Theme.of(context).textTheme.bodyLarge!.color,
       );
       double top = 60;
@@ -168,65 +197,74 @@ class _BookDetailState extends ConsumerState<BookDetail> {
             Positioned(
               left: 20,
               top: 0 + top,
-              child: GestureDetector(
-                onTap: () async {
-                  if (!isEditing) {
-                    return;
-                  }
-
-                  FilePickerResult? result;
-                  try {
-                    result = await FilePicker.platform.pickFiles(
-                      type: FileType.image,
-                      allowMultiple: false,
-                    );
-                  } catch (e) {
-                    if (!context.mounted) return;
-                    AnxToast.show(
-                        L10n.of(context).filePickerFailed(e.toString()));
-                    return;
-                  }
-
-                  if (result == null) {
-                    return;
-                  }
-
-                  final imagePath = result.files.single.path;
-                  if (imagePath == null || !mounted) return;
-                  try {
-                    final newPath = await replaceBookCover(
-                      await bookDao.database,
-                      getCoverDir(),
-                      widget.book.id,
-                      widget.book.coverPath,
-                      File(imagePath),
-                    );
-                    VaultSession.device.schedule();
-                    if (!mounted) return;
-                    setState(() => widget.book.coverPath = newPath);
-                    ref.read(bookListProvider.notifier).refresh();
-                  } catch (_) {
-                    if (mounted) AnxToast.show('封面更新失败，请重新打开书籍详情后再试');
-                  }
-                },
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: [
-                      // Set the shadow
-                      BoxShadow(
-                        color: Colors.grey.withAlpha(128),
-                        spreadRadius: 6,
-                        blurRadius: 30,
-                        offset: const Offset(0, 3),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.grey.withAlpha(128),
+                      spreadRadius: 6,
+                      blurRadius: 30,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Stack(
+                  children: [
+                    Hero(
+                      tag: widget.book.coverFullPath,
+                      child: BookCover(
+                        book: widget.book,
+                        height: 230,
+                        width: 160,
                       ),
-                    ],
-                  ),
-                  child: Hero(
-                    tag: widget.book.coverFullPath,
-                    child:
-                        BookCover(book: widget.book, height: 230, width: 160),
-                  ),
+                    ),
+                    Positioned.fill(
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: _changeCover,
+                          borderRadius: BorderRadius.circular(9),
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 9),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: const ShapeDecoration(
+                                color: Colors.black54,
+                                shape: StadiumBorder(),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    size: 16,
+                                    color: Colors.white,
+                                  ),
+                                  SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      '更换封面',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -316,7 +354,12 @@ class _BookDetailState extends ConsumerState<BookDetail> {
               child: Text(L10n.of(context).bookDetailEditHint),
             ),
           ),
-          // const Spacer(),
+          if (!isEditing && path.extension(widget.book.filePath).toLowerCase() == '.pdf')
+            IconButton(
+              tooltip: '转换为 EPUB',
+              icon: const Icon(Icons.auto_stories_outlined),
+              onPressed: () => convertShelfPdf(context, ref, widget.book),
+            ),
           isEditing
               ? OutlinedButton(
                   child: Row(

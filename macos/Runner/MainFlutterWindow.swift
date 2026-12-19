@@ -1,5 +1,6 @@
 import Cocoa
 import CryptoKit
+import LocalAuthentication
 import Security
 import FlutterMacOS
 
@@ -158,12 +159,15 @@ class MainFlutterWindow: NSWindow, FlutterStreamHandler {
       .setStreamHandler(voiceShortcut)
 
     for (channel, service) in [("anx/vault-device", "com.anxcye.anxReader.vaultNative.unlock.v1"),
-                               ("anx/voice-device", "com.anxcye.anxReader.vaultNative.voice.v1")] {
+                               ("anx/voice-device", "com.anxcye.anxReader.vaultNative.voice.v1"),
+                               ("anx/ai-device", "com.anxcye.anxReader.vaultNative.ai.v1"),
+                               ("anx/conversion-device", "com.anxcye.anxReader.vaultNative.conversion.v1")] {
       let keychain = DeviceKeychain(service: service)
       FlutterMethodChannel(name: channel, binaryMessenger: flutterViewController.engine.binaryMessenger)
       .setMethodCallHandler { call, result in
         do {
           switch call.method {
+          case "contains": result(keychain.contains())
           case "read": result(try keychain.read())
           case "write":
             guard let value = call.arguments as? String else { throw DeviceKeychain.Failure.invalid }
@@ -230,6 +234,19 @@ struct DeviceKeychain {
       status = SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
     }
     guard status == errSecSuccess else { throw Failure.invalid }
+  }
+
+  // Browsing settings only needs to know whether a record exists. Never
+  // request password data or unwrap a Secure Enclave key for this lookup.
+  func contains() -> Bool {
+    var lookup = query
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    lookup[kSecUseAuthenticationContext as String] = context
+    lookup[kSecReturnAttributes as String] = true
+    var attributes: CFTypeRef?
+    // Treat a failed probe as requiring an explicit read, never an empty store.
+    return SecItemCopyMatching(lookup as CFDictionary, &attributes) != errSecItemNotFound
   }
 
   func read() throws -> String? {

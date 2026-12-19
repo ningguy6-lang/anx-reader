@@ -7,14 +7,17 @@ import 'package:flutter/foundation.dart';
 import '../../dao/database.dart';
 import '../../models/book.dart';
 import '../../utils/get_path/get_base_path.dart';
+import 'account.dart';
 import 'book_object.dart';
+import 'cloud_store.dart';
 import 'device_store.dart';
 import 'key.dart';
 import 'library.dart';
 import 'transport.dart';
 import 'vault.dart';
 
-typedef VaultAccount = ({String address, String user});
+export 'account.dart';
+
 typedef SyncRunner = Future<Result> Function(
   VaultAccount account,
   String appToken,
@@ -26,10 +29,7 @@ typedef SyncRunner = Future<Result> Function(
 enum BookAction { download, removeVerified, removeOffline }
 
 Directory _journal(Directory root, VaultAccount account) {
-  final id = hashOf([
-    account.address.replaceFirst(RegExp(r'/$'), ''),
-    account.user,
-  ]);
+  final id = hashOf(account.journalKey);
   return Directory('${root.path}/vault-v1/$id');
 }
 
@@ -40,7 +40,7 @@ Future<Result> _sync(
   PasswordCipher? previous,
   bool requireExisting,
 ) async {
-  final dav = DavStore(account.address, account.user, token);
+  final store = openVaultStore(account, token);
   try {
     final root = await getAnxDocumentDir();
     final snapshot = await captureLibrary(
@@ -48,27 +48,26 @@ Future<Result> _sync(
       getFileDir(path: root.path),
       covers: getCoverDir(path: root.path),
     );
-    return await Vault(dav, _journal(root, account), cipher.call).run(
+    return await Vault(store, _journal(root, account), cipher.call).run(
       snapshot: snapshot,
       previousLocal: previous?.call,
       requireExisting: requireExisting,
     );
   } finally {
-    dav.close();
+    store.close();
   }
 }
 
-// The WebDAV app token is a separate, revocable credential. Bind it to the
-// exact origin and account. Never recover the user's vault password.
+// Bind revocable storage credentials to the exact destination.
+// Never recover the user's vault password.
 class _Access {
   final VaultAccount account;
   final PasswordCipher cipher;
   final String sealed;
   _Access(this.account, this.cipher, this.sealed);
 
-  static Uint8List _aad(VaultAccount account) => utf8.encode(
-    jsonEncode(['anx-device/dav/v1', account.address, account.user]),
-  );
+  static Uint8List _aad(VaultAccount account) =>
+      utf8.encode(jsonEncode(account.binding));
 
   static Future<_Access> create(
     VaultAccount account,
@@ -100,13 +99,13 @@ class _Access {
     }
   }
 
-  String encode(bool paused, bool auto) => jsonEncode({
+  String encode(bool paused, bool auto, String reason) => jsonEncode({
     'version': 1,
-    'address': account.address,
-    'user': account.user,
+    ...account.toJson(),
     'access': sealed,
     'derived': cipher.deviceKeys(),
     'paused': paused,
+    if (paused) 'pauseReason': reason,
     'auto': auto,
   });
 
@@ -116,7 +115,7 @@ class _Access {
     final cipher = await PasswordCipher.restore(data['derived'] as Json);
     try {
       final value = _Access(
-        (address: data['address'] as String, user: data['user'] as String),
+        VaultAccount.restore(data),
         cipher,
         data['access'] as String,
       );
@@ -130,7 +129,7 @@ class _Access {
 }
 
 /// Single owner of the device's active vault. All network and storage
-/// operations are serialized. No timers are scheduled by error handlers.
+/// operations are serialized. Only transient failures schedule bounded retries.
 class VaultSession extends ChangeNotifier {
   VaultSession(this._store, {this.runner = _sync});
   static final device = VaultSession(SystemDeviceStore());
@@ -138,8 +137,9 @@ class VaultSession extends ChangeNotifier {
   final SyncRunner runner;
   _Access? _access;
   Timer? _timer;
+  int _retries = 0;
   Completer<void>? _syncDone;
-  DavStore? _transfer;
+  HttpStore? _transfer;
   bool _cancelled = false;
   bool _deferredSync = false;
   Future<void>? _loading;
@@ -176,7 +176,7 @@ class VaultSession extends ChangeNotifier {
       paused = data['paused'] == true;
       auto = data['auto'] == true;
       if (paused) {
-        message = reenter;
+        message = data['pauseReason'] as String? ?? reenter;
         onPaused?.call(message);
       }
     } catch (_) {
@@ -201,7 +201,7 @@ class VaultSession extends ChangeNotifier {
     final access = _access;
     if (!remember || access == null) return;
     try {
-      await _store.write(access.encode(paused, auto));
+      await _store.write(access.encode(paused, auto, message));
       _stored = true;
     } catch (_) {
       // A previous record must not be reactivated after a failed replacement.
@@ -295,6 +295,7 @@ class VaultSession extends ChangeNotifier {
       _deferredSync = true;
       return;
     }
+    _retries = 0;
     _timer = Timer(const Duration(seconds: 3), () {
       if (busy) {
         _deferredSync = true;
@@ -325,13 +326,12 @@ class VaultSession extends ChangeNotifier {
     try {
       final root = await getAnxDocumentDir();
       final books = getFileDir(path: root.path);
-      final dav = _transfer = DavStore(
-        access.account.address,
-        access.account.user,
+      final store = _transfer = openVaultStore(
+        access.account,
         await access.token(),
       );
       final vault = Vault(
-        dav,
+        store,
         _journal(root, access.account),
         access.cipher.call,
       );
@@ -375,7 +375,7 @@ class VaultSession extends ChangeNotifier {
       message = reenter;
       await _persist();
       throw VaultFailure(message);
-    } on DavAuthorizationFailure catch (e) {
+    } on StorageAuthorizationFailure catch (e) {
       paused = true;
       _timer?.cancel();
       message = e.reason;
@@ -388,20 +388,37 @@ class VaultSession extends ChangeNotifier {
     }
   }
 
-  Future<void> synchronize({
+  void _retry() {
+    if (_closed || !auto || !unlocked || _deferredSync) return;
+    const delays = [5, 30, 120];
+    if (_retries >= delays.length) return;
+    final seconds = delays[_retries++];
+    message += ' $seconds 秒后自动重试。';
+    _timer?.cancel();
+    _timer = Timer(Duration(seconds: seconds), () {
+      if (busy) {
+        _deferredSync = true;
+      } else {
+        unawaited(synchronize(automatic: true));
+      }
+    });
+  }
+
+  Future<bool> synchronize({
     bool automatic = false,
     VaultAccount? endpoint,
     String? appToken,
     String? password,
   }) async {
     await initialize();
-    if (busy || _closed || (automatic && (!auto || !unlocked))) return;
+    if (busy || _closed || (automatic && (!auto || !unlocked))) return false;
+    if (!automatic) _retries = 0;
     _timer?.cancel();
     final old = _access;
     final target = endpoint ?? old?.account;
-    if (target == null) return;
+    if (target == null) return false;
     final same = old != null && old.account == target;
-    if (password == null && (!unlocked || !same)) return;
+    if (password == null && (!unlocked || !same)) return false;
     busy = true;
     _syncDone = Completer<void>();
     message = '正在验证并同步…';
@@ -409,7 +426,7 @@ class VaultSession extends ChangeNotifier {
     PasswordCipher? candidate;
     try {
       final token = appToken ?? (same ? await old.token() : '');
-      check(token.isNotEmpty, '请填写 WebDAV 应用专用密码');
+      check(token.isNotEmpty, '请填写云存储访问凭据');
       if (password != null) candidate = PasswordCipher(password);
       final cipher = candidate ?? old!.cipher;
       final result = await runner(
@@ -419,10 +436,10 @@ class VaultSession extends ChangeNotifier {
         same && candidate != null ? old.cipher : null,
         same,
       );
-      if (_closed) return;
+      if (_closed) return false;
       if (result.version == 0) {
         message = '书库为空，尚无可验证的数据。添加书籍后再同步，暂未保存凭据。';
-        return;
+        return false;
       }
       final replacing = candidate != null;
       if (replacing || appToken != null) {
@@ -433,6 +450,7 @@ class VaultSession extends ChangeNotifier {
         candidate = null;
       }
       paused = false;
+      _retries = 0;
       message = result.conflicts == 0
           ? '同步完成'
           : '同步完成，有 ${result.conflicts} 处冲突，已保留各版本。';
@@ -441,6 +459,7 @@ class VaultSession extends ChangeNotifier {
       }
       if (replacing || appToken != null) await _persist();
       onSynced?.call();
+      return true;
     } on VaultUnlockFailure catch (e) {
       if (same && candidate == null) {
         paused = true;
@@ -453,19 +472,32 @@ class VaultSession extends ChangeNotifier {
       }
     } on VaultFailure catch (e) {
       message = e.reason;
-      if (automatic || e is DavAuthorizationFailure) {
+      // A rejected replacement credential says nothing about the one that
+      // is still active. Only pause for failures of the saved credential.
+      if (same &&
+          ((e is StorageAuthorizationFailure && appToken == null) ||
+              e is VaultHistoryFailure)) {
         paused = true;
         await _persist();
         onPaused?.call('自动同步已暂停。$message');
+      } else if (automatic && e is VaultRetry) {
+        _retry();
       }
-    } catch (_) {
-      message = '同步未完成，请检查网络和 WebDAV 设置后重试。';
+    } catch (e) {
+      message = '同步未完成，请检查网络和 ${target.backend.label} 设置后重试。';
+      if (automatic &&
+          (e is SocketException ||
+              e is TimeoutException ||
+              e is HttpException)) {
+        _retry();
+      }
     } finally {
       candidate?.dispose();
       _syncDone?.complete();
       _syncDone = null;
       _finish();
     }
+    return false;
   }
 
   @override

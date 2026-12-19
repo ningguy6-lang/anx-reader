@@ -1,3 +1,4 @@
+import 'package:sqflite/sqflite.dart';
 import 'package:anx_reader/dao/base_dao.dart';
 import 'package:anx_reader/models/book_note.dart';
 
@@ -10,32 +11,123 @@ class BookNoteDao extends BaseDao {
   static const List<String> annotationTypes = [
     'highlight',
     'underline',
-    'bookmark'
+    'bookmark',
   ];
 
   /// Helper to build type filter SQL
   static String get _typeFilter =>
       "type IN ('${annotationTypes.join("', '")}')";
 
-  Future<int> save(BookNote bookNote) async {
-    if (bookNote.id != null) {
-      await updateBookNoteById(bookNote);
-      return bookNote.id!;
+  Future<BookNote?> _find(DatabaseExecutor tx, BookNote target) async {
+    if (target.cfi.trim().isEmpty) throw StateError('Missing note range');
+    final rows = await tx.query(
+      table,
+      where:
+          'book_id = ? AND cfi = ? AND $_typeFilter${target.id == null ? '' : ' AND id = ?'}',
+      whereArgs: [target.bookId, target.cfi, if (target.id != null) target.id],
+      limit: 2,
+    );
+    if (rows.length > 1 || (rows.isEmpty && target.id != null)) {
+      throw StateError('Note changed or ambiguous range');
     }
-
-    final duplicates =
-        await selectBookNoteByCfiAndBookId(bookNote.cfi, bookNote.bookId);
-    if (duplicates.isNotEmpty) {
-      bookNote.id = duplicates.last.id;
-      await updateBookNoteById(bookNote);
-      return bookNote.id!;
-    }
-
-    return insert(table, bookNote.toMap());
+    return rows.isEmpty ? null : BookNote.fromDb(rows.single);
   }
 
+  // A selection without an id can still be an existing annotation.
+  Future<BookNote?> resolve(BookNote target) async =>
+      _find(await database, target);
+
+  Future<BookNote> commit(
+    BookNote original, {
+    String? color,
+    String? type,
+    String? thought,
+    String? content,
+    bool onlyIfMissing = false,
+  }) async => (await database).transaction((tx) async {
+    final current = await _find(tx, original);
+    if (onlyIfMissing && current != null) return current;
+    if (original.id != null && current?.createTime != original.createTime) {
+      throw StateError('Note identity changed');
+    }
+    final values = <String, Object?>{};
+    void field(String key, String? next, String? before, String? stored) {
+      if (next == null || next == stored) return;
+      if (current != null &&
+          stored != before &&
+          (original.id != null || key == 'reader_note')) {
+        throw StateError('Concurrent note edit');
+      }
+      values[key] = next;
+    }
+
+    field('color', color, original.color, current?.color);
+    field('type', type, original.type, current?.type);
+    field('reader_note', thought, original.readerNote, current?.readerNote);
+    field('content', content, original.content, current?.content);
+    if (current != null && values.isEmpty) return current;
+    final now = DateTime.now().toIso8601String();
+    values['update_time'] = now;
+    final int id;
+    if (current == null) {
+      id = await tx.insert(table, {
+        ...original.toMap(),
+        'create_time': now,
+        ...values,
+      });
+      if (id <= 0 ||
+          (await tx.rawQuery('SELECT changes() AS n')).single['n'] != 1) {
+        throw StateError('Note was not inserted');
+      }
+    } else {
+      id = current.id!;
+      final changed = await tx.update(
+        table,
+        values,
+        where: 'id = ? AND book_id = ? AND cfi = ?',
+        whereArgs: [id, original.bookId, original.cfi],
+      );
+      if (changed != 1) throw StateError('Note was not updated');
+    }
+    final saved = BookNote.fromDb(
+      (await tx.query(table, where: 'id = ?', whereArgs: [id])).single,
+    );
+    if (saved.bookId != original.bookId ||
+        saved.cfi != original.cfi ||
+        values.entries.any((e) => saved.toMap()[e.key] != e.value)) {
+      throw StateError('Note changed while saving');
+    }
+    return saved;
+  });
+
+  Future<int> importNew(int bookId, List<BookNote> notes) async =>
+      (await database).transaction((tx) async {
+        var inserted = 0;
+        for (final note in notes) {
+          final target = BookNote.fromDb({
+            ...note.toMap(),
+            'book_id': bookId,
+            'id': null,
+          });
+          if (await _find(tx, target) != null) continue;
+          final id = await tx.insert(table, {
+            ...target.toMap(),
+            'create_time': (note.createTime ?? DateTime.now())
+                .toIso8601String(),
+          });
+          if (id <= 0 ||
+              (await tx.rawQuery('SELECT changes() AS n')).single['n'] != 1) {
+            throw StateError('Note import failed');
+          }
+          inserted++;
+        }
+        return inserted;
+      });
+
   Future<List<BookNote>> selectBookNoteByCfiAndBookId(
-      String cfi, int bookId) async {
+    String cfi,
+    int bookId,
+  ) async {
     return queryList(
       table,
       mapper: BookNote.fromDb,
@@ -52,15 +144,6 @@ class BookNoteDao extends BaseDao {
       where: 'book_id = ? AND $_typeFilter',
       whereArgs: [bookId],
       orderBy: 'update_time DESC',
-    );
-  }
-
-  Future<void> updateBookNoteById(BookNote bookNote) async {
-    await update(
-      table,
-      bookNote.toMap(),
-      where: 'id = ?',
-      whereArgs: [bookNote.id],
     );
   }
 
@@ -101,12 +184,22 @@ class BookNoteDao extends BaseDao {
     return result ?? const {'numberOfNotes': 0, 'numberOfBooks': 0};
   }
 
-  Future<void> deleteBookNoteById(int id) async {
-    await delete(
+  Future<void> deleteBookNoteById(int id, {BookNote? expected}) async {
+    final count = await (await database).delete(
       table,
-      where: 'id = ?',
-      whereArgs: [id],
+      where: expected == null
+          ? 'id = ?'
+          : 'id = ? AND book_id = ? AND cfi = ? AND reader_note IS ?',
+      whereArgs: [
+        id,
+        if (expected != null) ...[
+          expected.bookId,
+          expected.cfi,
+          expected.readerNote,
+        ],
+      ],
     );
+    if (count != 1) throw StateError('Note was not deleted');
   }
 
   Future<List<BookNote>> searchBookNotes(String keyword) {

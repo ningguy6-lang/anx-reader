@@ -1,3 +1,4 @@
+import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/models/statistic_data_model.dart';
 import 'package:anx_reader/providers/book_daily_reading_provider.dart';
 import 'package:anx_reader/providers/statistic_data.dart';
@@ -46,9 +47,9 @@ class TopBookTile extends StatisticsDashboardTileBase {
         final book = entry.keys.first;
         final seconds = entry.values.first;
 
-        final TextStyle bookTitleStyle = const TextStyle(
+        final TextStyle bookTitleStyle = TextStyle(
           fontSize: 20,
-          fontFamily: 'SourceHanSerif',
+          fontFamily: Prefs().displayFont,
           fontWeight: FontWeight.bold,
           overflow: TextOverflow.ellipsis,
         );

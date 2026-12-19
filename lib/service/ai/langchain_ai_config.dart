@@ -1,5 +1,8 @@
-import 'package:anx_reader/enums/ai_reasoning_effort.dart';
 import 'dart:convert';
+
+import 'package:anx_reader/enums/ai_reasoning_effort.dart';
+import 'package:anx_reader/models/ai_provider.dart';
+import 'package:anx_reader/service/ai/ai_endpoint.dart';
 
 import 'package:langchain_anthropic/langchain_anthropic.dart';
 import 'package:langchain_google/langchain_google.dart';
@@ -80,7 +83,7 @@ class LangchainAiConfig {
       identifier: identifier,
       apiKey: apiKey,
       model: model,
-      baseUrl: _deriveBaseUrl(url),
+      baseUrl: _deriveBaseUrl(url, AiProtocol.fromCode(identifier)),
       headers: headers,
       temperature: parseDouble(raw['temperature']),
       topP: parseDouble(raw['top_p']),
@@ -97,6 +100,7 @@ class LangchainAiConfig {
     required String model,
     required String apiKey,
     required String url,
+    AiProtocol? protocol,
     AiReasoningEffort reasoningEffort = AiReasoningEffort.auto,
   }) {
     final trimmedModel = model.trim();
@@ -115,7 +119,11 @@ class LangchainAiConfig {
       identifier: providerId,
       apiKey: trimmedKey,
       model: trimmedModel,
-      baseUrl: _deriveBaseUrl(trimmedUrl),
+      baseUrl: _deriveBaseUrl(
+        trimmedUrl,
+        protocol ?? AiProtocol.fromCode(providerId),
+        exact: isCustomAiProfile(providerId),
+      ),
       reasoningEffort: reasoningEffort,
     );
   }
@@ -190,37 +198,15 @@ Map<String, dynamic>? _parseJson(String? value) {
   return null;
 }
 
-String? _deriveBaseUrl(String? url) {
+String? _deriveBaseUrl(String? url, AiProtocol protocol, {bool exact = false}) {
   if (url == null || url.trim().isEmpty) {
     return null;
   }
 
-  final uri = Uri.tryParse(url.trim());
-  if (uri == null) {
-    return url.trim();
+  if (protocol == AiProtocol.gemini) {
+    return url.trim().replaceFirst(RegExp(r'/+$'), '');
   }
-
-  final removableSegments = {
-    'chat',
-    'messages',
-    'completions',
-    'responses',
-    'invoke',
-    'openai',
-  };
-
-  final segments = uri.pathSegments.toList(growable: true);
-  while (segments.isNotEmpty &&
-      removableSegments.contains(segments.last.toLowerCase())) {
-    segments.removeLast();
-  }
-
-  final cleaned = uri.replace(pathSegments: segments);
-  final base = cleaned.toString();
-  if (base.endsWith('/')) {
-    return base.substring(0, base.length - 1);
-  }
-  return base;
+  return AiEndpoint.parse(url, protocol, exact: exact).sdkBase;
 }
 
 LangchainAiConfig mergeConfigs(

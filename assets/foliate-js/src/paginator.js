@@ -79,7 +79,7 @@ const getVisibleRange = (doc, start, end, mapRect) => {
     }
     return FILTER_SKIP
   }
-  if (!doc) return
+  if (!doc?.body) return
   const walker = doc.createTreeWalker(doc.body, filter, { acceptNode })
   const nodes = []
   for (let node = walker.nextNode(); node; node = walker.nextNode())
@@ -185,6 +185,7 @@ class View {
   #vertical = false
   #rtl = false
   #writingMode = 'horizontal-ltr'
+  #flowStyle
   #column = true
   #size
   #layout = {}
@@ -223,6 +224,33 @@ class View {
   get document() {
     return this.#iframe.contentDocument
   }
+  updateDirection() {
+    const doc = this.document
+    // Only override the writing mode while this flow is active. The book's
+    // original CSS and the saved writing-mode choice stay intact.
+    if (this.container.horizontalScroll && !this.#flowStyle) {
+      this.#flowStyle = doc.createElement('style')
+      this.#flowStyle.textContent = `:root, :root body {
+        writing-mode: vertical-rl !important;
+        direction: ltr !important;
+      }`
+      doc.head.append(this.#flowStyle)
+    } else if (!this.container.horizontalScroll && this.#flowStyle) {
+      this.#flowStyle.remove()
+      this.#flowStyle = null
+    }
+    const direction = getDirection(doc)
+    if (this.#vertical !== direction.vertical) {
+      // Do not measure the new lines against the full length of the old chapter.
+      for (const el of [this.#element, this.#iframe, this.#overlayer?.element])
+        if (el) Object.assign(el.style, { width: '100%', height: '100%' })
+      this.#element.style.padding = '0'
+    }
+    this.#vertical = direction.vertical
+    this.#rtl = direction.rtl
+    this.#writingMode = direction.writingMode
+    return direction
+  }
   async load(src, afterLoad, beforeRender) {
     if (typeof src !== 'string') throw new Error(`${src} is not string`)
     return new Promise(resolve => {
@@ -232,15 +260,11 @@ class View {
 
         // it needs to be visible for Firefox to get computed style
         this.#iframe.style.display = 'block'
-        const { vertical, rtl, writingMode } = getDirection(doc)
+        const direction = this.updateDirection()
         this.#iframe.style.display = 'none'
 
-        this.#vertical = vertical
-        this.#rtl = rtl
-        this.#writingMode = writingMode
-
         this.#contentRange.selectNodeContents(doc.body)
-        const layout = beforeRender?.({ vertical, rtl })
+        const layout = beforeRender?.(direction)
         this.#iframe.style.display = 'block'
         this.render(layout)
         this.#observer.observe(doc.body)
@@ -274,7 +298,8 @@ class View {
       'width': 'auto',
     })
     setStylesImportant(doc.body, {
-      [vertical ? 'max-height' : 'max-width']: `${columnWidth}px`,
+      'max-height': vertical ? `${columnWidth}px` : 'none',
+      'max-width': vertical ? 'none' : `${columnWidth}px`,
       'margin': 'auto',
     })
     this.setImageSize()
@@ -294,9 +319,8 @@ class View {
       'column-width': `${Math.trunc(columnWidth)}px`,
       'column-gap': `${gap}px`,
       'column-fill': 'auto',
-      ...(vertical
-        ? { 'width': `${width}px` }
-        : { 'height': `${height}px` }),
+      'width': `${width}px`,
+      'height': `${height}px`,
       'padding': vertical ? verticlePadding : horizontalPadding,
       'overflow': 'hidden',
       // force wrap long words
@@ -443,7 +467,7 @@ export class Paginator extends HTMLElement {
   #margin = 0
   #index = -1
   #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
-  #justAnchored = false
+  #anchoredOffset = null
   #locked = false // while true, prevent any further navigation
   #styles
   #styleMap = new WeakMap()
@@ -454,8 +478,7 @@ export class Paginator extends HTMLElement {
   #scrollEndTimer = null
   #touchState
   #touchScrolled
-  #loadingNext = false
-  #loadingPrev = false
+  #lastWheelTime = -Infinity
   #pendingRelocate = null
   #isSnapping = false
   constructor() {
@@ -525,10 +548,14 @@ export class Paginator extends HTMLElement {
         #container::-webkit-scrollbar {
             display: none;  /* Safari and Chrome */
         }
-        :host([flow="scrolled"]) #container {
+        :host([flow="scrolled"]) #container,
+        :host([flow="scrolled-rtl"]) #container {
             grid-column: 1 / -1;
             grid-row: 2;
             overflow: auto;
+        }
+        :host([flow="scrolled-rtl"]) #container {
+            overscroll-behavior-x: contain;
         }
         #header {
             grid-column: 3 / 4;
@@ -573,24 +600,23 @@ export class Paginator extends HTMLElement {
     this.#observer.observe(this.#container)
     this.#container.addEventListener('scroll', () => {
       if (this.#ignoreNativeScroll) return
-      if (this.#justAnchored) {
-        this.#justAnchored = false
-        return
-      }
+      if (this.#anchoredOffset === this.start) return
+      this.#anchoredOffset = null
       if (this.#pendingScrollFrame)
         cancelAnimationFrame(this.#pendingScrollFrame)
       this.#pendingScrollFrame = requestAnimationFrame(() => {
         this.#pendingScrollFrame = null
         this.#afterScroll('scroll')
-        if (this.scrolled) this.#handleScrollBoundaries()
       })
     })
 
     const opts = { passive: false }
+    this.addEventListener('wheel', this.#onWheel, opts)
     this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
     this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
     this.addEventListener('touchend', this.#onTouchEnd.bind(this), opts)
     this.addEventListener('load', ({ detail: { doc } }) => {
+      doc.addEventListener('wheel', this.#onWheel, opts)
       doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
       doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
       doc.addEventListener('touchend', this.#onTouchEnd.bind(this), opts)
@@ -693,10 +719,10 @@ export class Paginator extends HTMLElement {
     const topMargin = parseFloat(style.getPropertyValue('--_top-margin'))
     const bottomMargin = parseFloat(style.getPropertyValue('--_bottom-margin'))
 
-    const flow = this.getAttribute('flow')
+    const flow = this.scrolled ? 'scrolled' : 'paginated'
     if (flow === 'scrolled') {
       this.#container.style.overflowX = 'auto'
-      this.#container.style.overflowY = 'auto'
+      this.#container.style.overflowY = this.horizontalScroll ? 'hidden' : 'auto'
     } else if (vertical) {
       this.#container.style.overflowX = 'hidden'
       this.#container.style.overflowY = 'auto'
@@ -745,15 +771,14 @@ export class Paginator extends HTMLElement {
     return { height, width, margin, gap, columnWidth, topMargin, bottomMargin }
   }
   render() {
-    if (!this.#view) return
-    this.#view.render(this.#beforeRender({
-      vertical: this.#vertical,
-      rtl: this.#rtl,
-    }))
-    this.scrollToAnchor(this.#anchor)
+    if (!this.#styleMap.has(this.#view?.document)) return
+    this.#view.render(this.#beforeRender(this.#view.updateDirection()))
+  }
+  get horizontalScroll() {
+    return this.getAttribute('flow') === 'scrolled-rtl'
   }
   get scrolled() {
-    return this.getAttribute('flow') === 'scrolled'
+    return this.horizontalScroll || this.getAttribute('flow') === 'scrolled'
   }
   get scrollProp() {
     const { scrolled } = this
@@ -995,6 +1020,10 @@ export class Paginator extends HTMLElement {
     if (this.scrolled) {
       this.#touchState = null
       this.#touchScrolled = false
+      if (this.horizontalScroll && state?.direction === 'horizontal' &&
+          !state.pinched && Math.abs(state.delta.x) > 60 &&
+          this.#turnAtEdge(Math.abs(state.startScroll), Math.sign(state.delta.x)))
+        return
       // Fire a final relocate after touch ends in scrolled mode
       this.#afterScroll('scroll')
       return
@@ -1087,8 +1116,6 @@ export class Paginator extends HTMLElement {
     if (useAnimation) {
       const distance = Math.abs(element[scrollProp] - offset)
       const duration = opts.duration ?? Math.max(200, Math.min(300, 250 * (distance / (size || 1))))
-
-      this.#justAnchored = true
 
       return animate(
         element[scrollProp],
@@ -1185,10 +1212,11 @@ export class Paginator extends HTMLElement {
     this.#doRelocate(reason)
   }
   #doRelocate(reason) {
+    if (!this.#view?.document?.body) return
     const range = this.#getVisibleRange()
     // don't set new anchor if relocation was to scroll to anchor
+    this.#anchoredOffset = reason === 'anchor' ? this.start : null
     if (reason !== 'anchor') this.#anchor = range
-    else this.#justAnchored = true
 
     const index = this.#index
     const detail = { reason, range, index }
@@ -1202,52 +1230,32 @@ export class Paginator extends HTMLElement {
     this.#pendingRelocate = null
     this.dispatchEvent(new CustomEvent('relocate', { detail }))
   }
-  #handleScrollBoundaries() {
-    // if (!this.scrolled || this.#locked) return
-    
-    // // Only trigger transitions when very close to boundaries (95% through)
-    // const threshold = Math.min(50, this.size * 0.05) // Small threshold or 5% of size
-    // const atEnd = this.viewSize - this.end <= threshold
-    // const atStart = this.start <= threshold
-    
-    // // Only auto-load if we're actually at the boundary, not just approaching
-    // if (atEnd && !this.#loadingNext) {
-    //   const nextIndex = this.#adjacentIndex(1)
-    //   if (nextIndex != null) {
-    //     this.#loadingNext = true
-    //     // Small delay to ensure scroll has finished
-    //     setTimeout(() => {
-    //       this.#goTo({
-    //         index: nextIndex,
-    //         anchor: () => 0,
-    //       }).then(() => {
-    //         this.#loadingNext = false
-    //       }).catch(() => {
-    //         this.#loadingNext = false
-    //       })
-    //     }, 200)
-    //   }
-    // }
-    
-    // if (atStart && !this.#loadingPrev) {
-    //   const prevIndex = this.#adjacentIndex(-1)
-    //   if (prevIndex != null) {
-    //     this.#loadingPrev = true
-    //     setTimeout(() => {
-    //       this.#goTo({
-    //         index: prevIndex,
-    //         anchor: () => 1,
-    //       }).then(() => {
-    //         this.#loadingPrev = false
-    //       }).catch(() => {
-    //         this.#loadingPrev = false
-    //       })
-    //     }, 200)
-    //   }
-    // }
+  // Cross a chapter only on a new outward gesture starting at the edge.
+  // Momentum from a long swipe must not skip short chapters.
+  #turnAtEdge(start, dir) {
+    if (this.#locked || this.#adjacentIndex(dir) == null) return false
+    if (dir > 0 ? this.viewSize - start - this.size > 2 : start > 1) return false
+    this.#turnPage(dir)
+    return true
+  }
+  #onWheel = event => {
+    if (!this.horizontalScroll || !this.#view || event.defaultPrevented ||
+        event.ctrlKey || event.metaKey) return
+    const { deltaMode, deltaX, deltaY } = event
+    const unit = deltaMode === 1 ? 32 : deltaMode === 2 ? this.size : 1
+    const delta = Math.abs(deltaX) > Math.abs(deltaY) ? -deltaX : deltaY
+    if (!delta) return
+    event.preventDefault()
+    const now = performance.now()
+    const newGesture = now - this.#lastWheelTime > 180
+    this.#lastWheelTime = now
+    if (this.#locked) return
+    if (newGesture && this.#turnAtEdge(this.start, Math.sign(delta))) return
+    this.#container.scrollLeft -= delta * unit
   }
   async #display(promise) {
     const { index, src, anchor, onLoad, select } = await promise
+    clearTimeout(this.#scrollEndTimer)
     this.#index = index
     if (src) {
       const view = this.#createView()
@@ -1334,17 +1342,16 @@ export class Paginator extends HTMLElement {
       if (this.sections[index]?.linear !== 'no') return index
   }
   async #turnPage(dir, distance) {
-    // if (this.#locked) return
     this.#locked = true
-    const prev = dir === -1
-    const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-    
-    if (shouldGo) await this.#goTo({
-      index: this.#adjacentIndex(dir),
-      anchor: prev ? () => 1 : () => 0,
-    })
-    if (shouldGo || !this.hasAttribute('animated')) await wait(100)
-    this.#locked = false
+    try {
+      const prev = dir === -1
+      const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
+      const index = shouldGo ? this.#adjacentIndex(dir) : null
+      if (index != null) await this.#goTo({ index, anchor: prev ? 1 : 0 })
+      if (shouldGo || !this.hasAttribute('animated')) await wait(100)
+    } finally {
+      this.#locked = false
+    }
   }
   prev(distance) {
     return this.#turnPage(-1, distance)

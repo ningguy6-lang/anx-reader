@@ -2,6 +2,7 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/widgets/bookshelf/vault_book_actions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:anx_reader/page/settings_page/sync.dart';
+import 'package:anx_reader/service/vault/cloud_store.dart';
 import 'package:anx_reader/service/vault/key.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/service/vault/transport.dart';
@@ -188,6 +189,97 @@ void main() {
   });
 
   testWidgets(
+    'cloud provider picker sends only the selected credentials and resets drafts',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 848);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      VaultAccount? received;
+      String? credential;
+      final session = VaultSession(
+        TestStore(),
+        runner: (account, token, cipher, previous, existing) async {
+          received = account;
+          credential = token;
+          throw VaultFailure('模拟中止');
+        },
+      );
+      addTearDown(session.dispose);
+      await session.initialize();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: SyncSetting(session: session)),
+        ),
+      );
+      final picker = find.byType(DropdownButton<VaultBackend>);
+      Future<void> choose(VaultBackend backend) async {
+        await tester.ensureVisible(picker);
+        await tester.pumpAndSettle();
+        await tester.tap(picker);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(backend.label).last);
+        await tester.pumpAndSettle();
+      }
+
+      Finder field(String label) => find.widgetWithText(TextField, label);
+      await tester.enterText(field('WebDAV 密码'), 'dav-token');
+      await choose(VaultBackend.s3);
+      expect(find.text('WebDAV 地址'), findsNothing);
+      expect(
+        tester.widget<TextField>(field('Secret Access Key')).controller!.text,
+        isEmpty,
+      );
+      for (final entry in {
+        '存储桶名称': 'test-bucket',
+        '区域（Region）': 'us-west-2',
+        '目录前缀（可选）': '书架',
+        'Access Key ID': 'test-key',
+        'Secret Access Key': 'test-secret',
+        'Session Token（临时凭据选填）': 'test-session',
+      }.entries) {
+        await tester.enterText(field(entry.key), entry.value);
+      }
+      for (final field in find.byType(TextFormField).evaluate().toList()) {
+        await tester.enterText(find.byWidget(field.widget), 'MySecret-123456');
+      }
+      final button = find.widgetWithText(FilledButton, '立即同步');
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(received?.backend, VaultBackend.s3);
+      expect(
+        received?.location,
+        'https://test-bucket.s3.us-west-2.amazonaws.com/书架',
+      );
+      expect(
+        credential,
+        s3Credential('test-key', 'test-secret', 'test-session'),
+      );
+      await choose(VaultBackend.compatible);
+      expect(find.text('使用路径样式'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(field('Secret Access Key')).controller!.text,
+        isEmpty,
+      );
+      await choose(VaultBackend.r2);
+      expect(find.text('Cloudflare 账户 ID'), findsOneWidget);
+      expect(find.text('区域（Region）'), findsNothing);
+      await choose(VaultBackend.b2);
+      expect(find.text('应用密钥（applicationKey）'), findsOneWidget);
+      await choose(VaultBackend.azure);
+      expect(tester.widget<TextField>(field('容器 SAS 令牌')).obscureText, isTrue);
+      expect(find.text('存储桶名称'), findsNothing);
+      await choose(VaultBackend.webdav);
+      expect(
+        tester.widget<TextField>(field('WebDAV 密码')).controller!.text,
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
     'remembered session hides password fields and the lock button removes access',
     (tester) async {
       final store = TestStore();
@@ -208,7 +300,10 @@ void main() {
           },
         );
         await seed.synchronize(
-          endpoint: (address: 'https://example.test/', user: 'reader'),
+          endpoint: const VaultAccount.webdav(
+            address: 'https://example.test/',
+            user: 'reader',
+          ),
           password: 'Vault-Password-01',
           appToken: 'app-token',
         );
@@ -224,6 +319,13 @@ void main() {
       );
       expect(find.byType(TextFormField), findsNothing);
       expect(find.text('reader'), findsOneWidget);
+      await tester.tap(find.text('更换存储或凭据'));
+      await tester.pumpAndSettle();
+      expect(find.text('云存储服务'), findsOneWidget);
+      await tester.tap(find.text('取消切换'));
+      await tester.pumpAndSettle();
+      expect(restored.unlocked, isTrue);
+      expect(find.byType(TextFormField), findsNothing);
       await tester.tap(find.text('锁定并清除本机保存的密钥'));
       await tester.pumpAndSettle();
       expect(store.data, isNull);

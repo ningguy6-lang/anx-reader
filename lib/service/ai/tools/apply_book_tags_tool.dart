@@ -1,3 +1,5 @@
+import 'package:anx_reader/service/bookshelf/shelf_commands.dart';
+import 'package:uuid/uuid.dart';
 import 'package:anx_reader/dao/tag.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/tag.dart';
@@ -22,63 +24,62 @@ final applyBookTagsToolDefinition = AiToolDefinition(
 class ApplyBookTagsTool
     extends RepositoryTool<ApplyBookTagsInput, Map<String, dynamic>> {
   ApplyBookTagsTool(this._tagRepository, this._booksRepository)
-      : super(
-          name: _applyBookTagsToolId,
-          description:
-              'Plan tag changes (create/update) and book-tag links. Returns a plan requiring user confirmation.',
-          inputJsonSchema: const {
-            'type': 'object',
-            'properties': {
-              'books': {
-                'type': 'array',
-                'items': {
-                  'type': 'object',
-                  'required': ['bookId', 'bookTitle'],
-                  'properties': {
-                    'bookId': {'type': 'integer'},
-                    'bookTitle': {'type': 'string'},
-                    'tags': {
-                      'type': 'array',
-                      'items': {'type': 'string'},
-                      'description':
-                          'Final tag names that should be attached to this book.'
-                    }
-                  }
-                }
+    : super(
+        name: _applyBookTagsToolId,
+        description: 'Plan additive tag changes and book-tag links. Replacement and same-name merges require explicit user approval. Returns a plan requiring user confirmation.',
+        inputJsonSchema: const {
+          'type': 'object',
+          'properties': {
+            'books': {
+              'type': 'array',
+              'items': {
+                'type': 'object',
+                'required': ['bookId', 'bookTitle'],
+                'properties': {
+                  'bookId': {'type': 'integer'},
+                  'bookTitle': {'type': 'string'},
+                  'tags': {
+                    'type': 'array',
+                    'items': {'type': 'string'},
+                    'description':
+                        'Final tag names that should be attached to this book.',
+                  },
+                },
               },
-              'createTags': {
-                'type': 'array',
-                'items': {
-                  'type': 'object',
-                  'required': ['name'],
-                  'properties': {
-                    'name': {'type': 'string'},
-                    'rgb': {
-                      'type': 'string',
-                      'description': 'RGB hex string, e.g. 0x33aa77',
-                    }
-                  }
-                }
+            },
+            'createTags': {
+              'type': 'array',
+              'items': {
+                'type': 'object',
+                'required': ['name'],
+                'properties': {
+                  'name': {'type': 'string'},
+                  'rgb': {
+                    'type': 'string',
+                    'description': 'RGB hex string, e.g. 0x33aa77',
+                  },
+                },
               },
-              'updateTags': {
-                'type': 'array',
-                'items': {
-                  'type': 'object',
-                  'required': ['id'],
-                  'properties': {
-                    'id': {'type': 'integer'},
-                    'name': {'type': 'string'},
-                    'rgb': {
-                      'type': 'string',
-                      'description': 'RGB hex string, e.g. 0x33aa77',
-                    }
-                  }
-                }
-              }
-            }
+            },
+            'updateTags': {
+              'type': 'array',
+              'items': {
+                'type': 'object',
+                'required': ['id'],
+                'properties': {
+                  'id': {'type': 'integer'},
+                  'name': {'type': 'string'},
+                  'rgb': {
+                    'type': 'string',
+                    'description': 'RGB hex string, e.g. 0x33aa77',
+                  },
+                },
+              },
+            },
           },
-          timeout: const Duration(seconds: 12),
-        );
+        },
+        timeout: const Duration(seconds: 12),
+      );
 
   final TagRepository _tagRepository;
   final BooksRepository _booksRepository;
@@ -89,6 +90,7 @@ class ApplyBookTagsTool
 
   @override
   Future<Map<String, dynamic>> run(ApplyBookTagsInput input) async {
+    final revision = await ShelfCommands.device.revision();
     final conflicts = <Map<String, dynamic>>[];
     final createPlans = <String, Map<String, dynamic>>{};
     final updatePlans = <Map<String, dynamic>>[];
@@ -97,9 +99,7 @@ class ApplyBookTagsTool
     final bookChanges = <Map<String, dynamic>>[];
 
     final existingTags = await _tagRepository.fetchAllTags();
-    final tagByName = {
-      for (final t in existingTags) t.name.toLowerCase(): t,
-    };
+    final tagByName = {for (final t in existingTags) t.name.toLowerCase(): t};
 
     // Plan updates with merge
     for (final update in input.updateTags.where((u) => u.isValid)) {
@@ -108,7 +108,7 @@ class ApplyBookTagsTool
         conflicts.add({
           'type': 'missing_tag',
           'id': update.id,
-          'message': 'Tag id ${update.id} not found'
+          'message': 'Tag id ${update.id} not found',
         });
         continue;
       }
@@ -132,9 +132,7 @@ class ApplyBookTagsTool
     for (final create in input.createTags.where((c) => c.isValid)) {
       createPlans[create.name.toLowerCase()] = {
         'name': create.name,
-        'rgb': rgbString(
-          parseRgb(create.rgb) ?? hashColor(create.name),
-        ),
+        'rgb': rgbString(parseRgb(create.rgb) ?? hashColor(create.name)),
       };
     }
 
@@ -146,7 +144,7 @@ class ApplyBookTagsTool
           'type': 'missing_book',
           'bookId': bookReq.bookId,
           'bookTitle': bookReq.bookTitle,
-          'message': 'Book not found or deleted'
+          'message': 'Book not found or deleted',
         });
         continue;
       }
@@ -158,17 +156,15 @@ class ApplyBookTagsTool
           .toList();
 
       final currentTags = await bookTagDao.fetchTagsForBook(found.id);
-      final currentNameSet =
-          currentTags.map((t) => t.name.toLowerCase()).toSet();
+      final currentNameSet = currentTags
+          .map((t) => t.name.toLowerCase())
+          .toSet();
 
       // ensure planned create for missing tags
       for (final name in desiredNames) {
         final key = name.toLowerCase();
         if (!tagByName.containsKey(key)) {
-          createPlans[key] = {
-            'name': name,
-            'rgb': rgbString(hashColor(name)),
-          };
+          createPlans[key] = {'name': name, 'rgb': rgbString(hashColor(name))};
         }
       }
 
@@ -176,9 +172,11 @@ class ApplyBookTagsTool
           .where((n) => !currentNameSet.contains(n.toLowerCase()))
           .toList();
       final removeNames = currentTags
-          .where((t) => !desiredNames
-              .map((n) => n.toLowerCase())
-              .contains(t.name.toLowerCase()))
+          .where(
+            (t) => !desiredNames
+                .map((n) => n.toLowerCase())
+                .contains(t.name.toLowerCase()),
+          )
           .map((t) => t.name)
           .toList();
 
@@ -190,7 +188,8 @@ class ApplyBookTagsTool
               (n) => {
                 'name': n,
                 'rgb': rgbString(
-                    tagByName[n.toLowerCase()]?.color ?? hashColor(n)),
+                  tagByName[n.toLowerCase()]?.color ?? hashColor(n),
+                ),
               },
             )
             .toList(),
@@ -199,12 +198,15 @@ class ApplyBookTagsTool
       bookChanges.add({
         'bookId': found.id,
         'add': addNames,
-        'remove': removeNames,
+        'remove': const <String>[],
+        'removeIfReplaced': removeNames,
       });
     }
 
     return {
       'requiresConfirmation': true,
+      'commandId': const Uuid().v4(),
+      'revision': revision,
       'plan': {
         'books': booksOutput,
         'createTags': createPlans.values.toList(),

@@ -174,6 +174,35 @@ void main() {
     expect((await b.row())['title'], 'New title');
   });
 
+  test('approved preview syncs alone from a cloud-only book', () async {
+    await a.sync();
+    await b.sync();
+    remote.clearLog();
+    final row = await b.row();
+    final preview = await PreparedCover.fromBytes(_png(59));
+    await preview.apply(
+      b.db,
+      b.covers,
+      bookId: row['id'] as int,
+      filePath: row['file_path'] as String,
+      previous: row['cover_path'] as String,
+    );
+    await b.sync();
+    final object = remote.writes.single;
+    expect(remote.files[object]!.bytes, isNot(containsAllInOrder(preview.png)));
+    expect(await (await b.original()).exists(), isFalse);
+    remote.clearLog();
+    await a.sync();
+    expect(await (await a.cover()).readAsBytes(), preview.png);
+    expect(await (await a.original()).readAsString(), 'book contents');
+    expect(remote.reads, [object]);
+    expect(remote.writes, isEmpty);
+    remote.clearLog();
+    await b.sync();
+    expect(remote.writes, isEmpty);
+    expect(remote.reads, isEmpty);
+  });
+
   test('a missing or modified cover cannot replace a valid image or block the shelf', () async {
     await a.sync();
     final name = remote.writes.singleWhere(

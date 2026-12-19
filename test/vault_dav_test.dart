@@ -13,6 +13,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:anx_reader/service/vault/transport.dart';
 
+import 'support/vault_tls.dart';
+
 // Optional live HTTP test, bound only to loopback. No static private keys.
 void main() {
   test(
@@ -20,77 +22,7 @@ void main() {
     () async {
       final temp = await Directory.systemTemp.createTemp('anx-https-');
       addTearDown(() => temp.delete(recursive: true));
-      final cert = '${temp.path}/cert.pem', key = '${temp.path}/key.pem';
-      Future<void> openssl(List<String> args) async {
-        final proc = await Process.run(
-          'openssl',
-          args,
-          workingDirectory: temp.path,
-        );
-        expect(proc.exitCode, 0, reason: proc.stderr.toString());
-      }
-
-      await openssl([
-        'req',
-        '-x509',
-        '-newkey',
-        'rsa:2048',
-        '-nodes',
-        '-days',
-        '1',
-        '-subj',
-        '/CN=Anx test root',
-        '-addext',
-        'basicConstraints=critical,CA:TRUE',
-        '-addext',
-        'keyUsage=critical,keyCertSign,cRLSign',
-        '-keyout',
-        'ca.key',
-        '-out',
-        'ca.pem',
-      ]);
-      await openssl([
-        'req',
-        '-new',
-        '-newkey',
-        'rsa:2048',
-        '-nodes',
-        '-subj',
-        '/CN=localhost',
-        '-keyout',
-        key,
-        '-out',
-        'server.csr',
-      ]);
-      await File('${temp.path}/ext').writeAsString(
-        'basicConstraints=CA:FALSE\nsubjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n',
-      );
-      await openssl([
-        'x509',
-        '-req',
-        '-days',
-        '1',
-        '-in',
-        'server.csr',
-        '-CA',
-        'ca.pem',
-        '-CAkey',
-        'ca.key',
-        '-CAcreateserial',
-        '-extfile',
-        'ext',
-        '-out',
-        cert,
-      ]);
-      final ctx = SecurityContext()
-        ..useCertificateChain(cert)
-        ..usePrivateKey(key);
-      final server = await HttpServer.bindSecure(
-        InternetAddress.loopbackIPv4,
-        0,
-        ctx,
-      );
-      addTearDown(() => server.close(force: true));
+      final (server, trusted) = await vaultTls(temp);
       final files = <String, Blob>{};
       bool ignored = false;
       final reads = <String?>[], writes = <String>[];
@@ -209,13 +141,7 @@ void main() {
       final untrusted = DavStore(url, 'test', 'local');
       addTearDown(untrusted.close);
       await expectLater(untrusted.probe(), throwsA(isA<HandshakeException>()));
-      final dav = DavStore(
-        url,
-        'test',
-        'local',
-        context: SecurityContext()
-          ..setTrustedCertificates('${temp.path}/ca.pem'),
-      );
+      final dav = DavStore(url, 'test', 'local', context: trusted);
       addTearDown(dav.close);
       expect(await dav.probe(), true);
       expect(files, isEmpty);

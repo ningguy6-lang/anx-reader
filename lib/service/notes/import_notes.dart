@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/dao/book_note.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/book_note.dart';
@@ -102,28 +103,16 @@ Future<int?> importNotesJsonForBook(BuildContext context, Book book) async {
     if (proceed != true) return null;
   }
 
-  final imported = await applyNotesJsonImport(book, payload.notes);
-  AnxToast.show(l10n.notesJsonImportSuccess(imported));
-  return imported;
+  try {
+    final imported = await applyNotesJsonImport(book, payload.notes);
+    if (imported > 0) VaultSession.device.schedule();
+    AnxToast.show(l10n.notesJsonImportSuccess(imported));
+    return imported;
+  } catch (_) {
+    AnxToast.show(l10n.notesJsonImportFailed);
+    return null;
+  }
 }
 
-/// Import notes into [book], deduping via [BookNoteDao.save] (cfi + bookId).
-Future<int> applyNotesJsonImport(Book book, List<BookNote> notes) async {
-  var count = 0;
-  for (final note in notes) {
-    final toSave = BookNote(
-      bookId: book.id,
-      content: note.content,
-      cfi: note.cfi,
-      chapter: note.chapter,
-      type: note.type,
-      color: note.color,
-      readerNote: note.readerNote,
-      createTime: note.createTime ?? DateTime.now(),
-      updateTime: note.updateTime,
-    );
-    await bookNoteDao.save(toSave);
-    count++;
-  }
-  return count;
-}
+Future<int> applyNotesJsonImport(Book book, List<BookNote> notes) =>
+    bookNoteDao.importNew(book.id, notes);

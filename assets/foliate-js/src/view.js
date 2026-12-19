@@ -2,7 +2,7 @@ import * as CFI from './epubcfi.js'
 import { TOCProgress, SectionProgress } from './progress.js'
 import { Overlayer } from './overlayer.js'
 import { textWalker } from './text-walker.js'
-const { TTS } = await import('./tts.js')
+import { TTS } from './tts.js'
 
 const SEARCH_PREFIX = 'foliate-search:'
 
@@ -76,8 +76,8 @@ export class View extends HTMLElement {
   #lastCfi = null
   constructor() {
     super()
-    this.history.addEventListener('popstate', ({ detail }) => {
-      const resolved = this.resolveNavigation(detail.state)
+    this.history.addEventListener('popstate', async ({ detail }) => {
+      const resolved = await this.resolveNavigation(detail.state)
       this.renderer.goTo(resolved)
     })
   }
@@ -111,6 +111,11 @@ export class View extends HTMLElement {
     this.renderer.setAttribute('exportparts', 'head,foot,filter')
     this.renderer.addEventListener('load', e => this.#onLoad(e.detail))
     this.renderer.addEventListener('relocate', e => this.#onRelocate(e.detail))
+    // One listener for the margins, independent of the number of loaded frames.
+    this.renderer.addEventListener('click', e => {
+      if (e.button !== 0) return
+      this.#emit('click-view', { x: e.clientX, y: e.clientY })
+    })
     this.renderer.addEventListener('create-overlayer', e =>
       e.detail.attach(this.#createOverlayer(e.detail)))
     this.renderer.open(book)
@@ -121,8 +126,8 @@ export class View extends HTMLElement {
       const activeClass = book.media.activeClass
       this.mediaOverlay = book.getMediaOverlay()
       let lastActive
-      this.mediaOverlay.addEventListener('highlight', e => {
-        const resolved = this.resolveNavigation(e.detail.text)
+      this.mediaOverlay.addEventListener('highlight', async e => {
+        const resolved = await this.resolveNavigation(e.detail.text)
         this.renderer.goTo(resolved)
           .then(() => {
             const { doc } = this.renderer.getContents()
@@ -156,7 +161,7 @@ export class View extends HTMLElement {
       ?.href ?? this.book.sections.findIndex(s => s.linear !== 'no'))
   }
   async init({ lastLocation, showTextStart }) {
-    const resolved = lastLocation ? this.resolveNavigation(lastLocation) : null
+    const resolved = lastLocation ? await this.resolveNavigation(lastLocation) : null
     if (resolved) {
       await this.renderer.goTo(resolved)
       this.history.pushState(lastLocation)
@@ -176,11 +181,19 @@ export class View extends HTMLElement {
     const tocItem = this.#tocProgress?.getProgress(index, range)
     const pageItem = this.#pageProgress?.getProgress(index, range)
     const cfi = this.getCFI(index, range)
-    const totalPages = this.renderer.pages ? this.renderer.pages - 2 : progress.section.total
-    const currentPage = this.renderer.page ?? progress.section.current
-    const chapterLocation = {
-      current: currentPage,
-      total: totalPages
+    const { renderer } = this
+    let chapterLocation
+    if (renderer.scrolled && renderer.size > 0) {
+      // Continuous chapters have no blank columns at either end.
+      const total = Math.max(1, Math.ceil(renderer.viewSize / renderer.size))
+      const current = renderer.end >= renderer.viewSize - 1 ? total
+        : 1 + Math.floor(renderer.start / renderer.size)
+      chapterLocation = { current, total }
+    } else {
+      chapterLocation = {
+        current: renderer.page ?? progress.section.current,
+        total: renderer.pages ? renderer.pages - 2 : progress.section.total,
+      }
     }
 
     this.lastLocation = { ...progress, tocItem, pageItem, cfi, range, chapterLocation }
@@ -317,39 +330,13 @@ export class View extends HTMLElement {
       if (doc.getSelection().type === "Range")
         return
 
-      const position = doc.position
-      const scale = doc.scale
-      let { clientX, clientY } = e
-      
-      // if the position is not null, it is fixed layout
-      if (position) {
-        clientX *= scale
-        clientY *= scale
-
-        const docWidth = doc.documentElement.getBoundingClientRect().width * scale
-        if (position === 'right' && docWidth * 2.2 < window.innerWidth) {
-          clientX += window.innerWidth * 0.5
-        }
-        this.#emit('click-view', { x: clientX, y: clientY })
-        return
-      }
-      
-      const iframe = doc.defaultView?.frameElement
-      if (iframe) {
-        const rect = iframe.getBoundingClientRect()
-        clientX += rect.left
-        clientY += rect.top
-      }
-
-      this.#emit('click-view', { x: clientX, y: clientY })
-    })
-    this.renderer.addEventListener('click', e => {
-      if (typeof e.button === 'number' && e.button !== 0) return
-      const { clientX, clientY } = e
-      while (clientX > window.innerWidth) {
-        clientX -= window.innerWidth
-      }
-      this.#emit('click-view', { x: clientX, y: clientY })
+      // Scrolled or zoomed pages can start anywhere in the viewport.
+      const rect = doc.defaultView?.frameElement?.getBoundingClientRect()
+      const scale = doc.scale ?? 1
+      this.#emit('click-view', {
+        x: (rect?.left ?? 0) + e.clientX * scale,
+        y: (rect?.top ?? 0) + e.clientY * scale,
+      })
     })
   }
   async addAnnotation(annotation, remove) {
@@ -447,8 +434,8 @@ export class View extends HTMLElement {
     }
   }
   async goTo(target) {
-    const resolved = this.resolveNavigation(target)
     try {
+      const resolved = await this.resolveNavigation(target)
       await this.renderer.goTo(resolved)
       this.history.pushState(target)
       return resolved
@@ -494,6 +481,7 @@ export class View extends HTMLElement {
   async getTOCItemOf(target) {
     try {
       const { index, anchor } = await this.resolveNavigation(target)
+      if (typeof anchor !== 'function') return this.#tocProgress?.getProgress(index)
       const doc = await this.book.sections[index].createDocument()
       const frag = anchor(doc)
       const isRange = frag instanceof Range
@@ -517,58 +505,57 @@ export class View extends HTMLElement {
   goRight() {
     return this.book.dir === 'rtl' ? this.prev() : this.next()
   }
-  async * #searchSection(matcher, query, index) {
-    const doc = await this.book.sections[index].createDocument()
-    for (const { range, excerpt } of matcher(doc, query))
-      yield { cfi: this.getCFI(index, range), excerpt }
-  }
-  async * #searchBook(matcher, query) {
-    const { sections } = this.book
-    for (const [index, { createDocument }] of sections.entries()) {
-      if (!createDocument) continue
-      const doc = await createDocument()
-      const subitems = Array.from(matcher(doc, query), ({ range, excerpt }) =>
-        ({ cfi: this.getCFI(index, range), excerpt }))
-      const progress = (index + 1) / sections.length
-      yield { progress }
-      if (subitems.length) yield { index, subitems }
-    }
-  }
   async * search(opts) {
-    console.log('search', opts)
-    this.clearSearch()
     const { searchMatcher } = await import('./search.js')
-    const { query, index } = opts
-    const matcher = searchMatcher(textWalker,
-      { defaultLocale: this.language, ...opts })
-    const iter = index != null
-      ? this.#searchSection(matcher, query, index)
-      : this.#searchBook(matcher, query)
-
-    const list = []
-    this.#searchResults.set(index, list)
-
-    for await (const result of iter) {
-      if (result.subitems) {
-        const list = result.subitems
-          .map(({ cfi }) => ({ value: SEARCH_PREFIX + cfi }))
-        this.#searchResults.set(result.index, list)
-        for (const item of list) this.addAnnotation(item)
-        yield {
-          label: this.#tocProgress.getProgress(result.index)?.label ?? '',
-          subitems: result.subitems,
-        }
+    const { query, index, visible = true, active = () => true,
+      maxResults = Infinity, maxSnippets = Infinity } = opts
+    const matcher = searchMatcher(textWalker, { defaultLocale: this.language, ...opts })
+    const sections = this.book.sections
+    const total = index == null ? sections.length : 1
+    const coverage = { total, visited: 0, text: 0, empty: [], failed: [], hits: 0, truncated: false }
+    let groups = 0
+    for (let n = 0; n < total; n++) {
+      if (!active()) return
+      const i = index ?? n
+      const subitems = []
+      let label
+      try {
+        const doc = await sections[i].createDocument()
+        if (!active()) return
+        if (doc.body?.textContent?.trim()) {
+          for (const { range, excerpt } of matcher(doc, query)) {
+            if (groups >= maxResults || subitems.length >= maxSnippets) {
+              coverage.truncated = true
+              break
+            }
+            label ??= this.#tocProgress?.getProgress(i, range)?.label ?? ''
+            subitems.push({ cfi: this.getCFI(i, range), excerpt })
+          }
+          coverage.text++
+        } else coverage.empty.push(i + 1)
+      } catch {
+        coverage.failed.push(i + 1)
       }
-      else {
-        if (result.cfi) {
-          const item = { value: SEARCH_PREFIX + result.cfi }
-          list.push(item)
-          this.addAnnotation(item)
+      if (!active()) return
+      if (subitems.length) {
+        groups++
+        coverage.hits += subitems.length
+        if (visible) {
+          const list = subitems.map(({ cfi }) => ({ value: SEARCH_PREFIX + cfi }))
+          this.#searchResults.set(i, list)
+          for (const item of list) {
+            if (!active()) return
+            await this.addAnnotation(item)
+          }
         }
-        yield result
+        yield { label: label || `#${i + 1}`, index: i, cfi: subitems[0].cfi, subitems }
       }
+      coverage.visited++
+      yield { progress: coverage.visited / total }
+      // Give the host a chance to poll or cancel even when every page is cached.
+      if (n % 8 === 7) await new Promise(resolve => setTimeout(resolve, 0))
     }
-    yield 'done'
+    yield { coverage }
   }
   clearSearch() {
     for (const list of this.#searchResults.values())

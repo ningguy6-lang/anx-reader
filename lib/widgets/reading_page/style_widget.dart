@@ -1,16 +1,8 @@
-import 'dart:io';
-
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book_style.dart';
-import 'package:anx_reader/models/font_model.dart';
-import 'package:anx_reader/page/reading_page.dart';
-import 'package:anx_reader/page/settings_page/subpage/fonts.dart';
-import 'package:anx_reader/service/book_player/book_player_server.dart';
-import 'package:anx_reader/service/font.dart';
-import 'package:anx_reader/utils/env_var.dart';
-import 'package:anx_reader/utils/font_parser.dart';
-import 'package:anx_reader/utils/get_path/get_base_path.dart';
+import 'package:anx_reader/page/settings_page/subpage/font_manager.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart';
 import 'package:anx_reader/widgets/reading_page/widget_title.dart';
@@ -25,7 +17,11 @@ import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 enum PageTurn {
   noAnimation,
   slide,
-  scroll;
+  scroll,
+  horizontalScroll;
+
+  bool get isScrolling => this == scroll || this == horizontalScroll;
+  bool get isRightToLeft => this == horizontalScroll;
 
   String getLabel(BuildContext context) {
     switch (this) {
@@ -35,6 +31,8 @@ enum PageTurn {
         return L10n.of(context).slide;
       case PageTurn.scroll:
         return L10n.of(context).scroll;
+      case PageTurn.horizontalScroll:
+        return L10n.of(context).horizontalScroll;
     }
   }
 }
@@ -46,8 +44,10 @@ class StyleWidget extends StatefulWidget {
     required this.epubPlayerKey,
     required this.setCurrentPage,
     required this.hideAppBarAndBottomBar,
+    this.showTitle = true,
   });
 
+  final bool showTitle;
   final List<ReadTheme> themes;
   final GlobalKey<EpubPlayerState> epubPlayerKey;
   final Function setCurrentPage;
@@ -67,7 +67,11 @@ class StyleWidgetState extends State<StyleWidget> {
       padding: const EdgeInsets.symmetric(horizontal: 16.0),
       child: Column(
         children: [
-          widgetTitle(L10n.of(context).readingPageStyle, ReadingSettings.theme),
+          if (widget.showTitle)
+            widgetTitle(
+              L10n.of(context).readingPageStyle,
+              ReadingSettings.theme,
+            ),
           ListenableBuilder(
             listenable: Prefs(),
             builder: (context, _) {
@@ -76,11 +80,21 @@ class StyleWidgetState extends State<StyleWidget> {
             },
           ),
           const SizedBox(height: 10),
-          fontAndPageTurn(),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).pageTurningStyle,
+            fontAndPageTurn(),
+          ),
           const Divider(),
           Row(
             children: [
-              Expanded(child: themeSelector()),
+              Expanded(
+                child: SettingFocus.mark(
+                  context,
+                  L10n.of(context).settingsAppearanceTheme,
+                  themeSelector(),
+                ),
+              ),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -91,7 +105,7 @@ class StyleWidgetState extends State<StyleWidget> {
                 icon: const Icon(Icons.arrow_forward_ios),
                 iconAlignment: IconAlignment.end,
                 label: Text(L10n.of(context).readingPageStyleBackground),
-              )
+              ),
             ],
           ),
         ],
@@ -99,134 +113,87 @@ class StyleWidgetState extends State<StyleWidget> {
     );
   }
 
-  List<FontModel> fonts() {
-    Directory fontDir = getFontDir();
-    List<FontModel> fontList = [
-      if (EnvVar.enableOnlineFonts)
-        FontModel(
-          label: L10n.of(context).downloadFonts,
-          name: 'download',
-          path: 'download',
-        ),
-      FontModel(
-        label: L10n.of(context).addNewFont,
-        name: 'newFont',
-        path: 'newFount',
-      ),
-      FontModel(
-        label: L10n.of(context).followBook,
-        name: 'book',
-        path: 'book',
-      ),
-      FontModel(
-        label: L10n.of(context).systemFont,
-        name: 'system',
-        path: 'system',
-      ),
-    ];
-    // fontDir.listSync().forEach((element) {
-    //   if (element is File) {
-    //     fontList.add(FontModel(
-    //       label: getFontNameFromFile(element),
-    //       name: 'customFont' + ,
-    //       path:
-    //           'http://127.0.0.1:${Server().port}/fonts/${element.path.split('/').last}',
-    //     ));
-    //   }
-    // });
-    // name = 'customFont' + index
-    for (int i = 0; i < fontDir.listSync().length; i++) {
-      File element = fontDir.listSync()[i] as File;
-      fontList.add(FontModel(
-        label: getFontNameFromFile(element),
-        name: 'customFont$i',
-        path:
-            'http://127.0.0.1:${Server().port}/fonts/${element.path.split(Platform.pathSeparator).last}',
-      ));
-    }
-
-    return fontList;
-  }
-
   Widget fontAndPageTurn() {
-    FontModel? font = fonts().firstWhere(
-        (element) => element.path == Prefs().font.path,
-        orElse: () => FontModel(
-            label: L10n.of(context).followBook, name: 'book', path: 'book'));
-
-    Widget? leadingIcon(String name) {
-      if (name == 'download') {
-        return const Icon(Icons.download);
-      } else if (name == 'newFont') {
-        return const Icon(Icons.add);
-      }
-      return null;
-    }
-
-    return Row(children: [
-      Expanded(
-        child: DropdownMenu<PageTurn>(
-          label: Text(L10n.of(context).readingPagePageTurningMethod),
-          initialSelection: Prefs().pageTurnStyle,
-          expandedInsets: const EdgeInsets.only(right: 5),
-          inputDecorationTheme: InputDecorationTheme(
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(50),
+    return Row(
+      children: [
+        Expanded(
+          child: DropdownMenu<PageTurn>(
+            label: Text(L10n.of(context).readingPagePageTurningMethod),
+            initialSelection: Prefs().pageTurnStyle,
+            expandedInsets: const EdgeInsets.only(right: 5),
+            inputDecorationTheme: InputDecorationTheme(
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(50),
+              ),
             ),
-          ),
-          onSelected: (PageTurn? value) {
-            if (value != null) {
-              Prefs().pageTurnStyle = value;
-              epubPlayerKey.currentState!.changePageTurnStyle(value);
-            }
-          },
-          dropdownMenuEntries: PageTurn.values
-              .map((e) => DropdownMenuEntry(
+            onSelected: (PageTurn? value) {
+              if (value != null) {
+                Prefs().pageTurnStyle = value;
+                widget.epubPlayerKey.currentState?.changePageTurnStyle(value);
+              }
+            },
+            dropdownMenuEntries: PageTurn.values
+                .map(
+                  (e) => DropdownMenuEntry(
                     value: e,
                     label: e.getLabel(context),
-                  ))
-              .toList(),
-        ),
-      ),
-      Expanded(
-        child: DropdownMenu<FontModel>(
-          label: Text(L10n.of(context).font),
-          expandedInsets: const EdgeInsets.only(left: 5),
-          initialSelection: font,
-          inputDecorationTheme: InputDecorationTheme(
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(50),
-            ),
+                    trailingIcon: e.isRightToLeft
+                        ? const Icon(Icons.west, size: 18)
+                        : null,
+                  ),
+                )
+                .toList(),
           ),
-          onSelected: (FontModel? font) async {
-            if (font == null) return;
-            if (font.name == 'newFont') {
-              widget.hideAppBarAndBottomBar(false);
-              await importFont();
-              return;
-            } else if (font.name == 'download') {
-              widget.hideAppBarAndBottomBar(false);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                    builder: (context) => const FontsSettingPage()),
-              );
-              return;
-            } else {
-              epubPlayerKey.currentState!.changeFont(font);
-              Prefs().font = font;
-            }
-          },
-          dropdownMenuEntries: fonts()
-              .map((font) => DropdownMenuEntry(
-                    value: font,
-                    label: font.label,
-                    leadingIcon: leadingIcon(font.name),
-                  ))
-              .toList(),
         ),
-      ),
-    ]);
+        const SizedBox(width: 5),
+        Expanded(
+          child: ListenableBuilder(
+            listenable: Prefs().readingFontRevision,
+            builder: (context, _) {
+              final book = widget.epubPlayerKey.currentState?.widget.book;
+              final face = Prefs().readingFontFor(book?.id);
+              return OutlinedButton(
+                key: const ValueKey('reading-font-manager'),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => FontManagerPage(book: book),
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 54),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.text_fields, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '字体管理',
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                          Text(
+                            face.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right, size: 18),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
   }
 
   Padding sliders() {
@@ -234,8 +201,16 @@ class StyleWidgetState extends State<StyleWidget> {
       padding: const EdgeInsets.all(3.0),
       child: Column(
         children: [
-          fontSizeSlider(),
-          lineHeightAndParagraphSpacingSlider(),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageFontSize,
+            fontSizeSlider(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).readingPageLineSpacing,
+            lineHeightAndParagraphSpacingSlider(),
+          ),
         ],
       ),
     );
@@ -251,22 +226,22 @@ class StyleWidgetState extends State<StyleWidget> {
         ),
         Expanded(
           child: Slider(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              value: bookStyle.lineHeight,
-              onChanged: enabled
-                  ? (double value) {
-                      setState(() {
-                        bookStyle.lineHeight = value;
-                        widget.epubPlayerKey.currentState!
-                            .changeStyle(bookStyle);
-                        Prefs().saveBookStyleToPrefs(bookStyle);
-                      });
-                    }
-                  : null,
-              min: 0,
-              max: 3,
-              divisions: 10,
-              label: (bookStyle.lineHeight / 3 * 10).round().toString()),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            value: bookStyle.lineHeight,
+            onChanged: enabled
+                ? (double value) {
+                    setState(() {
+                      bookStyle.lineHeight = value;
+                      widget.epubPlayerKey.currentState?.changeStyle(bookStyle);
+                      Prefs().saveBookStyleToPrefs(bookStyle);
+                    });
+                  }
+                : null,
+            min: 0,
+            max: 3,
+            divisions: 10,
+            label: (bookStyle.lineHeight / 3 * 10).round().toString(),
+          ),
         ),
         IconAndText(
           icon: const Icon(Icons.height),
@@ -280,7 +255,7 @@ class StyleWidgetState extends State<StyleWidget> {
                 ? (double value) {
                     setState(() {
                       bookStyle.paragraphSpacing = value;
-                      widget.epubPlayerKey.currentState!.changeStyle(bookStyle);
+                      widget.epubPlayerKey.currentState?.changeStyle(bookStyle);
                       Prefs().saveBookStyleToPrefs(bookStyle);
                     });
                   }
@@ -310,7 +285,7 @@ class StyleWidgetState extends State<StyleWidget> {
                 ? (double value) {
                     setState(() {
                       bookStyle.fontSize = value;
-                      widget.epubPlayerKey.currentState!.changeStyle(bookStyle);
+                      widget.epubPlayerKey.currentState?.changeStyle(bookStyle);
                       Prefs().saveBookStyleToPrefs(bookStyle);
                     });
                   }
@@ -340,34 +315,40 @@ class StyleWidgetState extends State<StyleWidget> {
             return Padding(
               padding: padding,
               child: Container(
-                  padding: padding,
-                  width: size,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(50),
-                    border: Border.all(
-                      color: Colors.black45,
-                      width: 1,
-                    ),
-                  ),
-                  child: InkWell(
-                    onTap: () async {
-                      int currId = await themeDao.insertTheme(ReadTheme(
+                padding: padding,
+                width: size,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(50),
+                  border: Border.all(color: Colors.black45, width: 1),
+                ),
+                child: InkWell(
+                  onTap: () async {
+                    int currId = await themeDao.insertTheme(
+                      ReadTheme(
+                        backgroundColor: 'ff121212',
+                        textColor: 'ffcccccc',
+                        backgroundImagePath: '',
+                      ),
+                    );
+                    widget.setCurrentPage(
+                      ThemeChangeWidget(
+                        readTheme: ReadTheme(
+                          id: currId,
                           backgroundColor: 'ff121212',
                           textColor: 'ffcccccc',
-                          backgroundImagePath: ''));
-                      widget.setCurrentPage(ThemeChangeWidget(
-                        readTheme: ReadTheme(
-                            id: currId,
-                            backgroundColor: 'ff121212',
-                            textColor: 'ffcccccc',
-                            backgroundImagePath: ''),
+                          backgroundImagePath: '',
+                        ),
                         setCurrentPage: widget.setCurrentPage,
-                      ));
-                    },
-                    child: Icon(Icons.add,
-                        size: size / 2,
-                        color: Color(int.parse('0x${'ffcccccc'}'))),
-                  )),
+                      ),
+                    );
+                  },
+                  child: Icon(
+                    Icons.add,
+                    size: size / 2,
+                    color: Color(int.parse('0x${'ffcccccc'}')),
+                  ),
+                ),
+              ),
             );
           }
           // theme list
@@ -377,7 +358,8 @@ class StyleWidgetState extends State<StyleWidget> {
               padding: padding,
               decoration: BoxDecoration(
                 color: Color(
-                    int.parse('0x${widget.themes[index].backgroundColor}')),
+                  int.parse('0x${widget.themes[index].backgroundColor}'),
+                ),
                 borderRadius: BorderRadius.circular(50),
                 border: Border.all(
                   color: index + 1 == currentThemeId
@@ -391,26 +373,31 @@ class StyleWidgetState extends State<StyleWidget> {
               child: InkWell(
                 onTap: () {
                   Prefs().saveReadThemeToPrefs(widget.themes[index]);
-                  widget.epubPlayerKey.currentState!
-                      .changeTheme(widget.themes[index]);
+                  widget.epubPlayerKey.currentState?.changeTheme(
+                    widget.themes[index],
+                  );
                   setState(() {
                     currentThemeId = widget.themes[index].id;
                   });
                 },
                 onSecondaryTap: () {
                   setState(() {
-                    widget.setCurrentPage(ThemeChangeWidget(
-                      readTheme: widget.themes[index],
-                      setCurrentPage: widget.setCurrentPage,
-                    ));
+                    widget.setCurrentPage(
+                      ThemeChangeWidget(
+                        readTheme: widget.themes[index],
+                        setCurrentPage: widget.setCurrentPage,
+                      ),
+                    );
                   });
                 },
                 onLongPress: () {
                   setState(() {
-                    widget.setCurrentPage(ThemeChangeWidget(
-                      readTheme: widget.themes[index],
-                      setCurrentPage: widget.setCurrentPage,
-                    ));
+                    widget.setCurrentPage(
+                      ThemeChangeWidget(
+                        readTheme: widget.themes[index],
+                        setCurrentPage: widget.setCurrentPage,
+                      ),
+                    );
                   });
                 },
                 child: Center(
@@ -418,7 +405,8 @@ class StyleWidgetState extends State<StyleWidget> {
                     "A",
                     style: TextStyle(
                       color: Color(
-                          int.parse('0x${widget.themes[index].textColor}')),
+                        int.parse('0x${widget.themes[index].textColor}'),
+                      ),
                       fontSize: size / 3,
                       fontWeight: FontWeight.bold,
                     ),
@@ -458,26 +446,31 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
 
   @override
   Widget build(BuildContext context) {
-    return Row(children: [
-      IconButton(
-        onPressed: () async {
-          String? pickingColor =
-              await showColorPickerDialog(readTheme.backgroundColor);
-          if (pickingColor != '') {
-            setState(() {
-              readTheme.backgroundColor = pickingColor!;
-            });
-            themeDao.updateTheme(readTheme);
-          }
-        },
-        icon: Icon(Icons.circle,
-            size: 80,
-            color: Color(int.parse('0x${readTheme.backgroundColor}'))),
-      ),
-      IconButton(
+    return Row(
+      children: [
+        IconButton(
           onPressed: () async {
-            String? pickingColor =
-                await showColorPickerDialog(readTheme.textColor);
+            String? pickingColor = await showColorPickerDialog(
+              readTheme.backgroundColor,
+            );
+            if (pickingColor != '') {
+              setState(() {
+                readTheme.backgroundColor = pickingColor!;
+              });
+              themeDao.updateTheme(readTheme);
+            }
+          },
+          icon: Icon(
+            Icons.circle,
+            size: 80,
+            color: Color(int.parse('0x${readTheme.backgroundColor}')),
+          ),
+        ),
+        IconButton(
+          onPressed: () async {
+            String? pickingColor = await showColorPickerDialog(
+              readTheme.textColor,
+            );
             if (pickingColor != '') {
               setState(() {
                 readTheme.textColor = pickingColor!;
@@ -485,23 +478,23 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
               themeDao.updateTheme(readTheme);
             }
           },
-          icon: Icon(Icons.text_fields,
-              size: 60, color: Color(int.parse('0x${readTheme.textColor}')))),
-      const Expanded(
-        child: SizedBox(),
-      ),
-      IconButton(
-        onPressed: () {
-          themeDao.deleteTheme(readTheme.id!);
-          widget.setCurrentPage(const SizedBox(height: 1));
-          // setState(() {});
-        },
-        icon: const Icon(
-          Icons.delete,
-          size: 40,
+          icon: Icon(
+            Icons.text_fields,
+            size: 60,
+            color: Color(int.parse('0x${readTheme.textColor}')),
+          ),
         ),
-      ),
-    ]);
+        const Expanded(child: SizedBox()),
+        IconButton(
+          onPressed: () {
+            themeDao.deleteTheme(readTheme.id!);
+            widget.setCurrentPage(const SizedBox(height: 1));
+            // setState(() {});
+          },
+          icon: const Icon(Icons.delete, size: 40),
+        ),
+      ],
+    );
   }
 
   Future<String?> showColorPickerDialog(String currColor) async {

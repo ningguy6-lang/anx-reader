@@ -581,7 +581,9 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 1));
       await failed;
-      expect(ref.read(aiChatProvider).requireValue, hasLength(2));
+      // Changing the search scope started an isolated conversation.
+      expect(ref.read(aiChatProvider).requireValue, isEmpty);
+      expect(ref.read(aiHistoryProvider).requireValue.single.id, saved.id);
       expect(sent, hasLength(2));
       await tester.pumpWidget(
         localize(WebAnswerView((saved.messages.last as WebChatMessage).answer)),

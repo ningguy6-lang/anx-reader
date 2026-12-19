@@ -1,7 +1,9 @@
+import 'package:anx_reader/service/reading/reading_session.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-typedef CurrentChapterContentFetcher = Future<String> Function(
-    {int? maxCharacters});
+typedef CurrentChapterContentFetcher = Future<String> Function({
+  int? maxCharacters,
+});
 typedef ChapterContentByHrefFetcher = Future<String> Function(
   String href, {
   int? maxCharacters,
@@ -9,10 +11,12 @@ typedef ChapterContentByHrefFetcher = Future<String> Function(
 
 class ChapterContentHandlers {
   const ChapterContentHandlers({
+    this.source,
     required this.fetchCurrentChapter,
     required this.fetchChapterByHref,
   });
 
+  final SourceReader? source;
   final CurrentChapterContentFetcher fetchCurrentChapter;
   final ChapterContentByHrefFetcher fetchChapterByHref;
 }
@@ -24,4 +28,6 @@ class ChapterContentBridge extends Notifier<ChapterContentHandlers?> {
 }
 
 final chapterContentBridgeProvider =
-    NotifierProvider<ChapterContentBridge, ChapterContentHandlers?>(ChapterContentBridge.new);
+    NotifierProvider<ChapterContentBridge, ChapterContentHandlers?>(
+      ChapterContentBridge.new,
+    );

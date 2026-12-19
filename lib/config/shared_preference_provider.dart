@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:core';
 
 import 'package:anx_reader/enums/ai_prompts.dart';
+import 'package:anx_reader/models/ai_provider.dart' show isCustomAiProfile;
 import 'package:anx_reader/enums/bgimg_alignment.dart';
 import 'package:anx_reader/enums/bgimg_type.dart';
 import 'package:anx_reader/enums/convert_chinese_mode.dart';
@@ -21,7 +22,6 @@ import 'package:anx_reader/enums/search_display_mode.dart';
 import 'package:anx_reader/service/search/search_engine.dart';
 import 'package:anx_reader/enums/bgimg_fit.dart';
 import 'package:anx_reader/enums/code_highlight_theme.dart';
-import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter/material.dart';
@@ -30,6 +30,7 @@ import 'package:anx_reader/models/book_style.dart';
 import 'package:anx_reader/models/chapter_split_presets.dart';
 import 'package:anx_reader/models/chapter_split_rule.dart';
 import 'package:anx_reader/models/font_model.dart';
+import 'package:anx_reader/service/font.dart';
 import 'package:anx_reader/models/book_notes_state.dart';
 import 'package:anx_reader/models/read_theme.dart';
 import 'package:anx_reader/models/reading_info.dart';
@@ -52,7 +53,9 @@ const int prefsBackupSchemaVersion = 1;
 const String _prefsBackupEntryTypeKey = 'type';
 const String _prefsBackupEntryValueKey = 'value';
 
+const _analysisReminderKey = 'readingAnalysisApprovedScope';
 const Set<String> _prefsImportSkipKeys = {
+  _analysisReminderKey,
   'iapPurchaseStatus',
   'iapLastCheckTime',
 };
@@ -126,6 +129,7 @@ class Prefs extends ChangeNotifier {
       prefsBackupVersionKey: prefsBackupSchemaVersion,
     };
     for (final String key in prefs.getKeys()) {
+      if (key == _analysisReminderKey) continue;
       final Object? value = prefs.get(key);
       final Map<String, Object?>? encoded = encodePrefsBackupEntry(value);
       if (encoded != null) {
@@ -557,19 +561,85 @@ class Prefs extends ChangeNotifier {
     return PageTurn.values.firstWhere((element) => element.name == style);
   }
 
-  set font(FontModel font) {
-    prefs.setString('font', font.toJson());
+  final readingFontRevision = ValueNotifier(0);
+  static const _bookFontPrefix = 'readingFont.book.';
+
+  FontModel? _storedFont(String key, {bool checkFile = true}) {
+    try {
+      final raw = prefs.getString(key);
+      if (raw == null) return null;
+      final face = FontModel.fromJson(raw);
+      return !checkFile || FontLibrary.available(face) ? face : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  FontModel get font => _storedFont('font') ?? FontModel.book;
+  FontModel? bookFont(int bookId) => _storedFont('$_bookFontPrefix$bookId');
+  FontModel readingFontFor(int? bookId) =>
+      (bookId == null ? null : bookFont(bookId)) ?? font;
+
+  FontModel? _appFont;
+  FontModel? get appFont => _appFont;
+  String get displayFont => _appFont?.name ?? 'SourceHanSerif';
+
+  Future<void> restoreAppFont() async {
+    final face = _storedFont('appFont');
+    _appFont = null;
+    if (face != null && face.isLocal) {
+      try {
+        await FontLibrary.load(face);
+        _appFont = face;
+      } catch (_) {
+        // A missing or unreadable font cannot prevent application startup.
+      }
+    }
     notifyListeners();
   }
 
-  FontModel get font {
-    String? fontJson = prefs.getString('font');
-    BuildContext context = navigatorKey.currentContext!;
-    if (fontJson == null) {
-      return FontModel(
-          label: L10n.of(context).followBook, name: 'book', path: 'book');
+  Future<void> setFontFor(FontScope scope, FontModel? face, {int? bookId}) async {
+    final key = switch (scope) {
+      FontScope.reading => 'font',
+      FontScope.book when bookId != null && bookId > 0 => '$_bookFontPrefix$bookId',
+      FontScope.book => throw ArgumentError('请选择一本书'),
+      FontScope.app => 'appFont',
+    };
+    if (face != null && !FontLibrary.available(face)) {
+      throw StateError('找不到字体文件');
     }
-    return FontModel.fromJson(fontJson);
+    if (scope == FontScope.app) {
+      if (face != null && face.isLocal) {
+        await FontLibrary.load(face);
+      } else {
+        face = null;
+      }
+    }
+    final saved = face == null
+        ? await prefs.remove(key)
+        : await prefs.setString(key, face.toJson());
+    if (!saved) throw StateError('无法保存字体设置');
+    if (scope == FontScope.app) {
+      _appFont = face;
+    } else {
+      readingFontRevision.value++;
+    }
+    notifyListeners();
+  }
+
+  Future<void> forgetFont(String filename) async {
+    for (final key in prefs.getKeys()) {
+      if (key != 'font' && key != 'appFont' && key != 'excerptShareFont' &&
+          !key.startsWith(_bookFontPrefix)) {
+        continue;
+      }
+      if (_storedFont(key, checkFile: false)?.path == filename) {
+        await prefs.remove(key);
+      }
+    }
+    if (_appFont?.path == filename) _appFont = null;
+    readingFontRevision.value++;
+    notifyListeners();
   }
 
   set trueDarkMode(bool status) {
@@ -917,12 +987,14 @@ class Prefs extends ChangeNotifier {
 
   void saveAiProviders(List<dynamic> providers) {
     final jsonList = providers.map((p) {
-      // Handle both AiProvider objects and already-serialized maps
-      if (p is Map<String, dynamic>) {
-        return p;
-      } else {
-        return p.toJson();
+      final raw = p is Map<String, dynamic>
+          ? p
+          : p.toJson() as Map<String, dynamic>;
+      final id = raw['id'];
+      if (id is String && isCustomAiProfile(id)) {
+        return {...raw, 'apiKeys': <dynamic>[]};
       }
+      return raw;
     }).toList();
     prefs.setString('aiProviders', jsonEncode(jsonList));
     notifyListeners();
@@ -940,6 +1012,18 @@ class Prefs extends ChangeNotifier {
     } catch (e) {
       return [];
     }
+  }
+
+  // Remember only the disclosure scope on this device, never the report.
+  String? get readingAnalysisApprovedScope => prefs.getString(_analysisReminderKey);
+
+  Future<void> setReadingAnalysisApprovedScope(String? scope) async {
+    if (scope == null) {
+      await prefs.remove(_analysisReminderKey);
+    } else {
+      await prefs.setString(_analysisReminderKey, scope);
+    }
+    notifyListeners();
   }
 
   void saveAiPrompt(AiPrompts identifier, String prompt) {
@@ -1056,7 +1140,7 @@ class Prefs extends ChangeNotifier {
           .map((json) => UserPrompt.fromJson(json as Map<String, dynamic>))
           .toList();
     } catch (e) {
-      AnxLog.severe('Error loading user prompts: $e');
+      AnxLog.severe('Error loading user prompts');
       return [];
     }
   }
@@ -1446,16 +1530,8 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  FontModel get excerptShareFont {
-    String? fontJson = prefs.getString('excerptShareFont');
-    if (fontJson == null) {
-      return FontModel(
-          label: L10n.of(navigatorKey.currentContext!).systemFont,
-          name: 'customFont0',
-          path: 'SourceHanSerifSC-Regular.otf');
-    }
-    return FontModel.fromJson(fontJson);
-  }
+  FontModel get excerptShareFont => _storedFont('excerptShareFont') ??
+      FontModel.local('思源宋体', FontLibrary.bundled);
 
   set excerptShareFont(FontModel font) {
     prefs.setString('excerptShareFont', font.toJson());

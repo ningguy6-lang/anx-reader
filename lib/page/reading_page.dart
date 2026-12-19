@@ -1,4 +1,8 @@
 import 'dart:async';
+
+import 'package:anx_reader/widgets/reading_page/evidence_sheet.dart';
+import 'package:anx_reader/service/reading/reading_session.dart';
+
 import 'dart:math' as math;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -17,7 +21,6 @@ import 'package:anx_reader/models/read_theme.dart';
 import 'package:anx_reader/page/book_detail.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/providers/sync.dart';
-import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/service/ai/prompt_generate.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/toast/common.dart';
@@ -228,13 +231,19 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     // When Flutter still has focus, the Focus widget handles keys.
     if (_readerFocusNode.hasFocus) return false;
     if (event is! KeyDownEvent) return false;
-    final result =
-        _handleReaderKeyEvent(_readerFocusNode, event, requireFocus: false);
+    final result = _handleReaderKeyEvent(
+      _readerFocusNode,
+      event,
+      requireFocus: false,
+    );
     return result == KeyEventResult.handled;
   }
 
-  KeyEventResult _handleReaderKeyEvent(FocusNode node, KeyEvent event,
-      {bool requireFocus = true}) {
+  KeyEventResult _handleReaderKeyEvent(
+    FocusNode node,
+    KeyEvent event, {
+    bool requireFocus = true,
+  }) {
     if (requireFocus && !_readerFocusNode.hasFocus) {
       return KeyEventResult.ignored;
     }
@@ -244,8 +253,15 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     }
 
     final logicalKey = event.logicalKey;
+    final rtl = Prefs().pageTurnStyle.isRightToLeft;
+    final forward = rtl
+        ? LogicalKeyboardKey.arrowLeft
+        : LogicalKeyboardKey.arrowRight;
+    final back = rtl
+        ? LogicalKeyboardKey.arrowRight
+        : LogicalKeyboardKey.arrowLeft;
 
-    if (logicalKey == LogicalKeyboardKey.arrowRight ||
+    if (logicalKey == forward ||
         logicalKey == LogicalKeyboardKey.arrowDown ||
         logicalKey == LogicalKeyboardKey.pageDown ||
         logicalKey == LogicalKeyboardKey.space) {
@@ -254,7 +270,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
       return KeyEventResult.handled;
     }
 
-    if (logicalKey == LogicalKeyboardKey.arrowLeft ||
+    if (logicalKey == back ||
         logicalKey == LogicalKeyboardKey.arrowUp ||
         logicalKey == LogicalKeyboardKey.pageUp) {
       epubPlayerKey.currentState?.prevPage();
@@ -327,10 +343,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
           if (elapsedSeconds > 5) {
             epubPlayerKey.currentState?.saveReadingProgress();
             readingTimeDao.insertReadingTime(
-              ReadingTime(
-                bookId: _book.id,
-                readingTime: elapsedSeconds,
-              ),
+              ReadingTime(bookId: _book.id, readingTime: elapsedSeconds),
               startedAt: _sessionStart,
             );
           }
@@ -422,9 +435,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
   Future<void> ttsHandler() async {
     setState(() {
-      _currentPage = TtsWidget(
-        epubPlayerKey: epubPlayerKey,
-      );
+      _currentPage = TtsWidget(epubPlayerKey: epubPlayerKey);
     });
   }
 
@@ -452,8 +463,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
   void _applyAiChatResizeDelta(double delta, BuildContext context) {
     final maxWidth = _aiChatMaxWidth(context);
-    final updated =
-        (_aiChatWidth - delta).clamp(_aiChatMinWidth, maxWidth).toDouble();
+    final updated = (_aiChatWidth - delta)
+        .clamp(_aiChatMinWidth, maxWidth)
+        .toDouble();
     if (updated != _aiChatWidth) {
       setState(() {
         _aiChatWidth = updated;
@@ -480,8 +492,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
   void _applyAiChatResizeDeltaVertical(double delta, BuildContext context) {
     final maxHeight = _aiChatMaxHeight(context);
-    final updated =
-        (_aiChatHeight - delta).clamp(_aiChatMinHeight, maxHeight).toDouble();
+    final updated = (_aiChatHeight - delta)
+        .clamp(_aiChatMinHeight, maxHeight)
+        .toDouble();
     if (updated != _aiChatHeight) {
       setState(() {
         _aiChatHeight = updated;
@@ -506,7 +519,8 @@ class ReadingPageState extends ConsumerState<ReadingPage>
               shouldTrigger = now.difference(lastTimestamp).inHours >= 3;
               break;
             case 3: // Next day (cross midnight)
-              shouldTrigger = now.year != lastTimestamp.year ||
+              shouldTrigger =
+                  now.year != lastTimestamp.year ||
                   now.month != lastTimestamp.month ||
                   now.day != lastTimestamp.day;
               break;
@@ -525,20 +539,16 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
       Prefs().setLastAutoSummaryTimestamp(_book.id, now);
 
-      final previousContent =
-          await epubPlayerKey.currentState!.previousContent(2000);
+      final previousContent = await epubPlayerKey.currentState!.previousContent(
+        2000,
+      );
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       final prompt = generatePromptSummaryThePreviousContent(previousContent);
       SmartDialog.show(
         builder: (context) => AlertDialog(
           title: Text(L10n.of(context).readingPageSummaryPreviousContent),
-          content: AiStream(
-            prompt: prompt,
-          ),
+          content: AiStream(prompt: prompt),
         ),
-        onDismiss: () {
-          cancelActiveAiRequest();
-        },
       );
     }
   }
@@ -550,8 +560,8 @@ class ReadingPageState extends ConsumerState<ReadingPage>
           setState(() {
             Prefs().aiPanelPosition =
                 Prefs().aiPanelPosition == AiPanelPositionEnum.right
-                    ? AiPanelPositionEnum.bottom
-                    : AiPanelPositionEnum.right;
+                ? AiPanelPositionEnum.bottom
+                : AiPanelPositionEnum.right;
             // Rebuild the _aiChat widget to update the button
             _rebuildAiChat();
           });
@@ -589,7 +599,6 @@ class ReadingPageState extends ConsumerState<ReadingPage>
           child: AiChatStream(
             key: aiChatKey,
             initialMessage: null,
-            sendImmediate: false,
             quickPromptChips: _getAiQuickPromptChips(),
             trailing: _buildAiChatTrailing(context),
           ),
@@ -616,21 +625,23 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         prompt: generatePromptMindmap().buildString(),
       ),
       // User custom prompts (enabled only)
-      ...Prefs()
-          .userPrompts
+      ...Prefs().userPrompts
           .where((p) => p.enabled)
-          .map((userPrompt) => AiQuickPromptChip(
-                icon: Icons.person_outline,
-                label: userPrompt.name,
-                prompt: userPrompt.content,
-              )),
+          .map(
+            (userPrompt) => AiQuickPromptChip(
+              icon: Icons.person_outline,
+              label: userPrompt.name,
+              prompt: userPrompt.content,
+            ),
+          ),
     ];
   }
 
-  Future<void> showAiChat({
-    String? content,
-    bool sendImmediate = false,
-  }) async {
+  Future<void> showAiChat({String? content, SourceRange? quote}) async {
+    if (content != null && aiChatKey.currentState != null) {
+      aiChatKey.currentState!.attachSelection(content, quote: quote);
+      return;
+    }
     List<AiQuickPromptChip> quickPrompts = _getAiQuickPromptChips();
 
     // Determine display mode
@@ -656,26 +667,27 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
     if (shouldShowAsPopup) {
       showModalBottomSheet(
-          context: navigatorKey.currentContext!,
-          isScrollControlled: true,
-          showDragHandle: false,
-          clipBehavior: Clip.hardEdge,
-          builder: (context) => PointerInterceptor(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(context).size.height * 0.8,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 8.0),
-                    child: AiChatStream(
-                      key: aiChatKey,
-                      initialMessage: content,
-                      sendImmediate: sendImmediate,
-                      quickPromptChips: quickPrompts,
-                    ),
-                  ),
-                ),
-              ));
+        context: navigatorKey.currentContext!,
+        isScrollControlled: true,
+        showDragHandle: false,
+        clipBehavior: Clip.hardEdge,
+        builder: (context) => PointerInterceptor(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.8,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8.0),
+              child: AiChatStream(
+                key: aiChatKey,
+                initialMessage: content,
+                initialQuote: quote,
+                quickPromptChips: quickPrompts,
+              ),
+            ),
+          ),
+        ),
+      );
     } else {
       setState(() {
         final maxWidth = _aiChatMaxWidth(navigatorKey.currentContext!);
@@ -689,7 +701,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
               child: AiChatStream(
                 key: aiChatKey,
                 initialMessage: content,
-                sendImmediate: sendImmediate,
+                initialQuote: quote,
                 quickPromptChips: quickPrompts,
                 trailing: _buildAiChatTrailing(navigatorKey.currentContext!),
               ),
@@ -749,15 +761,14 @@ class ReadingPageState extends ConsumerState<ReadingPage>
           children: [
             Positioned.fill(
               child: GestureDetector(
-                  onTap: () {
-                    showOrHideAppBarAndBottomBar(false);
-                  },
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: (details) {},
-                  onVerticalDragEnd: (details) {},
-                  child: Container(
-                    color: Colors.black.withAlpha(30),
-                  )),
+                onTap: () {
+                  showOrHideAppBarAndBottomBar(false);
+                },
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragUpdate: (details) {},
+                onVerticalDragEnd: (details) {},
+                child: Container(color: Colors.black.withAlpha(30)),
+              ),
             ),
             Column(
               children: [
@@ -774,6 +785,25 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                     },
                   ),
                   actions: [
+                    if (EnvVar.enableAIFeature)
+                      IconButton(
+                        tooltip: '原文与证据报告',
+                        icon: const Icon(Icons.fact_check_outlined),
+                        onPressed: () {
+                          final player = epubPlayerKey.currentState;
+                          if (player == null) return;
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => EvidenceSheet(
+                                player.source,
+                                _book.id,
+                                player.returnToSource,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     IconButton(
                       key: const ValueKey('read-along-toolbar'),
                       tooltip: L10n.of(context).readAlong,
@@ -792,32 +822,36 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                           var len = content?.length ?? 0;
                           if (len > 0) {
                             await Clipboard.setData(
-                                ClipboardData(text: content!));
+                              ClipboardData(text: content!),
+                            );
                           }
                           if (!context.mounted) return;
-                          AnxToast.show(L10n.of(context)
-                              .readingPageCopiedCharacters(len));
+                          AnxToast.show(
+                            L10n.of(context).readingPageCopiedCharacters(len),
+                          );
                         } catch (e) {
                           if (!context.mounted) return;
                           AnxToast.show(
-                              L10n.of(context).readingPageErrorCopyingContent);
+                            L10n.of(context).readingPageErrorCopyingContent,
+                          );
                         }
                       },
                     ),
                     IconButton(
-                        tooltip: L10n.of(context).readingPageBookmark,
-                        onPressed: () {
-                          if (bookmarkExists) {
-                            epubPlayerKey.currentState!.removeAnnotation(
-                              epubPlayerKey.currentState!.bookmarkCfi,
-                            );
-                          } else {
-                            epubPlayerKey.currentState!.addBookmarkHere();
-                          }
-                        },
-                        icon: bookmarkExists
-                            ? const Icon(Icons.bookmark)
-                            : const Icon(Icons.bookmark_border)),
+                      tooltip: L10n.of(context).readingPageBookmark,
+                      onPressed: () {
+                        if (bookmarkExists) {
+                          epubPlayerKey.currentState!.removeAnnotation(
+                            epubPlayerKey.currentState!.bookmarkCfi,
+                          );
+                        } else {
+                          epubPlayerKey.currentState!.addBookmarkHere();
+                        }
+                      },
+                      icon: bookmarkExists
+                          ? const Icon(Icons.bookmark)
+                          : const Icon(Icons.bookmark_border),
+                    ),
                     IconButton(
                       tooltip: L10n.of(context).readingPageBookDetails,
                       icon: const Icon(EvaIcons.more_vertical),
@@ -847,10 +881,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (hasContent)
-                                  Expanded(
-                                    child: _currentPage,
-                                  ),
+                                if (hasContent) Expanded(child: _currentPage),
                                 Row(
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceAround,
@@ -897,7 +928,8 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     final reader = Scaffold(
       resizeToAvoidBottomInset: false,
       body: Hero(
-        tag: widget.heroTag ??
+        tag:
+            widget.heroTag ??
             (Prefs().openBookAnimation ? _book.coverFullPath : heroTag),
         child: FittedBox(
           fit: BoxFit.scaleDown,
@@ -909,10 +941,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
               resizeToAvoidBottomInset: false,
               drawer: PointerInterceptor(
                 child: Drawer(
-                  width: math.min(
-                    MediaQuery.of(context).size.width * 0.8,
-                    420,
-                  ),
+                  width: math.min(MediaQuery.of(context).size.width * 0.8, 420),
                   child: SafeArea(
                     child: TocWidget(
                       epubPlayerKey: epubPlayerKey,
@@ -974,13 +1003,15 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                       if (_aiChat != null)
                         GestureDetector(
                           behavior: HitTestBehavior.translucent,
-                          onHorizontalDragStart: Prefs().aiPanelPosition ==
+                          onHorizontalDragStart:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.right
                               ? (details) {
                                   _beginAiChatResize(details.globalPosition.dx);
                                 }
                               : null,
-                          onHorizontalDragUpdate: Prefs().aiPanelPosition ==
+                          onHorizontalDragUpdate:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.right
                               ? (details) {
                                   _applyAiChatResizeDelta(
@@ -989,26 +1020,31 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                   );
                                 }
                               : null,
-                          onHorizontalDragEnd: Prefs().aiPanelPosition ==
+                          onHorizontalDragEnd:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.right
                               ? (_) {
                                   _endAiChatResize();
                                 }
                               : null,
-                          onHorizontalDragCancel: Prefs().aiPanelPosition ==
+                          onHorizontalDragCancel:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.right
                               ? () {
                                   _endAiChatResize();
                                 }
                               : null,
-                          onVerticalDragStart: Prefs().aiPanelPosition ==
+                          onVerticalDragStart:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.bottom
                               ? (details) {
                                   _beginAiChatResizeVertical(
-                                      details.globalPosition.dy);
+                                    details.globalPosition.dy,
+                                  );
                                 }
                               : null,
-                          onVerticalDragUpdate: Prefs().aiPanelPosition ==
+                          onVerticalDragUpdate:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.bottom
                               ? (details) {
                                   _applyAiChatResizeDeltaVertical(
@@ -1017,48 +1053,48 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                   );
                                 }
                               : null,
-                          onVerticalDragEnd: Prefs().aiPanelPosition ==
+                          onVerticalDragEnd:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.bottom
                               ? (_) {
                                   _endAiChatResize();
                                 }
                               : null,
-                          onVerticalDragCancel: Prefs().aiPanelPosition ==
+                          onVerticalDragCancel:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.bottom
                               ? () {
                                   _endAiChatResize();
                                 }
                               : null,
                           child: MouseRegion(
-                            cursor: Prefs().aiPanelPosition ==
+                            cursor:
+                                Prefs().aiPanelPosition ==
                                     AiPanelPositionEnum.right
                                 ? SystemMouseCursors.resizeColumn
                                 : SystemMouseCursors.resizeRow,
-                            child: Prefs().aiPanelPosition ==
+                            child:
+                                Prefs().aiPanelPosition ==
                                     AiPanelPositionEnum.right
-                                ? VerticalDivider(
-                                    width: 2,
-                                    thickness: 1,
-                                  )
-                                : Divider(
-                                    height: 2,
-                                    thickness: 1,
-                                  ),
+                                ? VerticalDivider(width: 2, thickness: 1)
+                                : Divider(height: 2, thickness: 1),
                           ),
                         ),
                       if (_aiChat != null)
                         SizedBox(
                           key: const ValueKey('ai-chat-panel'),
-                          width: Prefs().aiPanelPosition ==
+                          width:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.right
                               ? _aiChatWidth
                               : null,
-                          height: Prefs().aiPanelPosition ==
+                          height:
+                              Prefs().aiPanelPosition ==
                                   AiPanelPositionEnum.bottom
                               ? _aiChatHeight
                               : null,
                           child: _aiChat,
-                        )
+                        ),
                     ],
                   ),
                   controller,
@@ -1066,11 +1102,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                   // is hidden; TtsFab handles its own show/hide internally so
                   // its State (expanded flag) is never destroyed mid-session.
                   if (bottomBarOffstage)
-                    const Positioned(
-                      right: 16,
-                      bottom: 24,
-                      child: TtsFab(),
-                    ),
+                    const Positioned(right: 16, bottom: 24, child: TtsFab()),
                 ],
               ),
             ),

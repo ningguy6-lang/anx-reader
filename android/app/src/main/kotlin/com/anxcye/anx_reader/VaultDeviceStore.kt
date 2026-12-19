@@ -33,6 +33,8 @@ internal object VaultDeviceStore {
     fun register(context: Context, messenger: BinaryMessenger) {
         registerStore(context, messenger, "vault")
         registerStore(context, messenger, "voice")
+        registerStore(context, messenger, "ai")
+        registerStore(context, messenger, "conversion")
     }
 
     private fun registerStore(context: Context, messenger: BinaryMessenger, scope: String) {

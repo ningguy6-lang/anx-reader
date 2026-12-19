@@ -5,9 +5,8 @@ import './view.js'
 import { FootnoteHandler } from './footnotes.js'
 import { Overlayer } from './overlayer.js'
 import { collapse, compare, fromRange, toRange } from './epubcfi.js'
-const { configure, ZipReader, BlobReader, TextWriter, BlobWriter } =
-  await import('./vendor/zip.js')
-const { EPUB } = await import('./epub.js')
+import { configure, ZipReader, BlobReader, TextWriter, BlobWriter } from './vendor/zip.js'
+import { EPUB } from './epub.js'
 
 var isPdf = false;
 
@@ -92,8 +91,8 @@ const buildRangeContextText = (range) => {
   const selectionText = range.toString().trim();
   const startNode = range.startContainer;
   const endNode = range.endContainer;
-  const startText = startNode?.textContent ?? '';
-  const endText = endNode?.textContent ?? '';
+  const startText = globalThis.anxSource?.original(startNode) ?? startNode?.textContent ?? '';
+  const endText = globalThis.anxSource?.original(endNode) ?? endNode?.textContent ?? '';
 
   let contextText = '';
 
@@ -140,7 +139,7 @@ const buildRangeContextText = (range) => {
     const before = block(startNode)?.previousElementSibling
     const after = block(endNode)?.nextElementSibling
     const nearby = node => node?.matches('p,li,blockquote,h1,h2,h3,pre,td')
-      ? _collapseWhitespace(node.textContent) : ''
+      ? _collapseWhitespace(globalThis.anxSource?.original(node) ?? node.textContent) : ''
     const previous = nearby(before).slice(-CONTEXT_WINDOW_CHARS)
     const next = nearby(after).slice(0, CONTEXT_WINDOW_CHARS)
     if (previous || next) {
@@ -288,6 +287,7 @@ const handleSelection = (view, doc, index) => {
     } catch (_) {}
   }
 
+  if (window.anxSource?.includesTranslation(range)) return
   const position = getPosition(range);
   const cfi = view.getCFI(index, range);
   const lang = 'en-US'
@@ -426,8 +426,9 @@ const setSelectionHandler = (view, doc, index) => {
   // Page-turn keys must turn pages even while text is selected.
   // Without this, the WebView uses arrows to pan/extend selection (#966).
   doc.addEventListener('keydown', (e) => {
-    const nextKeys = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ']);
-    const prevKeys = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
+    const rtl = style.pageTurnStyle === 'horizontalScroll';
+    const nextKeys = new Set([rtl ? 'ArrowLeft' : 'ArrowRight', 'ArrowDown', 'PageDown', ' ']);
+    const prevKeys = new Set([rtl ? 'ArrowRight' : 'ArrowLeft', 'ArrowUp', 'PageUp']);
     if (!nextKeys.has(e.key) && !prevKeys.has(e.key)) return;
     // Allow shortcuts with modifiers other than Shift (e.g. Ctrl+Arrow)
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -816,7 +817,6 @@ const getView = async file => {
   let book
   if (file.isDirectory) {
     const loader = await makeDirectoryLoader(file)
-    const { EPUB } = await import('./epub.js')
     book = await new EPUB(loader).init()
   }
   else if (!file.size) throw new Error('File not found')
@@ -1104,7 +1104,7 @@ const fixHeadingColor = (themeColor) => {
     /^rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*1\s*\)$/i,
     /^black$/i
   ]
-  
+
   headings.forEach(heading => {
     const style = window.getComputedStyle(heading)
     const color = style.color
@@ -1300,7 +1300,7 @@ class Reader {
   async open(file, cfi) {
     this.view = await getView(file, cfi)
 
-    if (importing) return
+    if (importing || searchOnly) return
 
     this.view.addEventListener('load', this.#onLoad.bind(this))
     this.view.addEventListener('relocate', this.#onRelocate.bind(this))
@@ -1310,10 +1310,10 @@ class Reader {
     this.view.addEventListener('doctouchend', this.#onTouchEnd.bind(this))
 
     setStyle()
-    if (!cfi)
-      this.view.renderer.next()
     this.setView(this.view)
-    await this.view.init({ lastLocation: cfi })
+    // Continuous fixed layouts already have the first page on screen.
+    if (!cfi && this.view.renderer.flow === 'scrolled') await this.view.goTo(0)
+    else await this.view.init({ lastLocation: cfi })
 
     // set html bg color to grey 
     document.documentElement.style.backgroundColor = 'grey'
@@ -1408,8 +1408,11 @@ class Reader {
     const spineCode = (value.split('/')[2].split('!')[0] - 2) / 2
 
     const list = this.annotations.get(spineCode)
-    if (list) list.push(annotation)
-    else this.annotations.set(spineCode, [annotation])
+    if (list) {
+      const at = list.findIndex(a => a.value === value)
+      if (at < 0) list.push(annotation)
+      else list[at] = annotation
+    } else this.annotations.set(spineCode, [annotation])
 
     this.annotationsByValue.set(value, annotation)
 
@@ -1604,14 +1607,14 @@ class Reader {
   }
 
   getChapterContent = () => {
-    return this.#doc.body.textContent
+    return globalThis.anxSource?.original(this.#doc.body) ?? this.#doc.body.textContent
   }
 
   getChapterContentByHref = async (target, options = {}) => {
     if (!target) return ''
     if (!this.view?.book?.sections) return ''
 
-    const resolved = this.view.resolveNavigation?.(target)
+    const resolved = await this.view.resolveNavigation?.(target)
     if (!resolved || resolved.index == null) return ''
 
     const section = this.view.book.sections[resolved.index]
@@ -1641,7 +1644,7 @@ class Reader {
 
     let text = '';
     while (text.length < count && currentContainer) {
-      text = currentContainer.textContent + text;
+      text = (globalThis.anxSource?.original(currentContainer) ?? currentContainer.textContent) + text;
       currentContainer = currentContainer.previousSibling;
     }
 
@@ -1846,48 +1849,33 @@ const open = async (file, cfi) => {
   const reader = new Reader()
   globalThis.reader = reader
   await reader.open(file, cfi)
-  
+  if (searchOnly) {
+    window.bookSearchReady = true
+    return
+  }
+
   // Initialize code highlighting if theme is set
   if (style.codeHighlightTheme && style.codeHighlightTheme !== 'off') {
     changeCodeHighlightTheme(style.codeHighlightTheme)
   }
-  
+
   if (!importing) {
     callFlutter('onLoadEnd')
     onSetToc()
     callFlutter('renderAnnotations')
   }
-  else { getMetadata() }
+  else { await getMetadata() }
 }
 
 
 const callFlutter = (name, data) => {
-  // console.log('callFlutter', name, data)
   window.flutter_inappwebview.callHandler(name, data)
 }
 
 const setStyle = (oldStyle) => {
-  const turn = {
-    scroll: false,
-    animated: true
-  }
-
-  switch (style.pageTurnStyle) {
-    case 'slide':
-      turn.scroll = false
-      turn.animated = true
-      break
-    case 'scroll':
-      turn.scroll = true
-      turn.animated = true
-      break
-    case "noAnimation":
-      turn.scroll = false
-      turn.animated = false
-      break
-  }
-
-  reader.view.renderer.setAttribute('flow', turn.scroll ? 'scrolled' : 'paginated')
+  const flow = style.pageTurnStyle === 'horizontalScroll' ? 'scrolled-rtl'
+    : style.pageTurnStyle === 'scroll' ? 'scrolled' : 'paginated'
+  reader.view.renderer.setAttribute('flow', flow)
   reader.view.renderer.setAttribute('top-margin', `${style.topMargin}px`)
   reader.view.renderer.setAttribute('bottom-margin', `${style.bottomMargin}px`)
   reader.view.renderer.setAttribute('gap', `${style.sideMargin}%`)
@@ -1899,7 +1887,7 @@ const setStyle = (oldStyle) => {
   reader.view.renderer.setAttribute('bgimg-opacity', style.bgimgOpacity ?? 1)
   reader.view.renderer.setAttribute('bgimg-fit', style.bgimgFit ?? 'cover')
 
-  turn.animated ? reader.view.renderer.setAttribute('animated', 'true')
+  style.pageTurnStyle !== 'noAnimation' ? reader.view.renderer.setAttribute('animated', 'true')
     : reader.view.renderer.removeAttribute('animated')
 
   const newStyle = {
@@ -1918,7 +1906,7 @@ const setStyle = (oldStyle) => {
     hyphenate: style.hyphenate,
     writingMode: style.writingMode,
     backgroundImage: style.backgroundImage,
-    flow: turn.scroll,
+    flow: flow !== 'paginated',
     customCSS: style.customCSS,
     customCSSEnabled: style.customCSSEnabled,
     useBookStyles: style.useBookStyles,
@@ -1930,28 +1918,9 @@ const setStyle = (oldStyle) => {
     fixHeadingColor(style.fontColor)
   }
 
-  if (!oldStyle) {
-    return
-  }
-
-  if (oldStyle?.writingMode !== style.writingMode ||
-    oldStyle?.pageTurnStyle !== style.pageTurnStyle && [oldStyle?.pageTurnStyle, style.pageTurnStyle].includes('scroll')
-  ) {
-    refreshLayout()
-  }
-}
-
-const refreshLayout = () => {
-  const cfi = reader.view.lastLocation?.cfi
-  // only the reflowable paginator has `nextSection`
-  if (!reader.view.renderer.nextSection) return
-  window.nextSection().then(() => {
-    if (cfi) {
-      setTimeout(() => {
-        window.goToCfi(cfi)
-      }, 0)
-    }
-  })
+  // Reflow the current DOM and keep its range, even in a single-section book.
+  if (oldStyle && oldStyle.writingMode !== style.writingMode)
+    reader.view.renderer.render?.()
 }
 
 
@@ -2012,9 +1981,9 @@ window.refreshToc = () => onSetToc()
 window.changeStyle = (newStyle) => {
   const oldStyle = style
   style = { ...style, ...newStyle }
-  console.log('changeStyle', JSON.stringify(style))
+
   setStyle(oldStyle)
-  
+
   // Update code highlighting theme if changed
   if (newStyle.codeHighlightTheme !== undefined) {
     changeCodeHighlightTheme(newStyle.codeHighlightTheme)
@@ -2117,7 +2086,7 @@ window.ttsFromCfi = async (cfi) => {
       }
     }
   } catch (e) {
-    console.error(e)
+    console.error('Reader operation failed')
   }
   return reader.view.tts.from(reader.view.lastLocation.range)
 }
@@ -2163,29 +2132,47 @@ window.ttsPrev = () => {
 
 window.ttsPrepare = () => reader.view.tts.prepare()
 
-window.clearSearch = () => reader.view.clearSearch()
-
+// Results and completion cross the native bridge in one ordered snapshot.
+// A background tool owns a separate job and never changes user highlights.
+const searches = new Map()
+let visibleSearch
+window.clearSearch = () => {
+  if (visibleSearch != null) searches.delete(visibleSearch)
+  visibleSearch = null
+  reader.view.clearSearch()
+}
+window.releaseBookSearch = id => searches.delete(id)
+window.readBookSearch = (id, cursor) => {
+  const job = searches.get(id)
+  if (!job) return null
+  const results = job.results.slice(cursor, cursor + 32)
+  const done = job.done && cursor + results.length === job.results.length
+  return JSON.stringify({ id, cursor, results, done, progress: job.progress,
+    coverage: done ? job.coverage : undefined, error: job.error })
+}
 window.search = async (text, opts) => {
-  opts == null && (opts = {
-    'scope': 'book',
-    'matchCase': false,
-    'matchDiacritics': false,
-    'matchWholeWords': false,
-  })
-  const query = text.trim()
-  if (!query) return
-
-  const index = opts.scope === 'section' ? reader.index : null
-
-  for await (const result of reader.view.search({ ...opts, query, index })) {
-    if (result === 'done') {
-      callFlutter('onSearch', { process: 1.0 })
+  const { id, visible } = opts
+  if (visible) {
+    window.clearSearch()
+    visibleSearch = id
+  }
+  const job = { results: [], progress: 0, done: false }
+  searches.set(id, job)
+  const active = () => searches.get(id) === job
+  try {
+    const query = text.trim()
+    if (!query) throw Error('Missing query')
+    const index = opts.scope === 'section' ? reader.index : null
+    for await (const event of reader.view.search({ ...opts, query, index, active })) {
+      if (!active()) return
+      if (event.subitems) job.results.push(event)
+      else if (event.coverage) job.coverage = event.coverage
+      else job.progress = event.progress
     }
-    else if ('progress' in result)
-      callFlutter('onSearch', { process: result.progress })
-    else {
-      callFlutter('onSearch', result)
-    }
+  } catch {
+    job.error = true
+  } finally {
+    job.done = true
   }
 }
 
@@ -2232,10 +2219,10 @@ const CodeHighlighter = (() => {
   const LOAD_TIMEOUT = 10000 // 10 seconds timeout
   const MAX_RETRIES = 2
   const PRISM_BASE_PATH = '/foliate-js/src/vendor/prism'
-  
+
   // Track which documents have been processed to avoid duplicate work
   const processedDocs = new WeakSet()
-  
+
   /**
    * Load a script with timeout and retry support
    */
@@ -2261,7 +2248,7 @@ const CodeHighlighter = (() => {
       document.head.appendChild(script)
     })
   }
-  
+
   /**
    * Load Prism.js library with retry support
    */
@@ -2314,7 +2301,7 @@ const CodeHighlighter = (() => {
       : `prism-${theme}.min.css`
     return new URL(`${PRISM_BASE_PATH}/themes/${cssFile}`, window.location.origin).href
   }
-  
+
   /**
    * Inject or update theme CSS in a document
    */
@@ -2340,7 +2327,7 @@ const CodeHighlighter = (() => {
     
     return true
   }
-  
+
   /**
    * Detect programming language from element attributes and class names
    */
@@ -2371,7 +2358,7 @@ const CodeHighlighter = (() => {
     // Default fallback - let Prism auto-detect or use plaintext
     return null
   }
-  
+
   /**
    * Highlight a single code block
    */
@@ -2393,7 +2380,7 @@ const CodeHighlighter = (() => {
       return false
     }
   }
-  
+
   /**
    * Convert <pre> blocks without <code> children to proper structure
    */
@@ -2413,7 +2400,7 @@ const CodeHighlighter = (() => {
     
     return codeElement
   }
-  
+
   /**
    * Apply code highlighting to a document
    * Uses requestIdleCallback for non-blocking processing of large code blocks
@@ -2512,7 +2499,7 @@ const CodeHighlighter = (() => {
     
     return iframeDocs
   }
-  
+
   /**
    * Change the code highlighting theme
    */
@@ -2546,24 +2533,24 @@ const CodeHighlighter = (() => {
       await applyHighlighting(theme, doc)
     }
   }
-  
+
   /**
    * Get current theme
    */
   const getTheme = () => currentTheme
-  
+
   /**
    * Check if Prism is loaded
    */
   const isLoaded = () => prismLoaded
-  
+
   /**
    * Reset processed state for a document (useful when content changes)
    */
   const resetDocument = (doc) => {
     processedDocs.delete(doc)
   }
-  
+
   // Public API
   return {
     loadPrismLibrary,
@@ -2587,6 +2574,7 @@ window.initCodeHighlighting = (theme) => {
 // get varible from url
 var urlParams = new URLSearchParams(window.location.search)
 var importing = JSON.parse(urlParams.get('importing'))
+const searchOnly = urlParams.get('searchOnly') === '1'
 var url = JSON.parse(urlParams.get('url'))
 var initialCfi = JSON.parse(urlParams.get('initialCfi'))
 var style = JSON.parse(urlParams.get('style'))
@@ -2595,4 +2583,8 @@ var readingRules = JSON.parse(urlParams.get('readingRules'))
 fetch(url)
   .then(res => res.blob())
   .then(blob => open(new File([blob], new URL(url, window.location.origin).pathname), initialCfi))
-  .catch(e => console.error(e))
+  .catch(() => {
+    window.bookSearchFailed = true
+    if (importing) callFlutter('onImportError', null)
+    else console.error('Unable to load the book')
+  })

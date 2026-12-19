@@ -18,7 +18,7 @@ Anx Reader, a thoughtfully crafted e-book reader for book lovers. Featuring powe
 | Feature | Details | Status |
 | --- | --- | --- |
 | Format Support | EPUB/MOBI/AZW3/FB2/TXT/PDF fully supported | ✅ |
-| Cross-Platform Sync | Android/iOS/macOS/Windows coverage<br>Sync books, notes, and reading progress via WebDAV | ✅ |
+| Encrypted Sync | Choose WebDAV, Amazon S3, S3-compatible storage, Cloudflare R2, Backblaze B2, or Azure Blob.<br>Sync the shelf, covers, notes and progress first. Download books on demand. | ✅ |
 | AI Assistant | Organizes shelves by progress and tone<br>Generates mind maps for deeper understanding<br>On-demand AI dictionary and translation<br>Delivers perspective analysis and summaries | ✅ |
 | Custom Reading Experience | Tune letter, line, paragraph, and margin spacing<br>Adjust font size, style, and weight<br>Customize themes, backgrounds, alignment, and styles | ✅ |
 | Notes Workspace | Multiple color/style presets<br>Sort by time or chapter with color filters<br>Export to TXT/Markdown/CSV<br>Create shareable, well-designed cards | ✅ |

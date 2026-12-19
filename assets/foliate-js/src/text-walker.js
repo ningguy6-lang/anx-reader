@@ -40,7 +40,7 @@ export const textWalker = function* (x, func) {
     const nodes = walk(x, walker)
     const strs = nodes.map(node => node.nodeValue)
     const makeRange = (startIndex, startOffset, endIndex, endOffset) => {
-        const range = document.createRange()
+        const range = nodes[startIndex].ownerDocument.createRange()
         range.setStart(nodes[startIndex], startOffset)
         range.setEnd(nodes[endIndex], endOffset)
         return range

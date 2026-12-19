@@ -26,14 +26,15 @@ import 'package:langchain_core/tools.dart';
 
 /// Context object shared by AI tools so builders don't need long constructors.
 class AiToolContext {
-  AiToolContext({required this.ref});
+  AiToolContext({required this.ref, this.cancelled});
+  final bool Function()? cancelled;
 
   final WidgetRef ref;
 
   late final NotesRepository notesRepository = NotesRepository();
   late final BooksRepository booksRepository = BooksRepository();
   late final BookContentSearchRepository bookContentSearchRepository =
-      BookContentSearchRepository(booksRepository: booksRepository, ref: ref);
+      BookContentSearchRepository(booksRepository: booksRepository, ref: ref,cancelled:cancelled);
   late final GroupsRepository groupsRepository = GroupsRepository();
   late final ReadingHistoryRepository readingHistoryRepository =
       ReadingHistoryRepository();

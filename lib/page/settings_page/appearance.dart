@@ -1,5 +1,8 @@
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/models/font_model.dart';
+import 'package:anx_reader/page/settings_page/subpage/font_manager.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/widgets/settings/settings_title.dart';
 import 'package:anx_reader/widgets/settings/simple_dialog.dart';
@@ -42,16 +45,17 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
     final languageSubtitle = Prefs().locale == null
         ? languageOptions[0].values.first
         : languageOptions
-            .firstWhere(
+              .firstWhere(
                 (element) =>
                     element.values.first ==
                     Prefs().locale!.languageCode +
                         (Prefs().locale!.countryCode != null
                             ? "-${Prefs().locale!.countryCode}"
                             : ""),
-                orElse: () => languageOptions[0])
-            .keys
-            .first;
+                orElse: () => languageOptions[0],
+              )
+              .keys
+              .first;
 
     return settingsSections(
       sections: [
@@ -59,16 +63,18 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
           title: Text(L10n.of(context).settingsAppearanceTheme),
           tiles: [
             const CustomSettingsTile(
-                child: Padding(
-              padding: EdgeInsets.fromLTRB(20, 8, 20, 8),
-              child: ChangeThemeMode(),
-            )),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 8),
+                child: ChangeThemeMode(),
+              ),
+            ),
             SettingsTile.navigation(
-                title: Text(L10n.of(context).settingsAppearanceThemeColor),
-                leading: const Icon(Icons.color_lens),
-                onPressed: (context) async {
-                  await showColorPickerDialog(context);
-                }),
+              title: Text(L10n.of(context).settingsAppearanceThemeColor),
+              leading: const Icon(Icons.color_lens),
+              onPressed: (context) async {
+                await showColorPickerDialog(context);
+              },
+            ),
             SettingsTile.switchTile(
               title: const Text("OLED Dark Mode"),
               leading: const Icon(Icons.brightness_2),
@@ -93,117 +99,146 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
           ],
         ),
         SettingsSection(
-            title: Text(L10n.of(context).settingsAppearanceDisplay),
-            tiles: [
-              SettingsTile.navigation(
-                  title: Text(L10n.of(context).settingsAppearanceLanguage),
-                  value: Text(languageSubtitle),
-                  leading: const Icon(Icons.language),
-                  onPressed: (context) {
-                    showLanguagePickerDialog(context);
-                  }),
-              SettingsTile.switchTile(
-                title:
-                    Text(L10n.of(context).settingsAppearanceOpenBookAnimation),
-                leading: const Icon(Icons.animation),
-                initialValue: Prefs().openBookAnimation,
-                onToggle: (bool value) {
-                  setState(() {
-                    Prefs().openBookAnimation = value;
-                  });
-                },
+          title: Text(L10n.of(context).settingsAppearanceDisplay),
+          tiles: [
+            SettingsTile.navigation(
+              title: const Text('字体管理'),
+              leading: const Icon(Icons.font_download_outlined),
+              value: Text(
+                Prefs().appFont?.label ?? L10n.of(context).systemFont,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              SettingsTile.switchTile(
-                title: Text(L10n.of(context).settingsAdvancedAutoHideBottomBar),
-                leading: const Icon(Icons.vertical_align_bottom),
-                initialValue: Prefs().autoHideBottomBar,
-                onToggle: (value) {
-                  Prefs().autoHideBottomBar = value;
-                  setState(() {});
-                },
+              onPressed: (context) async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        const FontManagerPage(initialScope: FontScope.app),
+                  ),
+                );
+                if (mounted) setState(() {});
+              },
+            ),
+            SettingsTile.navigation(
+              title: Text(L10n.of(context).settingsAppearanceLanguage),
+              value: Text(languageSubtitle),
+              leading: const Icon(Icons.language),
+              onPressed: (context) {
+                showLanguagePickerDialog(context);
+              },
+            ),
+            SettingsTile.switchTile(
+              title: Text(L10n.of(context).settingsAppearanceOpenBookAnimation),
+              leading: const Icon(Icons.animation),
+              initialValue: Prefs().openBookAnimation,
+              onToggle: (bool value) {
+                setState(() {
+                  Prefs().openBookAnimation = value;
+                });
+              },
+            ),
+            SettingsTile.switchTile(
+              title: Text(L10n.of(context).settingsAdvancedAutoHideBottomBar),
+              leading: const Icon(Icons.vertical_align_bottom),
+              initialValue: Prefs().autoHideBottomBar,
+              onToggle: (value) {
+                Prefs().autoHideBottomBar = value;
+                setState(() {});
+              },
+            ),
+            SettingsTile.switchTile(
+              title: Text(L10n.of(context).reduceVibrationFeedback),
+              leading: const Icon(Icons.vibration),
+              initialValue: Prefs().reduceVibrationFeedback,
+              onToggle: (bool value) {
+                setState(() {
+                  Prefs().reduceVibrationFeedback = value;
+                });
+              },
+            ),
+            SettingsTile.switchTile(
+              title: Text(L10n.of(context).readingPageShowActionLabels),
+              leading: const Icon(Icons.subtitles_outlined),
+              initialValue: Prefs().showActionLabels,
+              onToggle: (bool value) {
+                setState(() {
+                  Prefs().showActionLabels = value;
+                });
+              },
+              description: Text(
+                L10n.of(context).readingPageShowActionLabelsTips,
               ),
-              SettingsTile.switchTile(
-                title: Text(L10n.of(context).reduceVibrationFeedback),
-                leading: const Icon(Icons.vibration),
-                initialValue: Prefs().reduceVibrationFeedback,
-                onToggle: (bool value) {
-                  setState(() {
-                    Prefs().reduceVibrationFeedback = value;
-                  });
-                },
-              ),
-              SettingsTile.switchTile(
-                title: Text(L10n.of(context).readingPageShowActionLabels),
-                leading: const Icon(Icons.subtitles_outlined),
-                initialValue: Prefs().showActionLabels,
-                onToggle: (bool value) {
-                  setState(() {
-                    Prefs().showActionLabels = value;
-                  });
-                },
-                description:
-                    Text(L10n.of(context).readingPageShowActionLabelsTips),
-              ),
-            ]),
+            ),
+          ],
+        ),
         SettingsSection(
-            title: Text(L10n.of(context).settingsBookshelfCover),
-            tiles: [
-              CustomSettingsTile(
-                  child: ListTile(
-                title: Text(L10n.of(context).settingsBookshelfCoverWidth),
-                subtitle: Row(
-                  children: [
-                    Text(Prefs().bookCoverWidth.toStringAsFixed(0)),
-                    Expanded(
-                      child: Slider(
-                        value: Prefs().bookCoverWidth,
-                        onChanged: (value) {
-                          setState(() {
-                            Prefs().bookCoverWidth = value;
-                          });
-                        },
-                        max: 260,
-                        min: 80,
-                        divisions: 18,
+          title: Text(L10n.of(context).settingsBookshelfCover),
+          tiles: [
+            CustomSettingsTile(
+              child: SettingFocus.mark(
+                context,
+                L10n.of(context).settingsBookshelfCoverWidth,
+                ListTile(
+                  title: Text(L10n.of(context).settingsBookshelfCoverWidth),
+                  subtitle: Row(
+                    children: [
+                      Text(Prefs().bookCoverWidth.toStringAsFixed(0)),
+                      Expanded(
+                        child: Slider(
+                          value: Prefs().bookCoverWidth,
+                          onChanged: (value) {
+                            setState(() {
+                              Prefs().bookCoverWidth = value;
+                            });
+                          },
+                          max: 260,
+                          min: 80,
+                          divisions: 18,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              )),
-              SettingsTile.switchTile(
-                title: Text(
-                    L10n.of(context).settingsBookshelfDefaultCoverShowTitle),
-                leading: const Icon(Icons.title),
-                initialValue: Prefs().showBookTitleOnDefaultCover,
-                onToggle: (bool value) {
-                  setState(() {
-                    Prefs().showBookTitleOnDefaultCover = value;
-                  });
-                },
               ),
-              SettingsTile.switchTile(
-                title: Text(
-                    L10n.of(context).settingsBookshelfDefaultCoverShowAuthor),
-                leading: const Icon(Icons.person),
-                initialValue: Prefs().showAuthorOnDefaultCover,
-                onToggle: (bool value) {
-                  setState(() {
-                    Prefs().showAuthorOnDefaultCover = value;
-                  });
-                },
+            ),
+            SettingsTile.switchTile(
+              title: Text(
+                L10n.of(context).settingsBookshelfDefaultCoverShowTitle,
               ),
-              // SettingsTile.switchTile(
-              //   title: Text(
-              //       L10n.of(context).settingsAdvancedUseOriginalCoverRatio),
-              //   leading: const Icon(Icons.photo_size_select_large_outlined),
-              //   initialValue: Prefs().useOriginalCoverRatio,
-              //   onToggle: (bool value) {
-              //     setState(() {
-              //       Prefs().useOriginalCoverRatio = value;
-              //     });
-              //   },
-              // ),
-            ]),
+              leading: const Icon(Icons.title),
+              initialValue: Prefs().showBookTitleOnDefaultCover,
+              onToggle: (bool value) {
+                setState(() {
+                  Prefs().showBookTitleOnDefaultCover = value;
+                });
+              },
+            ),
+            SettingsTile.switchTile(
+              title: Text(
+                L10n.of(context).settingsBookshelfDefaultCoverShowAuthor,
+              ),
+              leading: const Icon(Icons.person),
+              initialValue: Prefs().showAuthorOnDefaultCover,
+              onToggle: (bool value) {
+                setState(() {
+                  Prefs().showAuthorOnDefaultCover = value;
+                });
+              },
+            ),
+            // SettingsTile.switchTile(
+            //   title: Text(
+            //       L10n.of(context).settingsAdvancedUseOriginalCoverRatio),
+            //   leading: const Icon(Icons.photo_size_select_large_outlined),
+            //   initialValue: Prefs().useOriginalCoverRatio,
+            //   onToggle: (bool value) {
+            //     setState(() {
+            //       Prefs().useOriginalCoverRatio = value;
+            //     });
+            //   },
+            // ),
+          ],
+        ),
         SettingsSection(
           title: Text(L10n.of(context).settingsAppearanceBottomNavigatorShow),
           tiles: [

@@ -1,5 +1,9 @@
 import 'dart:io';
+
+import 'package:anx_reader/service/book_player/import_session.dart';
+
 import 'dart:typed_data';
+
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/log/common.dart';
@@ -27,9 +31,7 @@ class Server {
       await stop();
     }
 
-    var handler = const shelf.Pipeline()
-        .addMiddleware(shelf.logRequests())
-        .addHandler(_handleRequests);
+    var handler = const shelf.Pipeline().addHandler(_handleRequests);
 
     int port = Prefs().lastServerPort;
 
@@ -37,13 +39,16 @@ class Server {
       _server = await io.serve(handler, '127.0.0.1', port);
     } catch (e, s) {
       AnxLog.warning(
-          'Server: Failed to bind to port $port, trying random port $e', s);
+        'Server: Failed to bind to port $port, trying random port $e',
+        s,
+      );
       _server = await io.serve(handler, '127.0.0.1', 0);
     }
 
     Prefs().lastServerPort = _server!.port;
     AnxLog.info(
-        'Server: Serving at http://${_server?.address.host}:${_server?.port}');
+      'Server: Serving at http://${_server?.address.host}:${_server?.port}',
+    );
   }
 
   int get port {
@@ -64,26 +69,20 @@ class Server {
     return await rootBundle.loadString(path);
   }
 
-  File? _tempFile;
-  String? _tempFileName;
-
-  String setTempFile(File file) {
-    _tempFile = file;
-    _tempFileName =
-        '${DateTime.now().millisecondsSinceEpoch}.${file.path.split('.').last}';
-    return _tempFileName!;
-  }
+  final imports = ImportFiles();
 
   Future<shelf.Response> _handleRequests(shelf.Request request) async {
     final uriPath = request.requestedUri.path;
-    AnxLog.info('Server: Request for $uriPath');
+    final input = imports.lookup(uriPath.substring(1));
 
-    if (_tempFileName != null && uriPath == "/${_tempFileName!}") {
+    if (input != null) {
       return shelf.Response.ok(
-        _tempFile?.openRead(),
+        input.openRead(),
         headers: {
-          'Content-Type': 'application/epub+zip',
-          'Access-Control-Allow-Origin': '*',
+          'Content-Type': path.extension(input.path).toLowerCase() == '.pdf'
+              ? 'application/pdf'
+              : 'application/octet-stream',
+          'Cache-Control': 'no-store',
         },
       );
     }
@@ -98,33 +97,42 @@ class Server {
       );
     } else if (uriPath.startsWith('/fonts/')) {
       Directory fontDir = getFontDir();
-      final file = File(
-          '${fontDir.path}/${path.basename(Uri.decodeComponent(uriPath))}');
-      if (!file.existsSync()) {
+      final segments = request.requestedUri.pathSegments;
+      if (segments.length != 2 || segments.last.contains(RegExp(r'[/\\\x00]'))) {
+        return shelf.Response.notFound('Font not found');
+      }
+      final ext = path.extension(segments.last).toLowerCase();
+      final file = File(path.join(fontDir.path, segments.last));
+      if (!const {'.otf', '.ttf'}.contains(ext) ||
+          await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file) {
         return shelf.Response.notFound('Font not found');
       }
       return shelf.Response.ok(
         file.openRead(),
         headers: {
-          'Content-Type': 'font/opentype',
+          'Content-Type': ext == '.ttf' ? 'font/ttf' : 'font/otf',
           'Access-Control-Allow-Origin': '*',
           'cache-control': 'public, max-age=31536000',
         },
       );
     } else if (uriPath.startsWith('/foliate-js/')) {
-      if (uriPath.endsWith('.epub')) {
-        final file =
-            await rootBundle.load('assets/foliate-js/${uriPath.substring(12)}');
+      if (uriPath.endsWith('.epub') || uriPath.endsWith('.bcmap')) {
+        final file = await rootBundle.load(
+          'assets/foliate-js/${uriPath.substring(12)}',
+        );
         return shelf.Response.ok(
-          file.buffer.asUint8List(),
+          file.buffer.asUint8List(file.offsetInBytes, file.lengthInBytes),
           headers: {
-            'Content-Type': 'application/epub+zip',
+            'Content-Type': uriPath.endsWith('.bcmap')
+                ? 'application/octet-stream'
+                : 'application/epub+zip',
             'Access-Control-Allow-Origin': '*', // Add this line
           },
         );
       }
-      String content =
-          await _loadAsset('assets/foliate-js/${uriPath.substring(12)}');
+      String content = await _loadAsset(
+        'assets/foliate-js/${uriPath.substring(12)}',
+      );
 
       // Determine content type based on file extension
       String contentType;
@@ -140,20 +148,13 @@ class Server {
         contentType = 'application/octet-stream';
       }
 
-      return shelf.Response.ok(
-        content,
-        headers: {
-          'Content-Type': contentType,
-        },
-      );
+      return shelf.Response.ok(content, headers: {'Content-Type': contentType});
     } else if (uriPath.startsWith('/bgimg/')) {
       return await _handleBgimgRequest(request);
     } else {
       return shelf.Response.ok(
         'Request for "${request.url}"',
-        headers: {
-          'Access-Control-Allow-Origin': '*',
-        },
+        headers: {'Access-Control-Allow-Origin': '*'},
       );
     }
   }
@@ -161,7 +162,6 @@ class Server {
   shelf.Response _handleBookRequest(shelf.Request request) {
     final bookPath = Uri.decodeComponent(request.url.path.substring(5));
     final file = File(bookPath);
-    AnxLog.info('Server: Request for book: $bookPath');
     if (!file.existsSync()) {
       return shelf.Response.notFound('Book not found');
     }

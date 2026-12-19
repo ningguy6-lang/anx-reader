@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/text_alignment.dart';
 import 'package:anx_reader/enums/writing_mode.dart';
@@ -38,10 +39,7 @@ class StyleSlider extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        IconAndText(
-          icon: Icon(icon),
-          text: label,
-        ),
+        IconAndText(icon: Icon(icon), text: label),
         Expanded(
           child: Slider(
             padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -154,60 +152,62 @@ class _StyleSettingsState extends State<StyleSettings> {
     }
 
     Row topBottomMarginSlider(BookStyle bookStyle, StateSetter setState) {
-      return Row(children: [
-        Prefs().writingMode == WritingModeEnum.verticalRl
-            ? IconAndText(
-                icon: const Icon(Bootstrap.chevron_bar_right),
-                text: L10n.of(context).readingPageRightMargin,
-              )
-            : IconAndText(
-                icon: const Icon(Bootstrap.chevron_bar_up),
-                text: L10n.of(context).readingPageTopMargin,
-              ),
-        Expanded(
-          child: Slider(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            value: bookStyle.topMargin,
-            onChanged: (double value) {
-              setState(() {
-                bookStyle.topMargin = value;
-                epubPlayerKey.currentState?.changeStyle(bookStyle);
-                Prefs().saveBookStyleToPrefs(bookStyle);
-              });
-            },
-            min: 0,
-            max: 200,
-            divisions: 10,
-            label: (bookStyle.topMargin / 20).toStringAsFixed(0),
+      return Row(
+        children: [
+          Prefs().writingMode == WritingModeEnum.verticalRl
+              ? IconAndText(
+                  icon: const Icon(Bootstrap.chevron_bar_right),
+                  text: L10n.of(context).readingPageRightMargin,
+                )
+              : IconAndText(
+                  icon: const Icon(Bootstrap.chevron_bar_up),
+                  text: L10n.of(context).readingPageTopMargin,
+                ),
+          Expanded(
+            child: Slider(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              value: bookStyle.topMargin,
+              onChanged: (double value) {
+                setState(() {
+                  bookStyle.topMargin = value;
+                  epubPlayerKey.currentState?.changeStyle(bookStyle);
+                  Prefs().saveBookStyleToPrefs(bookStyle);
+                });
+              },
+              min: 0,
+              max: 200,
+              divisions: 10,
+              label: (bookStyle.topMargin / 20).toStringAsFixed(0),
+            ),
           ),
-        ),
-        Prefs().writingMode == WritingModeEnum.verticalRl
-            ? IconAndText(
-                icon: const Icon(Bootstrap.chevron_bar_left),
-                text: L10n.of(context).readingPageLeftMargin,
-              )
-            : IconAndText(
-                icon: const Icon(Bootstrap.chevron_bar_down),
-                text: L10n.of(context).readingPageBottomMargin,
-              ),
-        Expanded(
-          child: Slider(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            value: bookStyle.bottomMargin,
-            onChanged: (double value) {
-              setState(() {
-                bookStyle.bottomMargin = value;
-                epubPlayerKey.currentState?.changeStyle(bookStyle);
-                Prefs().saveBookStyleToPrefs(bookStyle);
-              });
-            },
-            min: 0,
-            max: 200,
-            divisions: 10,
-            label: (bookStyle.bottomMargin / 20).toStringAsFixed(0),
+          Prefs().writingMode == WritingModeEnum.verticalRl
+              ? IconAndText(
+                  icon: const Icon(Bootstrap.chevron_bar_left),
+                  text: L10n.of(context).readingPageLeftMargin,
+                )
+              : IconAndText(
+                  icon: const Icon(Bootstrap.chevron_bar_down),
+                  text: L10n.of(context).readingPageBottomMargin,
+                ),
+          Expanded(
+            child: Slider(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              value: bookStyle.bottomMargin,
+              onChanged: (double value) {
+                setState(() {
+                  bookStyle.bottomMargin = value;
+                  epubPlayerKey.currentState?.changeStyle(bookStyle);
+                  Prefs().saveBookStyleToPrefs(bookStyle);
+                });
+              },
+              min: 0,
+              max: 200,
+              divisions: 10,
+              label: (bookStyle.bottomMargin / 20).toStringAsFixed(0),
+            ),
           ),
-        ),
-      ]);
+        ],
+      );
     }
 
     Widget fontWeightSlider(BookStyle bookStyle, StateSetter setState) {
@@ -257,35 +257,37 @@ class _StyleSettingsState extends State<StyleSettings> {
         {
           "icon": Icons.auto_awesome,
           "text": L10n.of(context).textAlignmentAuto,
-          "value": TextAlignmentEnum.auto
+          "value": TextAlignmentEnum.auto,
         },
         {
           "icon": Icons.format_align_left,
           "text": L10n.of(context).textAlignmentLeft,
-          "value": TextAlignmentEnum.left
+          "value": TextAlignmentEnum.left,
         },
         {
           "icon": Icons.format_align_center,
           "text": L10n.of(context).textAlignmentCenter,
-          "value": TextAlignmentEnum.center
+          "value": TextAlignmentEnum.center,
         },
         {
           "icon": Icons.format_align_right,
           "text": L10n.of(context).textAlignmentRight,
-          "value": TextAlignmentEnum.right
+          "value": TextAlignmentEnum.right,
         },
         {
           "icon": Icons.format_align_justify,
           "text": L10n.of(context).textAlignmentJustify,
-          "value": TextAlignmentEnum.justify
+          "value": TextAlignmentEnum.justify,
         },
       ];
 
       return StatefulBuilder(
         builder: (context, setState) => Row(
           children: [
-            Icon(Icons.format_align_left,
-                color: Theme.of(context).colorScheme.onSurfaceVariant),
+            Icon(
+              Icons.format_align_left,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
             const SizedBox(width: 12),
             Text(L10n.of(context).textAlignment),
             const Spacer(),
@@ -322,12 +324,36 @@ class _StyleSettingsState extends State<StyleSettings> {
       return StatefulBuilder(
         builder: (BuildContext context, StateSetter setState) => Column(
           children: [
-            textIndent(bookStyle, setState),
-            sideMarginSlider(bookStyle, setState),
-            topBottomMarginSlider(bookStyle, setState),
-            letterSpacingSlider(bookStyle, setState),
-            fontWeightSlider(bookStyle, setState),
-            headingFontSizeSlider(bookStyle, setState),
+            SettingFocus.mark(
+              context,
+              L10n.of(context).readingPageIndent,
+              textIndent(bookStyle, setState),
+            ),
+            SettingFocus.mark(
+              context,
+              L10n.of(context).readingPageSideMargin,
+              sideMarginSlider(bookStyle, setState),
+            ),
+            SettingFocus.mark(
+              context,
+              L10n.of(context).readingPageTopMargin,
+              topBottomMarginSlider(bookStyle, setState),
+            ),
+            SettingFocus.mark(
+              context,
+              L10n.of(context).readingPageLetterSpacing,
+              letterSpacingSlider(bookStyle, setState),
+            ),
+            SettingFocus.mark(
+              context,
+              L10n.of(context).readingPageFontWeight,
+              fontWeightSlider(bookStyle, setState),
+            ),
+            SettingFocus.mark(
+              context,
+              L10n.of(context).headingFontSize,
+              headingFontSizeSlider(bookStyle, setState),
+            ),
           ],
         ),
       );
@@ -337,13 +363,25 @@ class _StyleSettingsState extends State<StyleSettings> {
       padding: const EdgeInsets.all(8.0),
       child: Column(
         children: [
-          useBookStylesSwitch(),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).useBookStyles,
+            useBookStylesSwitch(),
+          ),
           const Divider(),
           sliders(),
           const SizedBox(height: 16),
           const Divider(),
-          textAlignment(),
-          CustomCSSEditor(),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).textAlignment,
+            textAlignment(),
+          ),
+          SettingFocus.mark(
+            context,
+            L10n.of(context).customCssEnabled,
+            CustomCSSEditor(),
+          ),
         ],
       ),
     );

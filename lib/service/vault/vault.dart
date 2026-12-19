@@ -212,6 +212,7 @@ class Vault {
             'note',
             'progress',
             'report',
+            'evidence',
           }.contains((event['key'] as String).split('/').first),
     );
     check(
@@ -294,7 +295,7 @@ class Vault {
   Future<File?> _fetchCover(Json event) async {
     try {
       return await _books.download(BookObject.fromEvent(event));
-    } on DavAuthorizationFailure {
+    } on StorageAuthorizationFailure {
       rethrow;
     } catch (e) {
       if (e is VaultFailure ||
@@ -440,19 +441,19 @@ class Vault {
         _merge(events, event);
       }
     }
-    check(!requireExisting || version > 0, '没有找到已连接的书库，已停止同步，请核对目录');
+    if (requireExisting && version == 0) {
+      throw VaultHistoryFailure('没有找到已连接的书库，已停止同步，请核对目录');
+    }
     final confirmed = state['confirmed'] as Json;
-    check(
-      version >= state['version'] &&
-          confirmed.entries.every(
-            (e) =>
-                events.containsKey(e.key) && hashOf(events[e.key]!) == e.value,
-          ) &&
-          (state['branches'] as Json).entries.every(
-            (e) => summaries[e.key] == e.value,
-          ),
-      '检测到历史回退或分支缺失，停止同步',
-    );
+    if (!(version >= state['version'] &&
+        confirmed.entries.every(
+          (e) => events.containsKey(e.key) && hashOf(events[e.key]!) == e.value,
+        ) &&
+        (state['branches'] as Json).entries.every(
+          (e) => summaries[e.key] == e.value,
+        ))) {
+      throw VaultHistoryFailure('检测到历史回退或分支缺失，停止同步');
+    }
     return (head, events, summaries, version);
   }
 
@@ -576,11 +577,8 @@ class Vault {
         previous = Vault(store, dir, previousLocal);
         state = await previous._load();
       }
-      if (snapshot != null) {
-        upload = await snapshot.project(state['paths'] ?? {});
-      }
       final staged = <String>{
-        if (upload != null)
+        if (upload != null || snapshot != null)
           for (final e in (state['pending'] as Json).values)
             if (e['object'] != null) e['object']['id'] as String,
       };
@@ -599,8 +597,15 @@ class Vault {
         for (final e in events.values) {
           if (e['object'] != null) published.add(BookObject.fromEvent(e).name);
         }
+        if (snapshot != null && attempt == 0) {
+          final links = state['paths'] ??= <String, dynamic>{};
+          await snapshot.project(links);
+          snapshot = await snapshot.separateEditions(links, () => _save(state));
+          upload = snapshot.library;
+        }
         // Only the authenticated directory is needed to merge metadata.
         if (upload != null && attempt == 0) {
+          await snapshot?.ensureCurrent();
           await _preparePending(state, previous, events);
           await _queue(state, upload, existing);
         }
@@ -633,6 +638,7 @@ class Vault {
         final conflicts = tips.values.where(_diverged).length;
         final sorted = events.keys.toList()..sort();
         if (upload != null && changed) {
+          await snapshot?.ensureCurrent();
           await _publish(state, published);
           final name = conditional ? 'head' : 'branch-${token()}';
           final data = {
@@ -682,7 +688,7 @@ class Vault {
           conditional: conditional,
         );
       }
-      throw VaultFailure('目录持续变化，队列已保留，请稍后重试');
+      throw VaultRetry('目录持续变化，队列已保留，请稍后重试');
     } finally {
       _busy.remove(dir.absolute.path);
     }

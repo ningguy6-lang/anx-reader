@@ -57,7 +57,23 @@ AGENTS.md
 
 macos/DerivedData/
 
+# Local credentials, build exports and signing material
 .env
+.env.*
+!.env.example
+!.env.*.example
+.local-build/
+.secrets/
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.keystore
+*.keychain-db
+*.mobileprovision
+*.provisionprofile
+identity.sha1
 *.jks
 key.properties
 google_service_account.json
@@ -66,7 +82,13 @@ google_service_account.json
 **/fastlane/screenshots
 **/fastlane/test_output
 
-google_service_account.json
+# Local reading data, including SQLite journals
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
 
 # FVM Version Cache
 .fvm/

@@ -351,6 +351,8 @@ class _BookTocState extends ConsumerState<BookToc> {
           LinearProgressIndicator(
             value: progressValue,
           ),
+        if (tocSearchState.warning case final warning?)
+          Padding(padding: const EdgeInsets.all(8), child: Text(warning)),
         Expanded(
           child: searchResults.isEmpty
               ? const SizedBox()

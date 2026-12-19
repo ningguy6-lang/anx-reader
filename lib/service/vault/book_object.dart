@@ -110,7 +110,7 @@ class BookTransfer {
         var index = 0, written = 0;
         await for (final plain in _frames(source, math.min(frameSize, size))) {
           written += plain.length;
-          check(written <= size);
+          checkStable(written <= size, '文件大小发生变化');
           final bytes = await crypt(
             _context(id, key, size, index++),
             plain,
@@ -120,12 +120,12 @@ class BookTransfer {
           await out.writeFrom(bytes);
           yield plain;
         }
-        check(written == size && size > 0, '文件大小发生变化');
+        checkStable(written == size && size > 0, '文件大小发生变化');
       }
 
       try {
         final hash = await sha256.bind(encrypt()).first;
-        check(key.split('/').last == hash.toString(), '文件已变更，请重新同步');
+        checkStable(key.split('/').last == hash.toString(), '文件已变更，请重新同步');
         await out.flush();
       } finally {
         encrypted.close();

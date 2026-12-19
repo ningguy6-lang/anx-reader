@@ -6,6 +6,7 @@ import 'package:anx_reader/enums/excerpt_share_template.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/font_model.dart';
 import 'package:anx_reader/providers/font_list.dart';
+import 'package:anx_reader/service/font.dart';
 import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/save_img.dart';
@@ -59,6 +60,25 @@ class _ExcerptShareBottomSheetState
   ExcerptShareTemplateEnum get _template => Prefs().excerptShareTemplate;
 
   FontModel get _font => Prefs().excerptShareFont;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFont(_font, select: false);
+  }
+
+  Future<void> _loadFont(FontModel font, {required bool select}) async {
+    try {
+      await FontLibrary.load(font);
+      if (mounted) {
+        setState(() {
+          if (select) _font = font;
+        });
+      }
+    } catch (_) {
+      if (mounted && select) AnxToast.show('无法加载字体');
+    }
+  }
 
   set _colorIndex(int index) {
     Prefs().excerptShareColorIndex = index;
@@ -239,9 +259,7 @@ class _ExcerptShareBottomSheetState
                                     selected: _font == font,
                                     onSelected: (selected) {
                                       if (selected) {
-                                        setState(() {
-                                          _font = font;
-                                        });
+                                        _loadFont(font, select: true);
                                       }
                                     },
                                   ),

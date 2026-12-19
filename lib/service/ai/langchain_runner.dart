@@ -2,16 +2,49 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:anx_reader/utils/ai_reasoning_parser.dart';
-import 'package:anx_reader/utils/log/common.dart';
 import 'package:langchain/langchain.dart';
 
 class CancelableLangchainRunner {
   static const String thinkTag = '<think/>';
   StreamSubscription<ChatResult>? _subscription;
 
+  bool _cancelled = false;
+  bool _released = false;
+  StreamController<String>? _output;
+  BaseChatModel? _model;
+  Completer<void>? _round;
+  bool get cancelled => _cancelled;
+
   void cancel() {
-    _subscription?.cancel();
+    _cancelled = true;
+    final round = _round;
+    if (round != null && !round.isCompleted) round.complete();
+    final output = _output;
+    if (output != null && !output.isClosed) unawaited(output.close());
+    unawaited(_release());
+  }
+
+  void _attach(BaseChatModel model, StreamController<String> output) {
+    if (_model != null) throw StateError('Use a new runner for each request');
+    _model = model;
+    _output = output;
+    output.onCancel = cancel;
+    if (_cancelled) cancel();
+  }
+
+  Future<void> _release() async {
+    if (_released || _model == null) return;
+    _released = true;
+    final sub = _subscription;
     _subscription = null;
+    // An async generator may wait for its HTTP response before cancelling.
+    // Release the transport immediately, even when that response never comes.
+    await _closeModel(_model!);
+    try {
+      await sub?.cancel();
+    } catch (_) {
+      // The transport was already closed.
+    }
   }
 
   Stream<String> stream({
@@ -26,9 +59,18 @@ class CancelableLangchainRunner {
     late StreamController<String> controller;
     controller = StreamController<String>(
       onListen: () {
-        final source = model.stream(prompt);
+        if (_cancelled) return;
+        late final Stream<ChatResult> source;
+        try {
+          source = model.stream(prompt);
+        } catch (error, stack) {
+          controller.addError(error, stack);
+          unawaited(controller.close());
+          return;
+        }
         _subscription = source.listen(
           (event) {
+            if (_cancelled) return;
             final rawChunk = event.output.content;
             final reasoningChunk = event.output.reasoningContent;
             if (rawChunk.isEmpty && reasoningChunk.isEmpty) {
@@ -74,28 +116,17 @@ class CancelableLangchainRunner {
           onError: (Object error, StackTrace stackTrace) {
             if (!controller.isClosed) {
               controller.addError(error, stackTrace);
+              unawaited(controller.close());
             }
           },
-          onDone: () async {
-            await _closeModel(model);
-            if (!controller.isClosed) {
-              await controller.close();
-            }
-            _subscription = null;
+          onDone: () {
+            if (!controller.isClosed) unawaited(controller.close());
           },
-          cancelOnError: false,
+          cancelOnError: true,
         );
       },
-      onCancel: () async {
-        await _subscription?.cancel();
-        _subscription = null;
-        await _closeModel(model);
-        if (!controller.isClosed) {
-          await controller.close();
-        }
-      },
     );
-
+    _attach(model, controller);
     return controller.stream;
   }
 
@@ -106,10 +137,12 @@ class CancelableLangchainRunner {
     required String input,
     ChatMessage? systemMessage,
     int maxIterations = 120,
+    Future<void> Function(List<ChatMessage>)? beforeCall,
   }) {
     final controller = StreamController<String>();
 
-    Future<void>(() async {
+    controller.onListen = () async {
+      if (_cancelled) return;
       final parser = const ToolsAgentOutputParser();
       final toolMap = <String, Tool>{
         for (final tool in tools) tool.name: tool,
@@ -122,12 +155,8 @@ class CancelableLangchainRunner {
       var iterations = 0;
 
       void emit() {
-        if (controller.isClosed) return;
-        controller.add(
-          _composeAgentPayload(
-            timeline: timeline,
-          ),
-        );
+        if (_cancelled || controller.isClosed) return;
+        controller.add(_composeAgentPayload(timeline: timeline));
       }
 
       void appendThinkingChunk(String text) {
@@ -183,59 +212,70 @@ class CancelableLangchainRunner {
       var streamFailed = false;
 
       try {
-        while (iterations < maxIterations && !controller.isClosed) {
+        while (!_cancelled &&
+            iterations < maxIterations &&
+            !controller.isClosed) {
           final promptMessages = buildConversation();
           if (promptMessages.isEmpty) {
             throw StateError('Agent prompt messages cannot be empty');
           }
 
+          if (beforeCall != null) await beforeCall(promptMessages);
+          if (_cancelled || controller.isClosed) return;
           final prompt = PromptValue.chat(promptMessages);
           final options = model.defaultOptions.copyWith(tools: toolSpecs);
 
           ChatResult? aggregated;
-          final completer = Completer<void>();
-          _subscription = model.stream(prompt, options: options).listen(
-            (chunk) {
-              final normalizedChunk = _normalizeThinkChunk(chunk);
+          final completer = _round = Completer<void>();
+          if (_cancelled) return;
+          _subscription = model
+              .stream(prompt, options: options)
+              .listen(
+                (chunk) {
+                  if (_cancelled) return;
+                  final normalizedChunk = _normalizeThinkChunk(chunk);
 
-              aggregated = aggregated == null
-                  ? normalizedChunk
-                  : aggregated!.concat(normalizedChunk);
-              final output = aggregated!.output;
-              final reasoningChunk = normalizedChunk.output.reasoningContent;
+                  aggregated = aggregated == null
+                      ? normalizedChunk
+                      : aggregated!.concat(normalizedChunk);
+                  final output = aggregated!.output;
+                  final reasoningChunk =
+                      normalizedChunk.output.reasoningContent;
 
-              if (reasoningChunk.isNotEmpty) {
-                appendThinkingChunk(reasoningChunk);
-                emit();
-              }
+                  if (reasoningChunk.isNotEmpty) {
+                    appendThinkingChunk(reasoningChunk);
+                    emit();
+                  }
 
-              if (output.toolCalls.isEmpty) {
-                final textChunk = normalizedChunk.output.content;
-                if (textChunk.isNotEmpty) {
-                  appendReplyChunk(textChunk);
-                  emit();
-                }
-              }
-            },
-            onError: (Object error, StackTrace stack) {
-              streamFailed = true;
-              if (!controller.isClosed) {
-                controller.addError(error, stack);
-              }
-              if (!completer.isCompleted) {
-                completer.completeError(error, stack);
-              }
-            },
-            onDone: () {
-              _subscription = null;
-              if (!completer.isCompleted) {
-                completer.complete();
-              }
-            },
-            cancelOnError: true,
-          );
+                  if (output.toolCalls.isEmpty) {
+                    final textChunk = normalizedChunk.output.content;
+                    if (textChunk.isNotEmpty) {
+                      appendReplyChunk(textChunk);
+                      emit();
+                    }
+                  }
+                },
+                onError: (Object error, StackTrace stack) {
+                  streamFailed = true;
+                  if (!controller.isClosed) {
+                    controller.addError(error, stack);
+                  }
+                  if (!completer.isCompleted) {
+                    completer.completeError(error, stack);
+                  }
+                },
+                onDone: () {
+                  _subscription = null;
+                  if (!completer.isCompleted) {
+                    completer.complete();
+                  }
+                },
+                cancelOnError: true,
+              );
 
           await completer.future;
+          _round = null;
+          if (_cancelled) return;
 
           if (aggregated == null) {
             throw StateError('Model returned no output');
@@ -251,6 +291,7 @@ class CancelableLangchainRunner {
 
           var shouldStop = false;
           for (final action in actions) {
+            if (_cancelled || controller.isClosed) return;
             if (action is AgentFinish) {
               shouldStop = true;
               break;
@@ -279,31 +320,37 @@ class CancelableLangchainRunner {
               } catch (e) {
                 message = 'Invalid tool input: $e';
               }
-              final observation = message == null
-                  ? await tool.invoke(toolInput)
-                  : 'Error: $message';
+              if (message != null) throw FormatException(message);
+              // Give a stop from the pending-step callback priority over invocation.
+              await Future<void>.delayed(Duration.zero);
+              if (_cancelled) return;
+              final observation = await tool.invoke(toolInput);
+              if (_cancelled) return;
               final observationText = observation.toString();
+              if (observationText.startsWith('{')) {
+                Object? data;
+                try {
+                  data = jsonDecode(observationText);
+                } on FormatException {
+                  // Plain text from a tool can start with a brace.
+                }
+                if (data is Map && data['status'] == 'error') {
+                  throw StateError('Tool failed');
+                }
+              }
               toolStep.status = ToolStepStatus.success;
               toolStep.output = observationText;
               toolStep.observation = observationText;
               emit();
               steps.add(
-                AgentStep(
-                  action: agentAction,
-                  observation: observationText,
-                ),
+                AgentStep(action: agentAction, observation: observationText),
               );
             } catch (error) {
-              AnxLog.severe(
-                  'Tool ${agentAction.tool} execution failed: $error');
-              final message = error.toString();
+              if (_cancelled) return;
               toolStep.status = ToolStepStatus.failed;
-              toolStep.error = message;
-              toolStep.observation = message;
-              appendReplyChunk('Tool ${agentAction.tool} failed: $message');
+              toolStep.error = 'Tool failed';
               emit();
-              shouldStop = true;
-              break;
+              rethrow;
             }
 
             if (tool.returnDirect) {
@@ -320,21 +367,21 @@ class CancelableLangchainRunner {
           }
 
           iterations += 1;
+          await Future<void>.delayed(Duration.zero);
+        }
+        if (!_cancelled && iterations >= maxIterations) {
+          throw StateError('Tool round limit reached');
         }
       } catch (error, stack) {
-        if (!controller.isClosed && !streamFailed) {
+        if (!_cancelled && !controller.isClosed && !streamFailed) {
           controller.addError(error, stack);
         }
       } finally {
-        await _subscription?.cancel();
-        _subscription = null;
-        await _closeModel(model);
-        if (!controller.isClosed) {
-          await controller.close();
-        }
+        await _release();
+        if (!controller.isClosed) unawaited(controller.close());
       }
-    });
-
+    };
+    _attach(model, controller);
     return controller.stream;
   }
 
@@ -363,9 +410,7 @@ class CancelableLangchainRunner {
     return _cleanThinkChunk(text);
   }
 
-  String _composeAgentPayload({
-    required List<_ReasoningItem> timeline,
-  }) {
+  String _composeAgentPayload({required List<_ReasoningItem> timeline}) {
     final buffer = StringBuffer();
     for (final item in timeline) {
       final tag = item.toTag();
@@ -441,10 +486,7 @@ class CancelableLangchainRunner {
 }
 
 class _ToolStep {
-  _ToolStep({
-    required this.action,
-    required this.status,
-  }) : observation = '';
+  _ToolStep({required this.action, required this.status}) : observation = '';
 
   final AgentAction action;
   ToolStepStatus status;
@@ -495,18 +537,18 @@ enum _ReasoningItemType { think, reply, tool }
 
 class _ReasoningItem {
   _ReasoningItem.think(String text)
-      : reply = text,
-        toolStep = null,
-        type = _ReasoningItemType.think;
+    : reply = text,
+      toolStep = null,
+      type = _ReasoningItemType.think;
 
   _ReasoningItem.reply(String text)
-      : reply = text,
-        toolStep = null,
-        type = _ReasoningItemType.reply;
+    : reply = text,
+      toolStep = null,
+      type = _ReasoningItemType.reply;
 
   _ReasoningItem.tool(this.toolStep)
-      : reply = null,
-        type = _ReasoningItemType.tool;
+    : reply = null,
+      type = _ReasoningItemType.tool;
 
   String? reply;
   final _ToolStep? toolStep;

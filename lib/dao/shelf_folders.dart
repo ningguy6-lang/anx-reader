@@ -13,6 +13,16 @@ class ShelfFolders {
   final Future<Database> Function() _open;
   final Transaction? _transaction;
 
+  Future<T> withTransaction<T>(
+    Future<T> Function(Transaction, ShelfFolders) callback,
+  ) async {
+    final current = _transaction;
+    if (current != null) return callback(current, this);
+    return (await _open()).transaction(
+      (tx) => callback(tx, ShelfFolders._batch(_open, tx)),
+    );
+  }
+
   /// Use the same transaction for every step of an accepted organization plan.
   Future<void> batch(Future<void> Function(ShelfFolders) write) async {
     if (_transaction != null) return write(this);

@@ -18,10 +18,38 @@ class ChapterContentRepository {
     return value.clamp(_minLimit, _maxLimit);
   }
 
-  Future<String> fetchCurrent(
+  Future<Map<String, dynamic>> material(
     WidgetRef ref, {
+    String? href,
     int? maxCharacters,
   }) async {
+    if (!ref.read(currentReadingProvider).isReading) {
+      throw StateError('No active reading session.');
+    }
+    final source = ref.read(chapterContentBridgeProvider)?.source;
+    final limit = _resolveLimit(maxCharacters) ?? _maxLimit;
+    if (source == null) {
+      final text = href == null
+          ? await fetchCurrent(ref, maxCharacters: limit)
+          : await fetchByHref(ref, href: href, maxCharacters: limit);
+      return {'content': text, 'reason': 'unverified', 'complete': false};
+    }
+    if (href != null && href.trim().isEmpty) {
+      throw ArgumentError('href must not be empty');
+    }
+    final range = await source.read(href: href?.trim(), limit: limit);
+    return {
+      'content': range.text,
+      ...range.toJson(includeText: false),
+      'complete':
+          range.readable &&
+          range.reason == null &&
+          range.start == 0 &&
+          range.end == range.total,
+    };
+  }
+
+  Future<String> fetchCurrent(WidgetRef ref, {int? maxCharacters}) async {
     final readingState = ref.read(currentReadingProvider);
     if (!readingState.isReading) {
       throw StateError('No active reading session.');

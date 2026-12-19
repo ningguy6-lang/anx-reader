@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/hint_key.dart';
@@ -42,11 +43,18 @@ class _RejectedShortcutWrite extends Fake implements SharedPreferences {
 class _Recorder extends Fake implements AudioRecorder {
   bool permission = true;
   bool disposed = false;
+  int permissionChecks = 0;
+  int starts = 0;
   final pcm = StreamController<Uint8List>();
   @override
-  Future<bool> hasPermission({bool request = true}) async => permission;
+  Future<bool> hasPermission({bool request = true}) async {
+    permissionChecks++;
+    return permission;
+  }
+
   @override
   Future<Stream<Uint8List>> startStream(RecordConfig config) async {
+    starts++;
     expect(config.encoder, AudioEncoder.pcm16bits);
     expect(config.sampleRate, 16000);
     expect(config.numChannels, 1);
@@ -66,6 +74,46 @@ class _Recorder extends Fake implements AudioRecorder {
     disposed = true;
     unawaited(pcm.close());
   }
+}
+
+class _LiveSocket extends Fake implements WebSocket {
+  final received = StreamController<dynamic>();
+  final sent = <Map<String, dynamic>>[];
+  int connections = 0;
+  Iterable<String> get types => sent.map((e) => e['type'] as String);
+
+  Future<WebSocket> connect(
+    String url,
+    Map<String, String> headers,
+    HttpClient client,
+  ) async {
+    connections++;
+    return this;
+  }
+
+  void emit(String type, [Map<String, String> data = const {}]) =>
+      received.add(jsonEncode({'type': type, ...data}));
+
+  @override
+  StreamSubscription<dynamic> listen(
+    void Function(dynamic)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => received.stream.listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+
+  @override
+  void add(dynamic data) {
+    sent.add(jsonDecode(data as String) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<void> close([int? code, String? reason]) => received.close();
 }
 
 void main() {
@@ -131,11 +179,7 @@ void main() {
   late bool cancelled;
   late String? result;
   late bool? asked;
-  Future<void> start(
-    WidgetTester tester, {
-    bool permission = true,
-    bool canAsk = true,
-  }) async {
+  Future<void> start(WidgetTester tester, {bool permission = true}) async {
     recorder = _Recorder()..permission = permission;
     calls = 0;
     cancelled = false;
@@ -153,7 +197,6 @@ void main() {
         home: Scaffold(
           body: RecordingPane(
             config: const VoiceConfig(),
-            canAsk: canAsk,
             recorder: recorder,
             engine: engine,
             onCancel: () => cancelled = true,
@@ -175,17 +218,17 @@ void main() {
   testWidgets(
     'assistant distinguishes ask from edit-first and plain dictation',
     (tester) async {
-      for (final action in ['说完，问 AI', '先改文字', '转成文字']) {
-        await start(tester, canAsk: action != '转成文字');
-        expect(calls, 0);
-        await tester.tap(find.text(action));
-        await tester.pump();
-        expect(calls, 1);
-        expect(result, '请翻译');
-        expect(asked, action == '说完，问 AI');
-        expect(recorder.disposed, true);
-        await tester.pumpWidget(const SizedBox.shrink());
-      }
+      await start(tester);
+      expect(calls, 0);
+      await tester.tap(find.text('停止录音'));
+      await tester.pump();
+      expect(calls, 0);
+      await tester.tap(find.text('发送给DeepSeek转文字'));
+      await tester.pump();
+      expect(calls, 1);
+      expect(result, '请翻译');
+      expect(asked, false);
+      expect(recorder.disposed, true);
     },
   );
 
@@ -238,7 +281,6 @@ void main() {
               config: const VoiceConfig(),
               recorder: mic,
               engine: engine,
-              canAsk: true,
               onCancel: () {},
               onResult: (_, _) => results++,
             ),
@@ -249,7 +291,9 @@ void main() {
     await tester.pumpAndSettle();
     mic.pcm.add(Uint8List(3200));
     await tester.pump();
-    await tester.tap(find.text('说完，问 AI'));
+    await tester.tap(find.text('停止录音'));
+    await tester.pump();
+    await tester.tap(find.text('发送给DeepSeek转文字'));
     await tester.pump();
     expect(find.text('正在识别…'), findsOneWidget);
     navigator.currentState!.pop();
@@ -259,16 +303,305 @@ void main() {
     expect(mic.disposed, true);
   });
 
-  testWidgets('2 minute cap transcribes the draft without auto asking', (
-    tester,
+  testWidgets(
+    'a cancelled local Doubao recording never opens the realtime socket',
+    (tester) async {
+      var connections = 0;
+      final engine = DoubaoSpeech(
+        'local-only',
+        connect: (_, _, _) async {
+          connections++;
+          throw StateError('must stay offline');
+        },
+      );
+      addTearDown(engine.close);
+      final mic = _Recorder();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RecordingPane(
+              config: const VoiceConfig(
+                provider: SpeechProvider.doubao,
+                keys: {SpeechProvider.doubao: 'test'},
+              ),
+              recorder: mic,
+              engine: engine,
+              onCancel: () {},
+              onResult: (_, _) => fail('unrequested transcript'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      mic.pcm.add(Uint8List(32000));
+      await tester.pump();
+      expect(connections, 0);
+      await tester.tap(find.text('停止录音'));
+      await tester.pumpAndSettle();
+      expect(find.text('发送给豆包转文字'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      expect(connections, 0);
+    },
+  );
+  testWidgets(
+    'Doubao submits one in-memory WAV after consent and queries without audio',
+    (tester) async {
+      final requests = <http.Request>[];
+      final mic = _Recorder();
+      final engine = DoubaoRecordedSpeech(
+        'mock',
+        client: MockClient((request) async {
+          requests.add(request);
+          return http.Response.bytes(
+            utf8.encode(
+              requests.length == 1 ? '{}' : '{"result":{"text":"录音结果"}}',
+            ),
+            200,
+            headers: {
+              'X-Api-Status-Code': '20000000',
+              if (requests.length == 1) 'X-Tt-Logid': 'test-trace-01',
+            },
+          );
+        }),
+      );
+      addTearDown(engine.close);
+      final results = <(String, bool)>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RecordingPane(
+              config: const VoiceConfig(
+                provider: SpeechProvider.doubao,
+                keys: {SpeechProvider.doubao: 'mock'},
+              ),
+              recorder: mic,
+              engine: engine,
+              onCancel: () => fail('unexpected cancellation'),
+              onResult: (text, ask) => results.add((text, ask)),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(mic.starts, 1);
+      expect(find.text('选择音频文件'), findsNothing);
+      // Multiple callbacks and Base64 boundaries, with nonzero samples.
+      final samples = Uint8List.fromList(List.generate(132000, (i) => i % 251));
+      mic.pcm.add(Uint8List.sublistView(samples, 0, 6000));
+      mic.pcm.add(Uint8List.sublistView(samples, 6000));
+      await tester.pump();
+      expect(requests, isEmpty);
+      await tester.tap(find.text('停止录音'));
+      await tester.pumpAndSettle();
+      expect(requests, isEmpty);
+      await tester.tap(find.text('发送给豆包转文字'));
+      await tester.pump();
+      final request = requests.single;
+      expect(
+        request.url.toString(),
+        'https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit',
+      );
+      expect(request.headers['X-Api-Resource-Id'], 'volc.seedasr.auc');
+      expect(request.headers['X-Api-Sequence'], '-1');
+      expect(request.headers['X-Api-Key'], 'mock');
+      expect(request.followRedirects, isFalse);
+      expect(request.headers['X-Tt-Logid'], isNull);
+      expect(request.headers['X-Api-Request-Id'], isNotEmpty);
+      final payload = jsonDecode(utf8.decode(request.bodyBytes));
+      expect(payload['user'], {'uid': '豆包语音'});
+      expect(payload['request'], {
+        'model_name': 'bigmodel',
+        'enable_itn': true,
+        'enable_punc': true,
+        'enable_ddc': true,
+        'show_utterances': false,
+      });
+      final audio = payload['audio'] as Map;
+      expect(audio.keys, unorderedEquals(['data', 'format']));
+      expect(audio['format'], 'wav');
+      final bytes = base64Decode(audio['data'] as String);
+      expect(ascii.decode(bytes.sublist(0, 4)), 'RIFF');
+      expect(ascii.decode(bytes.sublist(8, 12)), 'WAVE');
+      final header = ByteData.sublistView(bytes);
+      expect(header.getUint16(22, Endian.little), 1);
+      expect(header.getUint32(24, Endian.little), 16000);
+      expect(header.getUint16(34, Endian.little), 16);
+      expect(header.getUint32(40, Endian.little), samples.length);
+      expect(Uint8List.sublistView(bytes, 44), samples);
+      expect(results, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(requests, hasLength(2));
+      final query = requests.last;
+      expect(
+        query.url.toString(),
+        'https://openspeech.bytedance.com/api/v3/auc/bigmodel/query',
+      );
+      expect(query.method, 'POST');
+      expect(query.headers['X-Api-Key'], 'mock');
+      expect(query.headers['X-Api-Resource-Id'], 'volc.seedasr.auc');
+      expect(query.headers['X-Api-Sequence'], isNull);
+      expect(
+        query.headers['X-Api-Request-Id'],
+        request.headers['X-Api-Request-Id'],
+      );
+      expect(query.headers['X-Tt-Logid'], 'test-trace-01');
+      expect(query.body, '{}');
+      expect(results, [('录音结果', false)]);
+      expect(mic.disposed, isTrue);
+    },
+  );
+
+  Future<void> mountLive(
+    WidgetTester tester,
+    _Recorder mic,
+    _LiveSocket socket,
+    List<(String, bool)> results,
   ) async {
-    await start(tester);
-    recorder.pcm.add(Uint8List(maxPcmBytes));
-    await tester.pump();
-    expect(calls, 1);
-    expect(asked, false);
-    expect(result, '请翻译');
-  });
+    final engine = DoubaoSpeech('mock', connect: socket.connect);
+    addTearDown(engine.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RecordingPane(
+            key: UniqueKey(),
+            config: const VoiceConfig(
+              provider: SpeechProvider.doubao,
+              keys: {SpeechProvider.doubao: 'mock'},
+              doubaoMode: SpeechMode.realtime,
+            ),
+            recorder: mic,
+            engine: engine,
+            onCancel: () {},
+            onResult: (text, ask) => results.add((text, ask)),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('开始实时转写'), findsOneWidget);
+    expect(mic.permissionChecks, 0);
+    expect(mic.starts, 0);
+    expect(socket.connections, 0);
+  }
+
+  testWidgets(
+    'live Doubao shows partials while recording and only inserts acknowledged final text',
+    (tester) async {
+      final mic = _Recorder();
+      final socket = _LiveSocket();
+      final results = <(String, bool)>[];
+      await mountLive(tester, mic, socket, results);
+      await tester.tap(find.text('开始实时转写'));
+      await tester.pump();
+      expect(socket.types, ['session.create']);
+      expect(mic.starts, 0);
+      socket.emit('session.created');
+      await tester.pump();
+      expect(mic.starts, 1);
+      mic.pcm.add(Uint8List(1800));
+      await tester.pump();
+      expect(socket.types, ['session.create', 'input_audio_buffer.append']);
+      socket.emit('conversation.item.input_audio_transcription.partial', {
+        'item_id': '1',
+        'partial_transcript': '你好',
+      });
+      await tester.pump(); // Deliver the asynchronous socket event.
+      await tester.pump(); // Render the scheduled frame before stopping.
+      expect(find.text('你好'), findsOneWidget);
+      expect(find.text('停止录音'), findsOneWidget);
+      expect(find.text('发送给豆包转文字'), findsNothing);
+      expect(results, isEmpty);
+      await tester.tap(find.text('停止录音'));
+      await tester.pump();
+      expect(socket.types, [
+        'session.create',
+        'input_audio_buffer.append',
+        'input_audio_buffer.append',
+        'session.close',
+      ]);
+      socket.emit('conversation.item.input_audio_transcription.completed', {
+        'item_id': '1',
+        'transcript': '你好。',
+      });
+      await tester.pump();
+      expect(results, isEmpty);
+      socket.emit('session.closed');
+      await tester.pump();
+      expect(results, [('你好。', false)]);
+      expect(mic.disposed, isTrue);
+      expect(socket.received.isClosed, isTrue);
+    },
+  );
+
+  testWidgets(
+    'no live connection on cancel or denied permission, late responses cannot insert',
+    (tester) async {
+      for (final stage in [
+        'ready',
+        'denied',
+        'connecting',
+        'speaking',
+        'finishing',
+      ]) {
+        final mic = _Recorder()..permission = stage != 'denied';
+        final socket = _LiveSocket();
+        final results = <(String, bool)>[];
+        await mountLive(tester, mic, socket, results);
+        if (stage != 'ready') {
+          await tester.tap(find.text('开始实时转写'));
+          await tester.pump();
+        }
+        if (stage == 'speaking' || stage == 'finishing') {
+          socket.emit('session.created');
+          await tester.pump();
+          mic.pcm.add(Uint8List(1600));
+          await tester.pump();
+          if (stage == 'finishing') {
+            await tester.tap(find.text('停止录音'));
+            await tester.pump();
+          }
+          socket.emit('conversation.item.input_audio_transcription.completed', {
+            'item_id': '1',
+            'transcript': '迟到',
+          });
+        }
+        if (stage == 'denied') {
+          expect(find.textContaining('允许阅读器使用麦克风'), findsOneWidget);
+        } else {
+          await tester.tap(find.text('取消'));
+        }
+        await tester.pump();
+        expect(results, isEmpty);
+        expect(
+          socket.connections,
+          stage == 'ready' || stage == 'denied' ? 0 : 1,
+        );
+        if (stage == 'connecting') expect(mic.starts, 0);
+        if (stage == 'speaking') {
+          expect(socket.types, isNot(contains('session.close')));
+        }
+        if (stage != 'ready') expect(mic.disposed, isTrue);
+        if (socket.connections != 0) expect(socket.received.isClosed, isTrue);
+      }
+    },
+  );
+
+  testWidgets(
+    '2 minute cap keeps the recording offline until explicit consent',
+    (tester) async {
+      await start(tester);
+      recorder.pcm.add(Uint8List(maxPcmBytes));
+      await tester.pumpAndSettle();
+      expect(calls, 0);
+      expect(result, isNull);
+      await tester.tap(find.text('发送给DeepSeek转文字'));
+      await tester.pump();
+      expect(calls, 1);
+      expect(asked, false);
+      expect(result, '请翻译');
+    },
+  );
 
   testWidgets(
     'failed preference write restores the native shortcut and clears stale cache',

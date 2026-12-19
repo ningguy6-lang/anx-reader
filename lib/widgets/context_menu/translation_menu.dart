@@ -109,7 +109,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
     }
 
     final providers = ref.read(aiProvidersProvider.notifier);
-    final provider = providers.getProviderById(Prefs().selectedAiService);
+    final provider = providers.getSelectedProvider();
     _provider = provider;
     if (provider == null ||
         !SelectionTranslation.configured(provider) ||
@@ -157,7 +157,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
       );
       if (!mounted || _job != job) return;
       setState(() => _busy = false);
-      if (provider.apiKeys.length > 1) providers.advanceKeyIndex(provider.id);
+      if (provider.apiKeys.length > 1) providers.advanceKeyIndex(provider.id,sent:provider);
     } catch (_) {
       if (!mounted || _job != job) return;
       setState(() {

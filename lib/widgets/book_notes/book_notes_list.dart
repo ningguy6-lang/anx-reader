@@ -30,7 +30,7 @@ class BookNotesList extends ConsumerWidget {
   final Book book;
   final bool reading;
   final void Function(BuildContext context, Book book, {List<BookNote>? notes})?
-      exportNotes;
+  exportNotes;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -49,18 +49,16 @@ class BookNotesList extends ConsumerWidget {
   }
 
   Widget _buildContent(
-      BuildContext context, WidgetRef ref, BookNotesState state) {
+    BuildContext context,
+    WidgetRef ref,
+    BookNotesState state,
+  ) {
     return Column(
       children: [
         StickyHeader(
           header: _header(context, ref, state),
           content: state.visibleNotes.isEmpty
-              ? const Column(
-                  children: [
-                    Divider(),
-                    NotesTips(),
-                  ],
-                )
+              ? const Column(children: [Divider(), NotesTips()])
               : Column(
                   children: [
                     HintBanner(
@@ -90,7 +88,7 @@ class BookNotesList extends ConsumerWidget {
     if (state.isSelecting) {
       final allSelected =
           state.selectedNoteIds.length == state.visibleNotes.length &&
-              state.visibleNotes.isNotEmpty;
+          state.visibleNotes.isNotEmpty;
       return Row(
         children: [
           IconButton(
@@ -222,14 +220,19 @@ class BookNotesList extends ConsumerWidget {
                         Expanded(
                           child: ElevatedButton(
                             style: ElevatedButton.styleFrom(
-                              backgroundColor:
-                                  Theme.of(context).colorScheme.primary,
-                              foregroundColor:
-                                  Theme.of(context).colorScheme.onPrimary,
+                              backgroundColor: Theme.of(context)
+                                  .colorScheme
+                                  .primary,
+                              foregroundColor: Theme.of(context)
+                                  .colorScheme
+                                  .onPrimary,
                             ),
                             onPressed: Navigator.of(context).pop,
-                            child: Text(L10n.of(context).notesPageViewAllNNotes(
-                                state.visibleNotes.length)),
+                            child: Text(
+                              L10n.of(context).notesPageViewAllNNotes(
+                                state.visibleNotes.length,
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -369,7 +372,10 @@ class BookNotesList extends ConsumerWidget {
   }
 
   ActionPane _actionPane(
-      BuildContext context, WidgetRef ref, BookNote bookNote) {
+    BuildContext context,
+    WidgetRef ref,
+    BookNote bookNote,
+  ) {
     return ActionPane(
       motion: const StretchMotion(),
       children: [
@@ -425,8 +431,8 @@ class BookNotesList extends ConsumerWidget {
                               controller: contentController,
                               decoration: InputDecoration(
                                 border: const OutlineInputBorder(),
-                                hintText:
-                                    L10n.of(context).contextMenuAddNoteTips,
+                                hintText: L10n.of(context)
+                                    .contextMenuAddNoteTips,
                               ),
                               maxLines: 3,
                             )
@@ -438,9 +444,7 @@ class BookNotesList extends ConsumerWidget {
                               },
                               child: Text(
                                 bookNote.content,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                ),
+                                style: const TextStyle(fontSize: 16),
                               ),
                             ),
                     ),
@@ -491,7 +495,9 @@ class BookNotesList extends ConsumerWidget {
                       child: TextField(
                         controller: noteController,
                         decoration: InputDecoration(
-                          suffixIcon: DictationButton(controller: noteController),
+                          suffixIcon: DictationButton(
+                            controller: noteController,
+                          ),
                           border: const OutlineInputBorder(),
                           hintText: L10n.of(context).contextMenuAddNoteTips,
                         ),
@@ -520,10 +526,20 @@ class BookNotesList extends ConsumerWidget {
                       createTime: bookNote.createTime,
                       updateTime: DateTime.now(),
                     );
-                    Navigator.of(context).pop();
-                    await ref
-                        .read(bookNotesControllerProvider(book).notifier)
-                        .updateNote(updatedNote);
+                    try {
+                      await ref
+                          .read(bookNotesControllerProvider(book).notifier)
+                          .updateNote(bookNote, updatedNote);
+                      if (context.mounted) Navigator.of(context).pop();
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('未能保存笔记，请检查存储空间或重新加载笔记'),
+                          ),
+                        );
+                      }
+                    }
                   },
                   child: Text(L10n.of(context).commonSave),
                 ),

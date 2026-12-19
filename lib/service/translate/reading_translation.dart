@@ -6,6 +6,7 @@ import 'package:anx_reader/enums/ai_prompts.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/enums/translation_mode.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
+import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/service/ai/prompt_generate.dart';
 import 'package:anx_reader/service/translate/index.dart';
@@ -22,7 +23,8 @@ class ReadingTranslationOptions {
     this.from = LangListEnum.auto,
     this.display = TranslationModeEnum.bilingual,
     this.quality = ReadingQuality.standard,
-    this.ahead = 2,
+    this.ahead = 0,
+    this.includePrevious = false,
   });
 
   final TranslateService service;
@@ -31,13 +33,14 @@ class ReadingTranslationOptions {
   final TranslationModeEnum display;
   final ReadingQuality quality;
   final int ahead;
+  final bool includePrevious;
   static const pageChoices = [0, 1, 2, 3, 5];
   static const contextLimit = 12000;
   bool get ai => service == TranslateService.ai;
   bool get extended =>
       ai &&
       (quality == ReadingQuality.extended ||
-          quality == ReadingQuality.research);
+          quality == ReadingQuality.research && includePrevious);
   static String _key(int bookId) => 'readingTranslation.$bookId';
 
   static List<TranslateService> get services => [
@@ -78,7 +81,7 @@ class ReadingTranslationOptions {
         (v) => v.name == saved?[4],
         orElse: () => ReadingQuality.standard,
       ),
-      ahead: pageChoices.contains(pages) ? pages! : 2,
+      ahead: pageChoices.contains(pages) ? pages! : 0,
     );
   }
 
@@ -96,13 +99,16 @@ class ReadingTranslationOptions {
       other.service == service &&
       other.from == from &&
       other.to == to &&
-      other.quality == quality;
+      other.quality == quality &&
+      other.extended == extended &&
+      other.ahead == ahead;
 
   Map<String, Object> bridge(int id) => {
     'id': id,
     'mode': display.code,
     'ahead': ahead,
     'context': extended ? contextLimit : 0,
+    'contextScope': 'before',
     'batchSize': ai ? 12 : 1,
   };
 }
@@ -135,7 +141,13 @@ class ReadingTranslationSession {
     model?.close();
   }
 
-  Future<List<String>> translate(List<String> paragraphs, String nearby) async {
+  Future<List<String>> translate(
+    List<String> paragraphs,
+    String nearby, {
+    int page = 0,
+  }) async {
+    if (page < 0 || page > options.ahead) throw StateError('未授权预译');
+    final sourceGrant = page == 0 ? ReadingGrant.visible : ReadingGrant.ahead;
     if (_running || _closed) throw StateError('Inactive or busy');
     if (paragraphs.isEmpty ||
         paragraphs.length > (options.ai ? 12 : 1) ||
@@ -174,6 +186,7 @@ class ReadingTranslationSession {
         final result = await model!.findExamples(
           source,
           (term) => lookup!(term, source),
+          source: sourceGrant,
         );
         if (_closed) throw StateError('Closed');
         references.addAll(result.examples);
@@ -200,8 +213,16 @@ class ReadingTranslationSession {
       ];
       final web = options.quality == ReadingQuality.web;
       final response = web
-          ? await model!.translateWithSearch(messages)
-          : await model!.complete(messages);
+          ? await model!.translateWithSearch(messages, source: sourceGrant)
+          : await model!.complete(
+              messages,
+              source: sourceGrant,
+              extra: {
+                if (options.extended) ReadingGrant.context,
+                if (options.quality == ReadingQuality.research)
+                  ReadingGrant.examples,
+              },
+            );
       if (_closed) throw StateError('Closed');
       final translated = decodeBatch(response, paragraphs.length);
       if (web) {

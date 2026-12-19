@@ -1,3 +1,4 @@
+import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/shelf_tree.dart';
@@ -103,6 +104,7 @@ class ShelfFolderTile extends StatelessWidget {
     super.key,
     required this.folder,
     required this.count,
+    required this.preview,
     required this.open,
     required this.onAction,
     required this.onDrop,
@@ -110,16 +112,20 @@ class ShelfFolderTile extends StatelessWidget {
 
   final TbGroup folder;
   final int count;
+  final List<Book> preview;
   final VoidCallback open;
   final ValueChanged<FolderAction> onAction;
   final ValueChanged<Book> onDrop;
+
+  static double captionHeight(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(40).clamp(40, double.infinity);
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    const radius = BorderRadius.all(Radius.circular(16));
+    const radius = BorderRadius.all(Radius.circular(8));
     final actions = {
       FolderAction.rename: (Icons.edit_outlined, l.shelfRename),
       FolderAction.move: (Icons.drive_file_move_outlined, l.shelfMove),
@@ -131,76 +137,170 @@ class ShelfFolderTile extends StatelessWidget {
       builder: (context, dragging, _) {
         final active = dragging.isNotEmpty;
         return Material(
-          color: active ? colors.primaryContainer : colors.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: radius,
-            side: BorderSide(
-              color: active
-                  ? colors.primary
-                  : colors.outlineVariant.withAlpha(135),
-            ),
-          ),
+          type: MaterialType.transparency,
           child: InkWell(
             borderRadius: radius,
             onTap: open,
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SizedBox(width: 14),
-                Icon(
-                  active ? Icons.folder_open_rounded : Icons.folder_rounded,
-                  size: 34,
-                  color: colors.primary,
-                ),
-                const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  child: ExcludeSemantics(
+                    child: _FolderPreview(books: preview, active: active),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                SizedBox(
+                  height: captionHeight(context),
+                  child: Row(
                     children: [
-                      Text(
-                        folder.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Tooltip(
+                              message: folder.name,
+                              excludeFromSemantics: true,
+                              child: Text(
+                                folder.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  height: 1.35,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              l.bookSyncStatusBooksCount(count),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                height: 1.35,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        l.bookSyncStatusBooksCount(count),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                      SizedBox(
+                        width: 32,
+                        child: PopupMenuButton<FolderAction>(
+                          key: ValueKey('folder-menu-${folder.id}'),
+                          tooltip: l.more,
+                          padding: EdgeInsets.zero,
+                          icon: Icon(
+                            Icons.more_horiz,
+                            size: 20,
+                            color: colors.onSurfaceVariant,
+                          ),
+                          onSelected: onAction,
+                          itemBuilder: (context) => [
+                            for (final action in actions.entries)
+                              PopupMenuItem(
+                                value: action.key,
+                                child: Row(
+                                  children: [
+                                    Icon(action.value.$1, size: 20),
+                                    const SizedBox(width: 12),
+                                    Flexible(child: Text(action.value.$2)),
+                                  ],
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-                PopupMenuButton<FolderAction>(
-                  key: ValueKey('folder-menu-${folder.id}'),
-                  tooltip: l.more,
-                  icon: Icon(Icons.more_horiz, color: colors.onSurfaceVariant),
-                  onSelected: onAction,
-                  itemBuilder: (context) => [
-                    for (final action in actions.entries)
-                      PopupMenuItem(
-                        value: action.key,
-                        child: Row(
-                          children: [
-                            Icon(action.value.$1, size: 20),
-                            const SizedBox(width: 12),
-                            Flexible(child: Text(action.value.$2)),
-                          ],
-                        ),
-                      ),
-                  ],
                 ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+}
+
+class _FolderPreview extends StatelessWidget {
+  const _FolderPreview({required this.books, required this.active});
+
+  final List<Book> books;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    // Keep the frame translucent and the miniature covers at full opacity.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: active
+            ? colors.primaryContainer.withAlpha(160)
+            : colors.surfaceContainerLowest.withAlpha(130),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: active ? colors.primary : colors.outlineVariant.withAlpha(155),
+          width: active ? 2 : 0.8,
+        ),
+        boxShadow: [
+          if (!Prefs().eInkMode)
+            BoxShadow(
+              color: colors.shadow.withAlpha(24),
+              blurRadius: 7,
+              blurStyle: BlurStyle.outer,
+              offset: const Offset(0, 3),
+            ),
+        ],
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final gap = (box.maxWidth * 0.055).clamp(3.0, 10.0);
+          final width = (box.maxWidth - 3 * gap) / 2;
+          final height = (box.maxHeight - 3 * gap) / 2;
+          if (width <= 0 || height <= 0) return const SizedBox.shrink();
+          // Reuse decoded thumbnails across small desktop window resizes.
+          final pixels =
+              (width * MediaQuery.devicePixelRatioOf(context) / 16).ceil() * 16;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (books.isEmpty && !active)
+                Icon(
+                  Icons.folder_outlined,
+                  size: box.maxWidth * 0.42,
+                  color: colors.primary.withAlpha(145),
+                ),
+              for (var i = 0; i < books.length; i++)
+                PositionedDirectional(
+                  start: gap + (i % 2) * (width + gap),
+                  top: gap + (i ~/ 2) * (height + gap),
+                  width: width,
+                  height: height,
+                  child: MediaQuery.withNoTextScaling(
+                    child: BookCover(
+                      book: books[i],
+                      radius: 2,
+                      cacheWidth: pixels,
+                    ),
+                  ),
+                ),
+              if (active)
+                Center(
+                  child: CircleAvatar(
+                    radius: 18,
+                    backgroundColor: colors.primary,
+                    foregroundColor: colors.onPrimary,
+                    child: const Icon(Icons.add_rounded),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

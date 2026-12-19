@@ -47,6 +47,40 @@ void main() {
     },
   );
 
+  test('only an explicit Doubao realtime choice enables live audio', () async {
+    final store = TestStore();
+    for (final oldValue in [false, true]) {
+      await store.write(
+        jsonEncode({
+          'provider': 'doubao',
+          'doubaoFiles': oldValue,
+          'doubao': 'mock',
+        }),
+      );
+      final config = await VoiceConfig.load(store);
+      expect(config.realtime, isFalse);
+      expect(config.doubaoFileMode, DoubaoFileMode.standard);
+      final engine = SpeechEngine.create(config);
+      addTearDown(engine.close);
+      expect(engine, isA<DoubaoRecordedSpeech>());
+    }
+    for (final provider in SpeechProvider.values) {
+      await VoiceConfig(
+        keys: {provider: 'mock'},
+        provider: provider,
+        doubaoMode: SpeechMode.realtime,
+      ).save(store);
+      final saved = await VoiceConfig.load(store);
+      expect(saved.realtime, provider == SpeechProvider.doubao);
+      final engine = SpeechEngine.create(saved);
+      addTearDown(engine.close);
+      expect(
+        engine,
+        saved.realtime ? isA<DoubaoSpeech>() : isA<DeepSeekSpeech>(),
+      );
+    }
+  });
+
   test(
     'DeepSeek sends only one multipart WAV with the exact PCM and Bearer key',
     () async {
@@ -155,6 +189,7 @@ void main() {
           final input = event['session']['audio']['input'];
           expect(input['format'], {'type': 'pcm', 'rate': 16000});
           expect(input['transcription']['model'], 'seed-asr-realtime-2.0');
+          expect(input['transcription']['delay'], 'medium');
           ws.add('{"type":"session.created"}');
         case 'input_audio_buffer.append':
           frames.add(base64Decode(event['audio'] as String));
@@ -270,10 +305,10 @@ void main() {
       addTearDown(chat.close);
       expect(await chat.ask('翻译', '私有选文'), '翻译结果');
       expect(await chat.ask('再解释一下', null), '翻译结果');
-      chat.clearHistory();
+
       expect(await chat.ask('早安', null), '翻译结果');
       expect(jsonEncode(requests[0]), contains('私有选文'));
-      expect(jsonEncode(requests[1]), contains('私有选文'));
+      expect(jsonEncode(requests[1]), isNot(contains('私有选文')));
       expect(jsonEncode(requests[2]), isNot(contains('私有选文')));
     },
   );

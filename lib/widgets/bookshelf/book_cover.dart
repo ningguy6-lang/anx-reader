@@ -12,12 +12,14 @@ class BookCover extends StatelessWidget {
     this.height,
     this.width,
     this.radius,
+    this.cacheWidth,
   });
 
   final Book book;
   final double? height;
   final double? width;
   final double? radius;
+  final int? cacheWidth;
 
   // Calculate text color based on background brightness
   Color _getContrastColor(Color backgroundColor) {
@@ -37,7 +39,7 @@ class BookCover extends StatelessWidget {
       child = Container(
         decoration: BoxDecoration(
           image: DecorationImage(
-            image: FileImage(file),
+            image: ResizeImage.resizeIfNeeded(cacheWidth, null, FileImage(file)),
             fit: BoxFit.cover,
           ),
         ),

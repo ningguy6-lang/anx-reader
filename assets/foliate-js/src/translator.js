@@ -65,12 +65,13 @@
     return rows
   }
 
-  const nearby = (rows, batch, limit) => {
+  const nearby = (rows, batch, limit, scope) => {
     if (!limit) return ''
     let before = '', after = ''
-    const half = Math.floor((limit - 4) / 2)
+    const half = scope === 'before' ? limit : Math.floor((limit - 4) / 2)
     for (let i = batch[0].index - 1; i >= 0 && before.length < half; --i)
       before = rows[i].text + '\n' + before
+    if (scope === 'before') return before.slice(-limit)
     for (let i = batch[batch.length - 1].index + 1; i < rows.length && after.length < half; ++i)
       after += '\n' + rows[i].text
     if (!before && !after) return ''
@@ -212,7 +213,8 @@
       }
     }
 
-    async process(rows, selected, visible, revision) {
+    async process(rows, selected, page, revision) {
+      const visible = page === 0
       if (visible && selected.some(row => this.cache.has(row.key))) this.render(selected)
       const pending = selected.filter(row => !row.node && !this.cache.has(row.key))
       for (let i = 0; i < pending.length;) {
@@ -229,7 +231,7 @@
         const answer = await window.flutter_inappwebview.callHandler('translateReadingBatch', {
           id: this.options.id,
           parts: batch.map(row => row.text),
-          context: nearby(rows, batch, this.options.context),
+          page, context: nearby(rows, batch, this.options.context, this.options.contextScope),
         })
         if (this.closed) return
         if (!Array.isArray(answer) || answer.length !== batch.length ||
@@ -287,7 +289,7 @@
         for (const [page, groups] of pages.entries()) {
           for (const { rows, selected } of groups) {
             if (this.closed || revision !== this.revision) return
-            await this.process(rows, selected, page === 0, revision)
+            await this.process(rows, selected, page, revision)
           }
         }
         // Unopened chapters have no layout yet. Limit their preview by the
@@ -311,7 +313,7 @@
             preview.push(row)
             budget -= row.text.length
           }
-          await this.process(rows, preview, false, revision)
+          await this.process(rows, preview, i, revision)
         }
       } catch {
         if (!this.closed) {

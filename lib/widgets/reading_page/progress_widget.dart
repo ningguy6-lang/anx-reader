@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/page/reading_page.dart';
@@ -39,9 +40,9 @@ class _ProgressWidgetState extends State<ProgressWidget> {
           Text(
             widget.epubPlayerKey.currentState!.chapterTitle,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 20,
-              fontFamily: 'SourceHanSerif',
+              fontFamily: Prefs().displayFont,
               fontWeight: FontWeight.bold,
             ),
           ),
@@ -133,18 +134,18 @@ class ProgressDisplay extends StatelessWidget {
           Text(
             mainText,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 20,
-              fontFamily: 'SourceHanSerif',
+              fontFamily: Prefs().displayFont,
               fontWeight: FontWeight.bold,
             ),
           ),
           Text(
             subText,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 10,
-              fontFamily: 'SourceHanSerif',
+              fontFamily: Prefs().displayFont,
               fontWeight: FontWeight.w300,
             ),
           )

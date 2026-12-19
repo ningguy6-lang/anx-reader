@@ -2,9 +2,9 @@ import 'package:anx_reader/enums/ai_reasoning_effort.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
+import 'package:anx_reader/service/ai/ai_endpoint.dart';
 import 'package:anx_reader/service/ai/ai_model_service.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
-import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/service/ai/prompt_generate.dart';
 import 'package:anx_reader/widgets/ai/ai_stream.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
@@ -15,10 +15,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:uuid/uuid.dart';
 
+String customAiProviderTitle(L10n l10n, AiProtocol protocol) =>
+    '${l10n.settingsAiProviderCustom} ${protocol == AiProtocol.claude ? 'Claude' : 'OpenAI'}';
+
 class AiProviderDetailPage extends ConsumerStatefulWidget {
   final String? providerId; // null for new provider
+  final AiProtocol? template;
 
-  const AiProviderDetailPage({super.key, required this.providerId});
+  const AiProviderDetailPage({
+    super.key,
+    required this.providerId,
+    this.template,
+  });
 
   @override
   ConsumerState<AiProviderDetailPage> createState() =>
@@ -29,13 +37,25 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
   late TextEditingController _nameController;
   late TextEditingController _urlController;
   late TextEditingController _modelController;
+  final _keyController = TextEditingController();
+  final _draftId = '$customAiPrefix${const Uuid().v4()}';
+  AiProvider? _original;
+  bool _exact = false;
+  bool _obscure = true;
+  bool _saving = false;
+  bool _setDefault = false;
+  bool _named = false;
+  bool get _custom => widget.providerId == null
+      ? _selectedProtocol != AiProtocol.gemini
+      : isCustomAiProfile(widget.providerId!);
+  bool get _fixedProtocol =>
+      widget.template != null || (_custom && widget.providerId != null);
 
   AiProtocol _selectedProtocol = AiProtocol.openai;
   AiReasoningEffort _reasoningEffort = AiReasoningEffort.auto;
   List<AiApiKey> _apiKeys = [];
   bool _isModified = false;
   bool _isFetchingModels = false;
-  final GlobalKey _fetchButtonKey = GlobalKey();
 
   @override
   void initState() {
@@ -50,13 +70,35 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     _nameController = TextEditingController(text: provider?.title ?? '');
     _urlController = TextEditingController(text: provider?.url ?? '');
     _modelController = TextEditingController(text: provider?.model ?? '');
-    _selectedProtocol = provider?.protocol ?? AiProtocol.openai;
+    _original = provider;
+    _selectedProtocol =
+        provider?.protocol ?? widget.template ?? AiProtocol.openai;
+    // Preserve arbitrary paths, while standard endpoints remain editable as bases.
+    _exact =
+        provider != null &&
+        _custom &&
+        _preview()?.request.toString() != provider.url;
     _reasoningEffort = provider?.reasoningEffort ?? AiReasoningEffort.auto;
     _apiKeys = provider?.apiKeys.toList() ?? [];
 
     _nameController.addListener(() => setState(() => _isModified = true));
     _urlController.addListener(() => setState(() => _isModified = true));
     _modelController.addListener(() => setState(() => _isModified = true));
+    _keyController.addListener(() => setState(() => _isModified = true));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_named || widget.template == null || _original != null) return;
+    _named = true;
+    final title = customAiProviderTitle(L10n.of(context), _selectedProtocol);
+    final names = ref.read(aiProvidersProvider).map((p) => p.title).toSet();
+    var name = title;
+    for (var i = 2; names.contains(name); i++) {
+      name = '$title $i';
+    }
+    _nameController.text = name;
   }
 
   @override
@@ -64,32 +106,39 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     _nameController.dispose();
     _urlController.dispose();
     _modelController.dispose();
+    _keyController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
+    final provider = _original;
+    final endpoint = _preview();
     final searchApi = SearchApi.identify(
-      _urlController.text,
+      endpoint?.request.toString() ?? _urlController.text,
       _selectedProtocol,
     );
-    final provider = widget.providerId != null
-        ? ref
-              .watch(aiProvidersProvider)
-              .firstWhere((p) => p.id == widget.providerId)
-        : null;
+    final suffix = _selectedProtocol == AiProtocol.claude
+        ? '/messages'
+        : '/chat/completions';
+    final canReuseKey = _canReuseKey(endpoint);
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.providerId == null
+          _fixedProtocol
+              ? customAiProviderTitle(l10n, _selectedProtocol)
+              : widget.providerId == null
               ? l10n.settingsAiProvidersAdd
               : l10n.settingsAiProviderName,
         ),
         actions: [
-          if (_isModified)
-            TextButton(onPressed: _saveProvider, child: Text(l10n.commonSave)),
+          if (_isModified || _custom)
+            TextButton(
+              onPressed: _saving ? null : _saveProvider,
+              child: Text(l10n.commonSave),
+            ),
         ],
       ),
       body: SingleChildScrollView(
@@ -107,48 +156,107 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
             ),
             const SizedBox(height: 16),
 
-            // Protocol Type
-            Text(
-              l10n.settingsAiProviderProtocol,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            AnxSegmentedButton<AiProtocol>(
-              selected: {_selectedProtocol},
-              segments: [
-                SegmentButtonItem(
-                  value: AiProtocol.openai,
-                  label: l10n.settingsAiProviderProtocolOpenai,
-                ),
-                SegmentButtonItem(
-                  value: AiProtocol.claude,
-                  label: l10n.settingsAiProviderProtocolClaude,
-                ),
-                SegmentButtonItem(
-                  value: AiProtocol.gemini,
-                  label: l10n.settingsAiProviderProtocolGemini,
-                ),
-              ],
-              onSelectionChanged: (Set<AiProtocol> selection) {
-                setState(() {
-                  _selectedProtocol = selection.first;
-                  _isModified = true;
-                });
-              },
-            ),
-            const SizedBox(height: 16),
+            if (!_fixedProtocol) ...[
+              Text(
+                l10n.settingsAiProviderProtocol,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              AnxSegmentedButton<AiProtocol>(
+                selected: {_selectedProtocol},
+                segments: [
+                  SegmentButtonItem(
+                    value: AiProtocol.openai,
+                    label: l10n.settingsAiProviderProtocolOpenai,
+                  ),
+                  SegmentButtonItem(
+                    value: AiProtocol.claude,
+                    label: l10n.settingsAiProviderProtocolClaude,
+                  ),
+                  SegmentButtonItem(
+                    value: AiProtocol.gemini,
+                    label: l10n.settingsAiProviderProtocolGemini,
+                  ),
+                ],
+                onSelectionChanged: (Set<AiProtocol> selection) {
+                  setState(() {
+                    _selectedProtocol = selection.first;
+                    _keyController.clear();
+                    _exact = false;
+                    _isModified = true;
+                  });
+                },
+              ),
+              const SizedBox(height: 16),
+            ],
 
             // API URL
             TextField(
               controller: _urlController,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              enableSuggestions: false,
               decoration: InputDecoration(
                 labelText: l10n.settingsAiProviderUrl,
                 border: const OutlineInputBorder(),
-                helperText: _selectedProtocol == AiProtocol.openai
+                hintText: _custom
+                    ? 'https://api.example.com/v1${_exact ? suffix : ''}'
+                    : null,
+                helperText: _custom
+                    ? endpoint?.request.toString() ??
+                          (_selectedProtocol == AiProtocol.claude
+                              ? 'Claude Messages · /v1/messages'
+                              : 'OpenAI Chat Completions · /v1/chat/completions')
+                    : _selectedProtocol == AiProtocol.openai
                     ? l10n.settingsAiProviderUrlHint
                     : null,
+                helperMaxLines: 3,
               ),
             ),
+            if (_custom) ...[
+              if (endpoint?.request.scheme == 'http')
+                Text(
+                  'HTTP 会明文传输密钥和请求内容，远程服务请使用 HTTPS。',
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: Theme.of(context).colorScheme.error),
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('使用完整请求地址'),
+                subtitle: Text(
+                  _exact ? '按填写的地址发送，不追加路径' : '可填基础地址或标准接口地址，自动补全路径',
+                ),
+                value: _exact,
+                onChanged: (v) => setState(() => _exact = v),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _keyController,
+                autocorrect: false,
+                enableSuggestions: false,
+                obscureText: _obscure,
+                decoration: InputDecoration(
+                  labelText: 'API Key',
+                  border: const OutlineInputBorder(),
+                  hintText: canReuseKey ? '已保存，留空沿用' : '粘贴 API Key',
+                  helperText: canReuseKey
+                      ? '已保存在本机，留空沿用原密钥'
+                      : provider?.hasValidKey == true
+                      ? '请求地址已更改，请重新填写密钥'
+                      : '密钥只保存在本机的系统安全存储中',
+                  helperMaxLines: 2,
+                  suffixIcon: IconButton(
+                    tooltip: _obscure ? '显示输入的密钥' : '隐藏密钥',
+                    onPressed: () => setState(() => _obscure = !_obscure),
+                    icon: Icon(
+                      _obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
 
             // Model
@@ -157,16 +265,18 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 Expanded(
                   child: TextField(
                     controller: _modelController,
+                    autocorrect: false,
+                    enableSuggestions: false,
                     decoration: InputDecoration(
                       labelText: l10n.settingsAiProviderModel,
+                      hintText: _custom ? '手动填写模型 ID' : null,
                       border: const OutlineInputBorder(),
                     ),
                   ),
                 ),
-                if (_selectedProtocol == AiProtocol.openai) ...[
+                if (_selectedProtocol != AiProtocol.gemini) ...[
                   const SizedBox(width: 8),
                   AnxButton(
-                    key: _fetchButtonKey,
                     onPressed: _isFetchingModels ? null : _fetchModels,
                     isLoading: _isFetchingModels,
                     child: Text(l10n.settingsAiProviderFetchModels),
@@ -196,70 +306,87 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                       )
                     : Text(l10n.aiWebHint),
               ),
-            _buildAdvancedSettingsCard(context),
+            if (_selectedProtocol == AiProtocol.openai)
+              _buildAdvancedSettingsCard(context),
+            if (_custom &&
+                provider?.enabled != false &&
+                (provider == null ||
+                    ref
+                            .read(aiProvidersProvider.notifier)
+                            .getSelectedProvider()
+                            ?.id !=
+                        provider.id))
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.settingsAiProviderSetDefault),
+                value: _setDefault,
+                onChanged: (v) => setState(() => _setDefault = v),
+              ),
             const SizedBox(height: 16),
 
-            // API Keys Section
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  l10n.settingsAiProviderApiKeys,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.add),
-                  onPressed: _addApiKey,
-                  tooltip: l10n.settingsAiProviderAddKey,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-
-            if (_apiKeys.isEmpty)
-              FilledContainer(
-                margin: const EdgeInsets.symmetric(vertical: 8),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 8,
-                    horizontal: 16,
+            if (!_custom) ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    l10n.settingsAiProviderApiKeys,
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Icon(
-                        Icons.key_off_outlined,
-                        color: Theme.of(context).colorScheme.onSurface
-                            .withAlpha(120),
-                      ),
-                      Text(
-                        l10n.settingsAiProviderNoValidKeys,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  IconButton(
+                    icon: const Icon(Icons.add),
+                    onPressed: _addApiKey,
+                    tooltip: l10n.settingsAiProviderAddKey,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+
+              if (_apiKeys.isEmpty)
+                FilledContainer(
+                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 8,
+                      horizontal: 16,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Icon(
+                          Icons.key_off_outlined,
                           color: Theme.of(context).colorScheme.onSurface
-                              .withAlpha(150),
+                              .withAlpha(120),
                         ),
-                        textAlign: TextAlign.center,
-                      ),
-                      AnxButton.icon(
-                        onPressed: _addApiKey,
-                        icon: const Icon(Icons.add),
-                        label: Text(l10n.settingsAiProviderAddKey),
-                      ),
-                    ],
+                        Text(
+                          l10n.settingsAiProviderNoValidKeys,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.onSurface
+                                    .withAlpha(150),
+                              ),
+                          textAlign: TextAlign.center,
+                        ),
+                        AnxButton.icon(
+                          onPressed: _addApiKey,
+                          icon: const Icon(Icons.add),
+                          label: Text(l10n.settingsAiProviderAddKey),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              )
-            else
-              ..._apiKeys.asMap().entries.map((entry) {
-                final index = entry.key;
-                final apiKey = entry.value;
-                return _buildApiKeyTile(apiKey, index);
-              }),
+                )
+              else
+                ..._apiKeys.asMap().entries.map((entry) {
+                  final index = entry.key;
+                  final apiKey = entry.value;
+                  return _buildApiKeyTile(apiKey, index);
+                }),
 
-            const SizedBox(height: 24),
+              const SizedBox(height: 24),
+            ],
 
             // Test Connection Button (at bottom)
-            if (provider != null)
+            if (provider != null || _custom)
               SizedBox(
                 width: double.infinity,
                 child: AnxButton.outlined(
@@ -440,7 +567,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                       label: apiKey.label,
                       createdAt: apiKey.createdAt,
                     );
-                    _isModified = true;
+                    if (!_isModified) setState(() => _isModified = true);
                   },
                 );
               },
@@ -547,190 +674,223 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     }
   }
 
-  Future<void> _fetchModels() async {
-    final l10n = L10n.of(context);
-    final enabledKeys = _apiKeys.where((k) => k.enabled && k.key.isNotEmpty);
-    if (enabledKeys.isEmpty || _urlController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.settingsAiProviderNoValidKeys)),
-      );
-      return;
-    }
-
-    setState(() => _isFetchingModels = true);
-
+  AiEndpoint? _preview() {
+    if (!_custom || _urlController.text.isEmpty) return null;
     try {
-      final models = await fetchAiModels(
-        url: _urlController.text.trim(),
-        apiKey: enabledKeys.first.key,
+      return AiEndpoint.parse(
+        _urlController.text,
+        _selectedProtocol,
+        exact: _exact,
       );
-
-      if (!mounted) return;
-      setState(() => _isFetchingModels = false);
-
-      if (models.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.settingsAiProviderNoModelsFound)),
-        );
-        return;
-      }
-
-      // Position the dropdown below the fetch button
-      final renderBox =
-          _fetchButtonKey.currentContext?.findRenderObject() as RenderBox?;
-      final offset = renderBox?.localToGlobal(Offset.zero) ?? Offset.zero;
-      final size = renderBox?.size ?? Size.zero;
-
-      final selected = await showMenu<String>(
-        context: context,
-        position: RelativeRect.fromLTRB(
-          offset.dx,
-          offset.dy + size.height,
-          offset.dx + size.width,
-          offset.dy + size.height + 1,
-        ),
-        constraints: BoxConstraints(
-          minWidth: 220,
-          maxHeight: MediaQuery.of(context).size.height * 0.4,
-        ),
-        items: models
-            .map(
-              (modelId) =>
-                  PopupMenuItem<String>(value: modelId, child: Text(modelId)),
-            )
-            .toList(),
-      );
-
-      if (selected != null) {
-        _modelController.text = selected;
-        setState(() => _isModified = true);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isFetchingModels = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n.settingsAiProviderFetchModelsFailed(e.toString()),
-            ),
-          ),
-        );
-      }
+    } on FormatException {
+      return null;
     }
   }
 
-  void _saveProvider() {
+  bool _canReuseKey(AiEndpoint? endpoint) =>
+      _original?.hasValidKey == true &&
+      _original?.protocol == _selectedProtocol &&
+      endpoint?.request.toString() == _original?.url;
+
+  void _message(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Derive the recipient exactly once for model discovery, testing or saving.
+  /// Testing must not change the selected provider or persist a draft.
+  AiProvider? _draft({bool discover = false, bool save = false}) {
     final l10n = L10n.of(context);
-
-    if (_nameController.text.isEmpty || _urlController.text.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(l10n.commonFailed)));
-      return;
+    final title = _nameController.text.trim();
+    if (save && title.isEmpty) {
+      _message('请填写供应商名称');
+      return null;
     }
-
-    final provider = AiProvider(
-      id: widget.providerId ?? const Uuid().v4(),
-      title: _nameController.text,
-      url: _urlController.text,
+    var url = _urlController.text.trim();
+    var keys = _apiKeys;
+    if (_custom) {
+      final AiEndpoint endpoint;
+      try {
+        endpoint = AiEndpoint.parse(url, _selectedProtocol, exact: _exact);
+      } on FormatException catch (e) {
+        _message(e.message);
+        return null;
+      }
+      url = endpoint.request.toString();
+      final key = _keyController.text.trim();
+      if (key.isEmpty && !_canReuseKey(endpoint)) {
+        _message(
+          _original?.hasValidKey == true
+              ? '请求地址已更改，请为新地址重新填写 API Key'
+              : l10n.settingsAiProviderNoValidKeys,
+        );
+        return null;
+      }
+      if (key.isNotEmpty) {
+        if (key == 'YOUR_API_KEY' || RegExp(r'[\r\n]').hasMatch(key)) {
+          _message(l10n.settingsAiProviderNoValidKeys);
+          return null;
+        }
+        keys = [
+          AiApiKey(id: const Uuid().v4(), key: key, createdAt: DateTime.now()),
+        ];
+      }
+    }
+    if (url.isEmpty) {
+      _message('请填写 API 地址');
+      return null;
+    }
+    final model = _modelController.text.trim();
+    if ((!save || _custom) && !discover && model.isEmpty) {
+      _message('请填写模型 ID 或从列表中选择模型');
+      return null;
+    }
+    final base =
+        _original ??
+        AiProvider(
+          id: _draftId,
+          title: title,
+          protocol: _selectedProtocol,
+          url: url,
+        );
+    final provider = base.copyWith(
+      title: title,
+      url: url,
       protocol: _selectedProtocol,
-      enabled: true,
-      isBuiltin: widget.providerId != null
-          ? ref
-                .read(aiProvidersProvider)
-                .firstWhere((p) => p.id == widget.providerId)
-                .isBuiltin
-          : false,
-      apiKeys: _apiKeys,
-      model: _modelController.text,
+      enabled: !save || base.enabled,
+      apiKeys: List.unmodifiable(keys),
+      model: model,
       reasoningEffort: _reasoningEffort,
       keyIndex: 0,
-      createdAt: widget.providerId != null
-          ? ref
-                .read(aiProvidersProvider)
-                .firstWhere((p) => p.id == widget.providerId)
-                .createdAt
-          : DateTime.now(),
-      updatedAt: DateTime.now(),
     );
-
-    if (widget.providerId == null) {
-      ref.read(aiProvidersProvider.notifier).addProvider(provider);
-    } else {
-      ref.read(aiProvidersProvider.notifier).updateProvider(provider);
+    if (!save && !provider.hasValidKey) {
+      _message(l10n.settingsAiProviderNoValidKeys);
+      return null;
     }
+    return provider;
+  }
 
-    setState(() => _isModified = false);
-    Navigator.pop(context);
+  Future<void> _fetchModels() async {
+    final l10n = L10n.of(context);
+    final draft = _draft(discover: true);
+    if (draft == null) return;
+    final input = (
+      _urlController.text,
+      _keyController.text,
+      _selectedProtocol,
+      _exact,
+      _modelController.text,
+    );
+    setState(() => _isFetchingModels = true);
+    final List<String> models;
+    try {
+      models = await fetchAiModels(
+        url: draft.url,
+        apiKey: draft.currentApiKey!,
+        protocol: draft.protocol,
+        exact: _custom,
+      );
+    } catch (e) {
+      if (mounted) {
+        _message(l10n.settingsAiProviderFetchModelsFailed(e.toString()));
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _isFetchingModels = false);
+    }
+    if (!mounted ||
+        _saving ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        input !=
+            (
+              _urlController.text,
+              _keyController.text,
+              _selectedProtocol,
+              _exact,
+              _modelController.text,
+            )) {
+      return;
+    }
+    if (models.isEmpty) {
+      _message(l10n.settingsAiProviderNoModelsFound);
+      return;
+    }
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.settingsAiProviderSelectModel),
+        content: SizedBox(
+          width: 420,
+          height: 360,
+          child: ListView.builder(
+            itemCount: models.length,
+            itemBuilder: (context, i) => ListTile(
+              title: Text(models[i]),
+              selected: models[i] == draft.model,
+              onTap: () => Navigator.pop(context, models[i]),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n.commonCancel),
+          ),
+        ],
+      ),
+    );
+    if (mounted && selected != null) _modelController.text = selected;
+  }
+
+  Future<void> _saveProvider() async {
+    if (_saving) return;
+    final provider = _draft(save: true);
+    if (provider == null) return;
+    final notifier = ref.read(aiProvidersProvider.notifier);
+    if (_custom) {
+      setState(() => _saving = true);
+      final makeDefault = _setDefault;
+      try {
+        await notifier.saveCustom(provider);
+        if (makeDefault) notifier.setSelectedProvider(provider.id);
+      } catch (_) {
+        if (mounted) {
+          setState(() => _saving = false);
+          _message('无法保存密钥，请解锁系统安全存储后重试。');
+        }
+        return;
+      }
+    } else if (widget.providerId == null) {
+      notifier.addProvider(provider);
+    } else {
+      notifier.updateProvider(provider);
+    }
+    if (mounted) Navigator.pop(context);
   }
 
   void _testConnection() {
+    final provider = _draft();
+    if (provider == null) return;
     final l10n = L10n.of(context);
-
-    final enabledKeys = _apiKeys.where(
-      (k) => k.enabled && k.key.trim().isNotEmpty,
-    );
-    if (_urlController.text.trim().isEmpty ||
-        _modelController.text.trim().isEmpty ||
-        enabledKeys.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.settingsAiProviderNoValidKeys)),
-      );
-      return;
-    }
-
-    // Save any pending changes before testing so the provider has the latest config
-    if (_isModified) {
-      if (_nameController.text.isEmpty || _urlController.text.isEmpty) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.commonFailed)));
-        return;
-      }
-      final provider = AiProvider(
-        id: widget.providerId ?? const Uuid().v4(),
-        title: _nameController.text,
-        url: _urlController.text,
-        protocol: _selectedProtocol,
-        enabled: true,
-        isBuiltin: widget.providerId != null
-            ? ref
-                  .read(aiProvidersProvider)
-                  .firstWhere((p) => p.id == widget.providerId)
-                  .isBuiltin
-            : false,
-        apiKeys: _apiKeys,
-        model: _modelController.text,
-        reasoningEffort: _reasoningEffort,
-        keyIndex: 0,
-        createdAt: widget.providerId != null
-            ? ref
-                  .read(aiProvidersProvider)
-                  .firstWhere((p) => p.id == widget.providerId)
-                  .createdAt
-            : DateTime.now(),
-        updatedAt: DateTime.now(),
-      );
-      if (widget.providerId == null) {
-        ref.read(aiProvidersProvider.notifier).addProvider(provider);
-      } else {
-        ref.read(aiProvidersProvider.notifier).updateProvider(provider);
-      }
-      setState(() => _isModified = false);
-    }
-
-    SmartDialog.show(
-      onDismiss: () {
-        cancelActiveAiRequest();
-      },
+    showDialog<void>(
+      context: context,
       builder: (context) => AlertDialog(
-        title: Text(l10n.commonTest),
+        title: Text(l10n.settingsAiProviderTestConnection),
         content: SizedBox(
-          width: double.maxFinite,
+          width: 420,
           child: AiStream(
             prompt: generatePromptTest(),
-            identifier: widget.providerId,
+            recipient: provider,
             regenerate: true,
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n.commonConfirm),
+          ),
+        ],
       ),
     );
   }

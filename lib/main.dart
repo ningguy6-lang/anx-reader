@@ -5,6 +5,7 @@ import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/widgets/voice/voice_overlay.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/custom_ai_keys.dart';
 import 'package:anx_reader/dao/database.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/window_info.dart';
@@ -44,6 +45,7 @@ MigrationCheckResult? _migrationCheckResult;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Prefs().initPrefs();
+  await CustomAiKeys.device.restoreIfNeeded(Prefs().getAiProviders());
   HttpOverrides.global = AnxHttpProxyOverrides();
 
   // Initialize desktop window with validated position
@@ -63,13 +65,14 @@ Future<void> main() async {
 
   // If no migration needed, initialize paths normally
   if (!_needsMigration) {
-    initBasePath();
+    await initBasePath();
+    await Prefs().restoreAppFont();
     AnxLog.init();
     AnxError.init();
     await DBHelper().initDB();
   }
 
-  Server().start();
+  await Server().start();
 
   audioHandler = await AudioService.init(
     builder: () => TtsHandler(),
@@ -331,7 +334,8 @@ class _MigrationWrapperState extends State<_MigrationWrapper> {
 
   Future<void> _onMigrationComplete() async {
     // Initialize paths and DB after migration
-    initBasePath();
+    await initBasePath();
+    await Prefs().restoreAppFont();
     AnxLog.init();
     AnxError.init();
     await DBHelper().initDB();

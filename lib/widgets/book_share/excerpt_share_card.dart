@@ -80,7 +80,7 @@ class ExcerptShareCard extends StatelessWidget {
           return TextStyle(
             color: textColor,
             fontWeight: weight,
-            fontFamily: path,
+            fontFamily: font.name,
           );
         }
     }
