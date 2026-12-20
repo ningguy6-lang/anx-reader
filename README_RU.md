@@ -26,7 +26,7 @@ Anx Reader — продуманная читалка электронных кн
 | OPDS-каталоги | Поддержка OPDS и добавление собственных каталогов | 🛠️ В работе |
 
 
-Готовых сборок пока нет. Следите за обновлениями на странице [GitHub Releases](https://github.com/ningguy6-lang/anx-reader/releases).
+Скачайте сборку для своей системы на странице [GitHub Releases](https://github.com/ningguy6-lang/anx-reader/releases).
 
 ### Возникла проблема? Что делать?  
 Проверьте раздел [Устранение неполадок](./docs/troubleshooting.md#русский)

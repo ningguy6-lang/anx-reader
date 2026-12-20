@@ -27,7 +27,7 @@ Anx Reader, kitap severler için özenle hazırlanmış bir e-kitap okuma uygula
 | OPDS Katalogları | Yerleşik OPDS desteği ve özel katalog yönetimi | 🛠️ Çalışılıyor |
 
 
-Henüz kurulum paketi yayımlanmadı. Yeni sürümleri [GitHub Releases](https://github.com/ningguy6-lang/anx-reader/releases) sayfasından takip edebilirsiniz.
+Sisteminize uygun paketi [GitHub Releases](https://github.com/ningguy6-lang/anx-reader/releases) sayfasından indirebilirsiniz.
 
 ## Topluluk Projeleri
 Aşağıdaki projeler topluluk tarafından geliştirilmekte olup resmi olarak desteklenmemektedir. Bu projelere ilişkin sorunlar veya geri bildirimler için lütfen ilgili proje sahipleriyle iletişime geçin.

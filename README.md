@@ -4,7 +4,7 @@
 
 Anx Reader Vault is a fork of [Anx Reader](https://github.com/Anxcye/anx-reader) for EPUB, MOBI, AZW3, FB2, TXT and PDF books. Read and annotate locally, or sync an encrypted library to your own storage. AI and speech services are optional.
 
-The `develop` branch currently contains **1.15.0+6358**. This repository has no published binaries yet. [Change history](assets/CHANGELOG.md) · [Releases](https://github.com/ningguy6-lang/anx-reader/releases) · [MIT license](LICENSE)
+The `develop` branch currently contains **1.15.0+6358**. [Windows x64 installer](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64-Setup.exe) · [Windows portable ZIP](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64.zip) · [All downloads and checksums](https://github.com/ningguy6-lang/anx-reader/releases). The iOS package requires your own signing. [Change history](assets/CHANGELOG.md) · [MIT license](LICENSE)
 
 > **Upgrading a Mac test build?** This version opens the bookshelf immediately and starts with a new Keychain item. Keep your service credentials and original vault password. If you need an older automatic backup, restore and export it from the previous build before upgrading. [Mac upgrade notes](docs/troubleshooting.md#upgrading-on-macos)
 
