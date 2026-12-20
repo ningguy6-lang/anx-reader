@@ -4,11 +4,11 @@
 ; Copy app/assets/packaging/logo-256.ico to D:\inno\logo-256.ico
 ; #define MyAppVersion "1.0.0"
 
-#define MyAppName "AnxReader"
+#define MyAppName "Anx Reader Vault"
 #define MyAppPublisher "ningguy6-lang"
 #define MyAppURL "https://github.com/ningguy6-lang/anx-reader"
 #define MyAppExeName "anx_reader.exe"
-#define MyAppId "{{32610E5D-B613-420A-B68F-A57E2102BCE3}}"
+#define MyAppId "{{3AFA9D57-E5A0-404C-9A65-EA0FDEB01C88}"
 
 
 [Setup]

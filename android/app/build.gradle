@@ -72,7 +72,10 @@ android {
 
     buildTypes {
         release {
-            if (deviceCert == null) {
+            if (deviceCert == null && providers.gradleProperty("vaultUnsigned").orNull == "true") {
+                // GitHub builds the APK. The pinned signing key stays off the runner.
+                signingConfig null
+            } else if (deviceCert == null) {
                 signingConfig signingConfigs.release
             } else {
                 // Check before AGP can generate a replacement debug keystore.

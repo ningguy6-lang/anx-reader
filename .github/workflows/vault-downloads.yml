@@ -1,0 +1,113 @@
+name: Vault download packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    uses: ./.github/workflows/build-linux.yaml
+    with:
+      version: ''
+      flutter_version: ''
+
+  package:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows
+            runner: windows-latest
+          - platform: Android
+            runner: ubuntu-latest
+          - platform: macOS
+            runner: macos-latest
+          - platform: iOS
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read project versions
+        id: versions
+        shell: bash
+        run: |
+          echo "flutter=$(tr -d '[:space:]' < .github/flutter-version)" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$(awk '/^version:/ {print $2}' pubspec.yaml | cut -d+ -f1)" >> "$GITHUB_ENV"
+          mkdir -p packages-out
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'Android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ steps.versions.outputs.flutter }}
+      - name: Resolve dependencies and generate code
+        shell: bash
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+          dart run build_runner build
+      - name: Windows x64 portable ZIP and installer
+        if: matrix.platform == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          flutter build windows --release --no-pub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $release = 'build\windows\x64\runner\Release'
+          foreach ($part in 'anx_reader.exe','flutter_windows.dll','data\app.so','data\icudtl.dat','data\flutter_assets') {
+            if (!(Test-Path "$release\$part")) { throw "Missing $part" }
+          }
+          Copy-Item 'scripts\windows\x64\*.dll' $release
+          Copy-Item 'windows\runner\resources\app_icon.ico' "$release\logo.ico"
+          New-Item -ItemType Directory -Force -Path build\windows\unsigned | Out-Null
+          7z a -tzip build\windows\app.zip "$release\*"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item build\windows\app.zip packages-out\Anx-Reader-Vault-Windows-x64.zip
+          if (!(Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup -y --no-progress
+          }
+          $iss = 'scripts\compile_windows_setup-inno.iss'
+          $source = Get-Content $iss -Raw
+          Set-Content $iss ('#define MyAppVersion "' + $env:VERSION + '"' + [Environment]::NewLine + $source) -Encoding utf8
+          ./scripts/build_windows_exe.ps1
+          Copy-Item build\windows\unsigned\app.exe packages-out\Anx-Reader-Vault-Windows-x64-Setup.exe
+      - name: Android universal APK for offline signing
+        if: matrix.platform == 'Android'
+        env:
+          ORG_GRADLE_PROJECT_vaultUnsigned: 'true'
+        run: |
+          flutter build apk --release --no-pub
+          cp build/app/outputs/flutter-apk/app-release.apk packages-out/Android-unsigned.apk
+      - name: macOS disk image
+        if: matrix.platform == 'macOS'
+        run: |
+          flutter build macos --release --no-pub
+          app="build/macos/Build/Products/Release/Anx Reader.app"
+          test -x "$app/Contents/MacOS/Anx Reader"
+          mkdir -p build/dmg
+          ditto "$app" "build/dmg/Anx Reader Vault.app"
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname 'Anx Reader Vault' -srcfolder build/dmg -format UDZO packages-out/Anx-Reader-Vault-macOS.dmg
+          hdiutil verify packages-out/Anx-Reader-Vault-macOS.dmg
+      - name: iOS unsigned IPA
+        if: matrix.platform == 'iOS'
+        run: |
+          flutter build ios --release --no-codesign --no-pub
+          mkdir -p build/ios/Payload
+          ditto build/ios/iphoneos/Runner.app build/ios/Payload/Runner.app
+          (cd build/ios && zip -qry ../../packages-out/Anx-Reader-Vault-iOS-unsigned.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vault-${{ matrix.platform }}
+          path: packages-out/*
+          if-no-files-found: error
+          compression-level: 0
