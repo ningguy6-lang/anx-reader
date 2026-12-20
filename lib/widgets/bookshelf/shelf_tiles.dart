@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/bookshelf/shelf_menu.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
@@ -125,100 +126,104 @@ class ShelfFolderTile extends StatelessWidget {
     final l = L10n.of(context);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    const radius = BorderRadius.all(Radius.circular(8));
     final actions = {
       FolderAction.rename: (Icons.edit_outlined, l.shelfRename),
       FolderAction.move: (Icons.drive_file_move_outlined, l.shelfMove),
       FolderAction.dissolve: (Icons.folder_delete_outlined, l.commonDissolve),
     };
 
+    List<PopupMenuEntry<FolderAction>> entries() => [
+      for (final action in actions.entries)
+        PopupMenuItem(
+          value: action.key,
+          child: Row(
+            children: [
+              Icon(action.value.$1, size: 20),
+              const SizedBox(width: 12),
+              Flexible(child: Text(action.value.$2)),
+            ],
+          ),
+        ),
+    ];
     return DragTarget<Book>(
       onAcceptWithDetails: (details) => onDrop(details.data),
       builder: (context, dragging, _) {
         final active = dragging.isNotEmpty;
-        return Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: radius,
-            onTap: open,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: ExcludeSemantics(
-                    child: _FolderPreview(books: preview, active: active),
-                  ),
+        return ShelfMenu(
+          open: open,
+          onMenu: (point) async {
+            final result = await showMenu<FolderAction>(
+              context: context,
+              position: shelfMenuPosition(context, point),
+              items: entries(),
+            );
+            if (context.mounted && result != null) onAction(result);
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: ExcludeSemantics(
+                  child: _FolderPreview(books: preview, active: active),
                 ),
-                const SizedBox(height: 5),
-                SizedBox(
-                  height: captionHeight(context),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Tooltip(
-                              message: folder.name,
-                              excludeFromSemantics: true,
-                              child: Text(
-                                folder.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  height: 1.35,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              l.bookSyncStatusBooksCount(count),
+              ),
+              const SizedBox(height: 5),
+              SizedBox(
+                height: captionHeight(context),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Tooltip(
+                            message: folder.name,
+                            excludeFromSemantics: true,
+                            child: Text(
+                              folder.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
+                              style: const TextStyle(
+                                fontSize: 13,
                                 height: 1.35,
-                                color: colors.onSurfaceVariant,
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                      SizedBox(
-                        width: 32,
-                        child: PopupMenuButton<FolderAction>(
-                          key: ValueKey('folder-menu-${folder.id}'),
-                          tooltip: l.more,
-                          padding: EdgeInsets.zero,
-                          icon: Icon(
-                            Icons.more_horiz,
-                            size: 20,
-                            color: colors.onSurfaceVariant,
                           ),
-                          onSelected: onAction,
-                          itemBuilder: (context) => [
-                            for (final action in actions.entries)
-                              PopupMenuItem(
-                                value: action.key,
-                                child: Row(
-                                  children: [
-                                    Icon(action.value.$1, size: 20),
-                                    const SizedBox(width: 12),
-                                    Flexible(child: Text(action.value.$2)),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
+                          const SizedBox(height: 2),
+                          Text(
+                            l.bookSyncStatusBooksCount(count),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              height: 1.35,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    SizedBox(
+                      width: 32,
+                      child: PopupMenuButton<FolderAction>(
+                        key: ValueKey('folder-menu-${folder.id}'),
+                        tooltip: l.more,
+                        padding: EdgeInsets.zero,
+                        icon: Icon(
+                          Icons.more_horiz,
+                          size: 20,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        onSelected: onAction,
+                        itemBuilder: (_) => entries(),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         );
       },

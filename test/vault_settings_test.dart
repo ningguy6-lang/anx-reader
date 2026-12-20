@@ -2,6 +2,9 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/widgets/bookshelf/vault_book_actions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:anx_reader/page/settings_page/sync.dart';
+import 'package:anx_reader/page/settings_page/cloud_history.dart';
+import 'package:anx_reader/page/settings_page/legacy_import.dart';
+import 'package:anx_reader/service/vault/vault.dart';
 import 'package:anx_reader/service/vault/cloud_store.dart';
 import 'package:anx_reader/service/vault/key.dart';
 import 'package:anx_reader/service/vault/session.dart';
@@ -12,12 +15,88 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'vault_session_test.dart' show TestStore;
 
+class _HistorySession extends VaultSession {
+  _HistorySession() : super(TestStore());
+  BackupRetention saved = defaultRetention;
+  @override
+  Future<CloudHistory> versions() async =>
+      (retention: saved, versions: <CloudVersion>[]);
+  @override
+  Future<void> setRetention(BackupRetention policy) async {
+    saved = policy;
+  }
+}
+
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await Prefs().initPrefs();
   });
 
+  testWidgets('history saves a shared rule only after confirmation', (
+    tester,
+  ) async {
+    final session = _HistorySession();
+    addTearDown(session.dispose);
+    await tester.pumpWidget(MaterialApp(home: CloudHistoryPage(session)));
+    await tester.pumpAndSettle();
+    expect(find.text('10 次'), findsOneWidget);
+    await tester.tap(find.text('按时间'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('90 天'));
+    await tester.pumpAndSettle();
+    for (final button in ['取消', '保存规则']) {
+      await tester.ensureVisible(find.text('保存规则'));
+      await tester.tap(find.text('保存规则'));
+      await tester.pumpAndSettle();
+      expect(session.saved, defaultRetention);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(button),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(session.saved, (mode: RetentionMode.days, value: 90));
+    expect(find.text('已更新云端保留规则'), findsOneWidget);
+  });
+  testWidgets('search in backup preview retains exactly the selected book', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    final chosen = showDialog<Set<String>>(
+      context: tester.element(find.byType(Scaffold)),
+      builder: (_) => RecoveryDialog([
+        for (var i = 0; i < 6; i++)
+          (
+            hash: 'book$i',
+            title: 'Story $i',
+            original: true,
+            notes: i,
+            records: i + 1,
+            bytes: 1048576,
+          ),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '确认恢复'))
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(find.byType(TextField), 'story 4');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Story 4'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已选 1 本'), findsOneWidget);
+    await tester.tap(find.text('确认恢复'));
+    await tester.pumpAndSettle();
+    expect(await chosen, {'book4'});
+  });
   testWidgets(
     'cloud verification can be skipped once, permanently or re-enabled',
     (tester) async {
@@ -97,6 +176,91 @@ void main() {
       }
     },
   );
+  testWidgets(
+    'original cloud import is separate and never replaces the current account',
+    (tester) async {
+      final session = VaultSession(TestStore());
+      addTearDown(session.dispose);
+      await session.initialize();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: SyncSetting(session: session)),
+        ),
+      );
+      await tester.ensureVisible(find.text(originalImportTitle));
+      await tester.tap(find.text(originalImportTitle));
+      await tester.pumpAndSettle();
+      expect(find.text('连接原版 WebDAV'), findsOneWidget);
+      expect(find.byType(TextFormField), findsNothing);
+      final fields = find.byType(TextField);
+      expect(fields, findsNWidgets(3));
+      expect(tester.widget<TextField>(fields.last).obscureText, isTrue);
+      await tester.enterText(fields.first, 'http://invalid.example');
+      await tester.enterText(fields.at(1), 'name');
+      await tester.enterText(fields.last, 'temporary');
+      await tester.tap(find.text('读取原版书架'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('请填写原版的 HTTPS'), findsOneWidget);
+      expect(session.account, isNull);
+      expect(session.busy, isFalse);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('temporary'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'original bookshelf search and selection retain only requested data on a phone',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 620);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      (Set<int>, bool, bool)? chosen;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OriginalSelection(
+              database: 'database7.db',
+              skipped: 1,
+              skippedNotes: 2,
+              error: '',
+              books: List.generate(
+                20,
+                (id) => (
+                  id: id,
+                  title: 'Book $id',
+                  author: 'writer $id',
+                  format: 'EPUB',
+                  notes: 2,
+                ),
+              ),
+              onChange: () {},
+              onImport: (ids, notes, progress) =>
+                  chosen = (ids, notes, progress),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('合并所选书籍（0）'));
+      expect(chosen, isNull);
+      await tester.tap(find.text('阅读进度和时长'));
+      await tester.enterText(find.byType(TextField), 'writer 18');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('全选搜索结果'));
+      await tester.tap(find.text('全选搜索结果'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('已选 1 本'), findsOneWidget);
+      await tester.tap(find.text('合并所选书籍（1）'));
+      expect(chosen!.$1, {18});
+      expect(chosen!.$2, isTrue);
+      expect(chosen!.$3, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('sync validates the two masked passwords before connecting', (
     tester,
   ) async {
@@ -136,6 +300,7 @@ void main() {
     );
     final button = find.widgetWithText(FilledButton, '立即同步');
     await tester.enterText(fields.first, '12345678901');
+    await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(find.textContaining('至少需要 12'), findsOneWidget);
@@ -174,11 +339,13 @@ void main() {
     }
     await tester.enterText(fields.first, good);
     await tester.enterText(fields.last, 'abcd1234!~xy');
+    await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(find.text('两次输入的加密密码不一致'), findsOneWidget);
     expect(find.textContaining('请填写 WebDAV'), findsNothing);
     await tester.enterText(fields.last, good);
+    await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(find.textContaining('请填写 WebDAV'), findsOneWidget);
@@ -326,6 +493,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(restored.unlocked, isTrue);
       expect(find.byType(TextFormField), findsNothing);
+      await tester.ensureVisible(find.text('锁定并清除本机保存的密钥'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('锁定并清除本机保存的密钥'));
       await tester.pumpAndSettle();
       expect(store.data, isNull);

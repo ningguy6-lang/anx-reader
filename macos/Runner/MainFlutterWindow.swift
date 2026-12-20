@@ -1,8 +1,8 @@
 import Cocoa
 import CryptoKit
-import LocalAuthentication
 import Security
 import FlutterMacOS
+import os.log
 
 // The menu shortcut also works when WKWebView is the first responder.
 // Install it only while the Flutter voice overlay is listening.
@@ -152,38 +152,58 @@ class MainFlutterWindow: NSWindow, FlutterStreamHandler {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    let syncLog = OSLog(subsystem: "com.anxcye.anxReader.vaultNative", category: "Sync")
+    FlutterMethodChannel(name: "anx/sync-diagnostics", binaryMessenger: flutterViewController.engine.binaryMessenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "step", let args = call.arguments as? [String: Any],
+          let step = args["step"] as? String,
+          step.range(of: "^[A-Za-z]{1,20}$", options: .regularExpression) != nil,
+          let status = args["status"] as? Int, (0...599).contains(status)
+        else { return result(FlutterMethodNotImplemented) }
+        os_log("Vault %{public}@ %d", log: syncLog, type: .default, step, status)
+        result(nil)
+      }
     FlutterEventChannel(name: "anx/reader/close", binaryMessenger: flutterViewController.engine.binaryMessenger)
       .setStreamHandler(self)
     voiceShortcut.register(with: flutterViewController.engine.binaryMessenger)
     FlutterEventChannel(name: "anx/voice/shortcut", binaryMessenger: flutterViewController.engine.binaryMessenger)
       .setStreamHandler(voiceShortcut)
 
-    for (channel, service) in [("anx/vault-device", "com.anxcye.anxReader.vaultNative.unlock.v1"),
-                               ("anx/voice-device", "com.anxcye.anxReader.vaultNative.voice.v1"),
-                               ("anx/ai-device", "com.anxcye.anxReader.vaultNative.ai.v1"),
-                               ("anx/tts-doubao-device", "com.anxcye.anxReader.vaultNative.tts.doubao.v1"),
-                               ("anx/tts-minimax-device", "com.anxcye.anxReader.vaultNative.tts.minimax.v1"),
-                               ("anx/tts-elevenlabs-device", "com.anxcye.anxReader.vaultNative.tts.elevenlabs.v1"),
-                               ("anx/conversion-device", "com.anxcye.anxReader.vaultNative.conversion.v1")] {
-      let keychain = DeviceKeychain(service: service)
-      FlutterMethodChannel(name: channel, binaryMessenger: flutterViewController.engine.binaryMessenger)
-      .setMethodCallHandler { call, result in
-        do {
-          switch call.method {
-          case "contains": result(keychain.contains())
-          case "read": result(try keychain.read())
-          case "write":
-            guard let value = call.arguments as? String else { throw DeviceKeychain.Failure.invalid }
-            try keychain.write(value)
-            result(nil)
-          case "delete":
-            try keychain.delete()
-            result(nil)
-          default: result(FlutterMethodNotImplemented)
+    let prefix = "com.anxcye.anxReader.vaultNative."
+    let session = CredentialSession(shared: DeviceKeychain(service: prefix + "credentials.v3"))
+    let queue = DispatchQueue(label: prefix + "credentials")
+    let messenger = flutterViewController.engine.binaryMessenger
+    func register(_ channel: String, _ perform: @escaping (FlutterMethodCall) throws -> Any?) {
+      FlutterMethodChannel(name: channel, binaryMessenger: messenger)
+        .setMethodCallHandler { call, result in
+          queue.async {
+            do {
+              let value = try perform(call)
+              DispatchQueue.main.async { result(value) }
+            } catch {
+              DispatchQueue.main.async {
+                result(FlutterError(code: "keychain", message: "Keychain unavailable", details: nil))
+              }
+            }
           }
-        } catch {
-          result(FlutterError(code: "keychain", message: "Keychain unavailable", details: nil))
         }
+    }
+    register("anx/credentials") { call in
+      guard call.method == "open" else { return FlutterMethodNotImplemented }
+      try session.open()
+      return true
+    }
+    for (channel, name) in CredentialSession.channels {
+      register(channel) { call in
+        switch call.method {
+        case "read": return try session.read(name)
+        case "write":
+          guard let value = call.arguments as? String else { throw DeviceKeychain.Failure.invalid }
+          try session.replace(name, with: value)
+        case "delete": try session.replace(name, with: nil)
+        default: return FlutterMethodNotImplemented
+        }
+        return nil
       }
     }
 
@@ -194,7 +214,7 @@ class MainFlutterWindow: NSWindow, FlutterStreamHandler {
 // A locally signed Mac app has no Apple application-identifier entitlement.
 // On Secure Enclave Macs store only a hardware-sealed item in login Keychain.
 // Without an enclave require the data-protection Keychain (no weaker fallback).
-struct DeviceKeychain {
+struct DeviceKeychain: CredentialItem {
   enum Failure: Error { case invalid }
   let service: String
   let hardware = SecureEnclave.isAvailable
@@ -217,7 +237,7 @@ struct DeviceKeychain {
                                          sharedInfo: pub.x963Representation, outputByteCount: 32)
   }
 
-  func write(_ value: String) throws {
+  func write(_ value: String, create: Bool) throws {
     var blob = Data(value.utf8)
     if hardware {
       guard let acl = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
@@ -232,24 +252,10 @@ struct DeviceKeychain {
     }
     let fields: [String: Any] = [kSecValueData as String: blob,
                                  kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-    var status = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
-    if status == errSecItemNotFound {
-      status = SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
-    }
+    let status = create
+      ? SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
+      : SecItemUpdate(query as CFDictionary, fields as CFDictionary)
     guard status == errSecSuccess else { throw Failure.invalid }
-  }
-
-  // Browsing settings only needs to know whether a record exists. Never
-  // request password data or unwrap a Secure Enclave key for this lookup.
-  func contains() -> Bool {
-    var lookup = query
-    let context = LAContext()
-    context.interactionNotAllowed = true
-    lookup[kSecUseAuthenticationContext as String] = context
-    lookup[kSecReturnAttributes as String] = true
-    var attributes: CFTypeRef?
-    // Treat a failed probe as requiring an explicit read, never an empty store.
-    return SecItemCopyMatching(lookup as CFDictionary, &attributes) != errSecItemNotFound
   }
 
   func read() throws -> String? {
@@ -267,10 +273,5 @@ struct DeviceKeychain {
     }
     guard let value = String(data: data, encoding: .utf8) else { throw Failure.invalid }
     return value
-  }
-
-  func delete() throws {
-    let status = SecItemDelete(query as CFDictionary)
-    guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.invalid }
   }
 }

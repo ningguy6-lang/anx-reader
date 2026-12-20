@@ -13,10 +13,12 @@ class BookToc extends ConsumerStatefulWidget {
   const BookToc({
     super.key,
     required this.epubPlayerKey,
+    this.searchFocus,
     required this.hideAppBarAndBottomBar,
     required this.closeDrawer,
   });
 
+  final FocusNode? searchFocus;
   final GlobalKey<EpubPlayerState> epubPlayerKey;
   final Function hideAppBarAndBottomBar;
   final VoidCallback closeDrawer;
@@ -49,9 +51,9 @@ class _BookTocState extends ConsumerState<BookToc> {
 
   void _saveScrollPosition() {
     if (searchResultsScrollController.hasClients) {
-      ref.read(tocSearchProvider.notifier).updateScrollOffset(
-            searchResultsScrollController.offset,
-          );
+      ref
+          .read(tocSearchProvider.notifier)
+          .updateScrollOffset(searchResultsScrollController.offset);
     }
   }
 
@@ -314,12 +316,16 @@ class _BookTocState extends ConsumerState<BookToc> {
     );
 
     var searchBox = SizedBox(
-      height: 35,
+      height:
+          MediaQuery.textScalerOf(context).scale(18).clamp(24, 60).toDouble() +
+          28,
       child: SearchBar(
+        focusNode: widget.searchFocus,
         controller: searchBarController,
         shadowColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
         padding: const WidgetStatePropertyAll<EdgeInsets>(
-            EdgeInsets.symmetric(horizontal: 16.0)),
+          EdgeInsets.symmetric(horizontal: 16.0),
+        ),
         leading: const Icon(Icons.search),
         trailing: [
           isSearchActive
@@ -344,33 +350,31 @@ class _BookTocState extends ConsumerState<BookToc> {
       ),
     );
     var searchResult = Expanded(
-        child: Column(
-      children: [
-        const SizedBox(height: 6.0),
-        if (showSearchProgress)
-          LinearProgressIndicator(
-            value: progressValue,
+      child: Column(
+        children: [
+          const SizedBox(height: 6.0),
+          if (showSearchProgress) LinearProgressIndicator(value: progressValue),
+          if (tocSearchState.warning case final warning?)
+            Padding(padding: const EdgeInsets.all(8), child: Text(warning)),
+          Expanded(
+            child: searchResults.isEmpty
+                ? const SizedBox()
+                : ListView.builder(
+                    controller: searchResultsScrollController,
+                    itemCount: searchResults.length,
+                    itemBuilder: (context, index) {
+                      return searchResultWidget(
+                        searchResult: searchResults[index],
+                        hideAppBarAndBottomBar: widget.hideAppBarAndBottomBar,
+                        epubPlayerKey: widget.epubPlayerKey,
+                        closeDrawer: widget.closeDrawer,
+                      );
+                    },
+                  ),
           ),
-        if (tocSearchState.warning case final warning?)
-          Padding(padding: const EdgeInsets.all(8), child: Text(warning)),
-        Expanded(
-          child: searchResults.isEmpty
-              ? const SizedBox()
-              : ListView.builder(
-                  controller: searchResultsScrollController,
-                  itemCount: searchResults.length,
-                  itemBuilder: (context, index) {
-                    return searchResultWidget(
-                      searchResult: searchResults[index],
-                      hideAppBarAndBottomBar: widget.hideAppBarAndBottomBar,
-                      epubPlayerKey: widget.epubPlayerKey,
-                      closeDrawer: widget.closeDrawer,
-                    );
-                  },
-                ),
-        ),
-      ],
-    ));
+        ],
+      ),
+    );
     final columnChildren = <Widget>[
       Row(
         children: [
@@ -408,7 +412,7 @@ class _BookTocState extends ConsumerState<BookToc> {
                         : () => _toggleExpanded(tocItem),
                     onTap: () {
                       widget.hideAppBarAndBottomBar(false);
-                      widget.epubPlayerKey.currentState!.goToHref(tocItem.href);
+                      widget.epubPlayerKey.currentState?.goToHref(tocItem.href);
                       widget.closeDrawer();
                     },
                   );
@@ -431,9 +435,7 @@ Widget searchResultWidget({
     color: Theme.of(navigatorKey.currentContext!).colorScheme.primary,
     fontWeight: FontWeight.bold,
   );
-  TextStyle prePostStyle = const TextStyle(
-    color: Colors.grey,
-  );
+  TextStyle prePostStyle = const TextStyle(color: Colors.grey);
   return StatefulBuilder(
     builder: (context, setState) {
       return Column(
@@ -469,7 +471,7 @@ Widget searchResultWidget({
                 child: InkWell(
                   onTap: () {
                     hideAppBarAndBottomBar(false);
-                    epubPlayerKey.currentState!.goToCfi(subItem.cfi);
+                    epubPlayerKey.currentState?.goToCfi(subItem.cfi);
                     closeDrawer();
                   },
                   child: RichText(
@@ -511,31 +513,34 @@ class TocItemWidget extends StatelessWidget {
   final VoidCallback? onToggle;
   final VoidCallback onTap;
 
-  TextStyle _baseStyle(BuildContext context) => TextStyle(
-        fontSize: 15,
-        color: Theme.of(context).colorScheme.onSurface,
-      );
+  TextStyle _baseStyle(BuildContext context) =>
+      TextStyle(fontSize: 15, color: Theme.of(context).colorScheme.onSurface);
 
   TextStyle _selectedStyle(BuildContext context) => TextStyle(
-        fontSize: 16,
-        color: Theme.of(context).colorScheme.primary,
-        fontWeight: FontWeight.bold,
-      );
+    fontSize: 16,
+    color: Theme.of(context).colorScheme.primary,
+    fontWeight: FontWeight.bold,
+  );
 
   @override
   Widget build(BuildContext context) {
-    final labelStyle =
-        isSelected ? _selectedStyle(context) : _baseStyle(context);
+    final labelStyle = isSelected
+        ? _selectedStyle(context)
+        : _baseStyle(context);
     final percentageStyle =
-        (isSelected ? _selectedStyle(context) : _baseStyle(context))
-            .copyWith(fontSize: 14, fontWeight: FontWeight.w300);
+        (isSelected ? _selectedStyle(context) : _baseStyle(context)).copyWith(
+          fontSize: 14,
+          fontWeight: FontWeight.w300,
+        );
 
     return Column(
       children: [
         ConstrainedBox(
           constraints: BoxConstraints(minHeight: showProgress ? 60 : 40),
           child: Padding(
-            padding: EdgeInsets.only(left: depth == 0 ? 0 : depth * 40.0),
+            padding: EdgeInsetsDirectional.only(
+              start: depth.clamp(0, 4) * 16.0,
+            ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.center,
@@ -552,9 +557,7 @@ class TocItemWidget extends StatelessWidget {
                 Expanded(
                   child: TextButton(
                     onPressed: onTap,
-                    style: const ButtonStyle(
-                      alignment: Alignment.centerLeft,
-                    ),
+                    style: const ButtonStyle(alignment: Alignment.centerLeft),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       crossAxisAlignment: CrossAxisAlignment.center,
@@ -564,18 +567,17 @@ class TocItemWidget extends StatelessWidget {
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                tocItem.label.trim(),
-                                style: labelStyle,
-                              ),
+                              Text(tocItem.label.trim(), style: labelStyle),
                               if (showProgress)
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 10.0),
+                                    horizontal: 10.0,
+                                  ),
                                   child: Row(
                                     children: [
                                       const Icon(
-                                          Icons.keyboard_arrow_right_rounded),
+                                        Icons.keyboard_arrow_right_rounded,
+                                      ),
                                       const SizedBox(width: 10),
                                       Text(progressText),
                                     ],
@@ -584,10 +586,7 @@ class TocItemWidget extends StatelessWidget {
                             ],
                           ),
                         ),
-                        Text(
-                          tocItem.percentage,
-                          style: percentageStyle,
-                        ),
+                        Text(tocItem.percentage, style: percentageStyle),
                       ],
                     ),
                   ),

@@ -32,6 +32,7 @@ internal object VaultDeviceStore {
 
     fun register(context: Context, messenger: BinaryMessenger) {
         registerStore(context, messenger, "vault")
+        registerStore(context, messenger, "history")
         registerStore(context, messenger, "voice")
         registerStore(context, messenger, "ai")
         for (service in listOf("doubao", "minimax", "elevenlabs")) {

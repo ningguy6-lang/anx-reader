@@ -3,6 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/enums/ai_reasoning_effort.dart';
+import 'package:anx_reader/service/ai/model_gateway.dart';
+import 'package:anx_reader/service/ai/custom_ai_keys.dart';
+
+import 'vault_session_test.dart' show TestStore;
+
+import 'package:anx_reader/service/ai/model_reasoning.dart';
 import 'package:anx_reader/enums/hint_key.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart' show navigatorKey;
@@ -12,6 +19,7 @@ import 'package:anx_reader/widgets/voice/recording.dart';
 import 'package:flutter/material.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/providers/ai_chat.dart';
+import 'package:anx_reader/page/settings_page/ai.dart';
 import 'package:anx_reader/providers/ai_history.dart';
 import 'package:anx_reader/service/ai/ai_history.dart';
 import 'package:anx_reader/service/reading/reading_session.dart';
@@ -133,6 +141,280 @@ http.Response answer(String text) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'default tools stay local and are limited to the approved recipient',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = Prefs();
+      await prefs.initPrefs();
+      expect(prefs.approvedChatTools(alice), isEmpty);
+      expect(await prefs.saveChatTools(alice, ['calculator']), isTrue);
+      expect(await prefs.saveChatTools(bob, ['calculator']), isTrue);
+      await prefs.prefs.reload();
+      expect(prefs.approvedChatTools(alice), ['calculator']);
+      for (final other in [
+        alice.copyWith(id: 'other'),
+        alice.copyWith(url: '${alice.url}/v2'),
+        alice.copyWith(protocol: AiProtocol.claude),
+        alice.copyWith(model: 'other'),
+        alice.copyWith(enabled: false),
+      ]) {
+        expect(prefs.approvedChatTools(other), isEmpty);
+      }
+      final raw = prefs.prefs.getString('chatToolApprovals')!;
+      expect(raw, isNot(contains(alice.currentApiKey!)));
+      expect(raw, isNot(contains(alice.url)));
+      expect(
+        await prefs.buildPrefsBackupMap(),
+        isNot(contains('chatToolApprovals')),
+      );
+      await prefs.clearChatTools(providerId: alice.id);
+      expect(prefs.approvedChatTools(alice), isEmpty);
+      expect(prefs.approvedChatTools(bob), ['calculator']);
+      prefs.enabledAiToolIds = [];
+      prefs.resetEnabledAiTools();
+      expect(prefs.approvedChatTools(bob), isEmpty);
+      await prefs.applyPrefsBackupMap({
+        'chatToolApprovals': {'type': 'string', 'value': raw},
+      });
+      expect(prefs.hasToolApprovals, isFalse);
+    },
+  );
+
+  testWidgets(
+    'settings edit and revoke persistent approvals without granting newly enabled tools',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await Prefs().initPrefs();
+      Prefs().saveAiProviders([alice, bob]);
+      Prefs().selectedAiService = alice.id;
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            locale: Locale('zh'),
+            localizationsDelegates: L10n.localizationsDelegates,
+            supportedLocales: L10n.supportedLocales,
+            home: Scaffold(body: AISettings()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(String id) async {
+        final item = find.byKey(ValueKey(id));
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('settings-tool-approvals')),
+        340,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tap('settings-tool-approvals');
+      expect(find.byKey(const ValueKey('tools-once')), findsNothing);
+      await tap('tool-calculator');
+      await tap('tools-default');
+      expect(Prefs().approvedChatTools(alice), ['calculator']);
+      await Prefs().saveChatTools(bob, ['current_time']);
+      await tester.pumpAndSettle();
+      await tap('settings-revoke-tools');
+      expect(Prefs().hasToolApprovals, isFalse);
+    },
+  );
+
+  testWidgets(
+    'custom chat sends effort with approved tools, once overrides default, selection never inherits',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(355, 690));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({'aiRpm': 0});
+      await Prefs().initPrefs();
+      Prefs().setShowHint(HintKey.aiDataSharingConsent, false);
+      final old = CustomAiKeys.device;
+      CustomAiKeys.device = CustomAiKeys(TestStore());
+      addTearDown(() => CustomAiKeys.device = old);
+      final p = alice.copyWith(
+        id: '${customAiPrefix}openai',
+        url: 'https://example.invalid:8080/proxy/v1/chat/completions',
+        model: 'example-chat-model',
+      );
+      await CustomAiKeys.device.save(p);
+      Prefs().saveAiProviders([p]);
+      Prefs().selectedAiService = p.id;
+      final key = GlobalKey<AiChatStreamState>();
+      final sent = <Map<String, dynamic>>[];
+      Future<void> tap(String id) async {
+        final item = find.byKey(ValueKey(id));
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> send() async {
+        if (key.currentState!.inputController.text.isEmpty) {
+          key.currentState!.inputController.text = 'hello';
+        }
+        await tester.tap(find.byIcon(Icons.send));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          if (find.byIcon(Icons.send).evaluate().isNotEmpty) break;
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        }
+        await tester.pumpAndSettle();
+        expect(
+          find.byIcon(Icons.send),
+          findsOneWidget,
+          reason: 'completed after ${sent.length} requests',
+        );
+      }
+
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [aiHistoryProvider.overrideWith(_History.new)],
+              child: MaterialApp(
+                navigatorKey: navigatorKey,
+                locale: const Locale('zh'),
+                localizationsDelegates: L10n.localizationsDelegates,
+                supportedLocales: L10n.supportedLocales,
+                home: AiChatStream(key: key),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('web-search')), findsOneWidget);
+          await tap('model-effort');
+          await tap('effort-xhigh');
+          await tap('chat-tools');
+          await tap('tool-calculator');
+          await tap('tools-default');
+          expect(Prefs().approvedChatTools(p), ['calculator']);
+          await tap('web-search');
+          expect(find.text('A · example.invalid:8080'), findsOneWidget);
+          expect(find.textContaining('思考强度 · 超高'), findsOneWidget);
+          await tap('web-standard');
+          expect(find.text('联网已开启'), findsOneWidget);
+          expect(find.byKey(const ValueKey('chat-tools')), findsNothing);
+          expect(ModelGateway.resolve()?.model, p.model);
+          await tap('web-search');
+          await tap('web-off');
+          expect(find.byKey(const ValueKey('chat-tools')), findsOneWidget);
+          expect(sent, isEmpty);
+          await send();
+          await send();
+          expect(sent, hasLength(2));
+          for (final body in sent) {
+            expect(body['reasoning_effort'], 'xhigh');
+            expect(body['tools'].single['function']['name'], 'calculator');
+          }
+          await tap('chat-tools');
+          await tap('tool-calculator');
+          await tap('tools-once');
+          await tap('model-effort');
+          await tap('effort-low');
+          await send();
+          expect(sent.last['reasoning_effort'], 'low');
+          expect(sent.last['tools'], isNull);
+          key.currentState!.attachSelection('quote');
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('chat-tools')), findsNothing);
+          await send();
+          expect(sent.last['tools'], isNull);
+          await send();
+          expect(sent.last['tools'].single['function']['name'], 'calculator');
+          await tap('chat-tools');
+          await tap('tools-revoke');
+          expect(Prefs().approvedChatTools(p), isEmpty);
+          await send();
+          expect(sent, hasLength(6));
+          expect(sent.last['tools'], isNull);
+          await tester.pumpWidget(const SizedBox());
+        },
+        () => MockClient((request) async {
+          expect(request.url.toString(), p.url);
+          sent.add(
+            jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, dynamic>,
+          );
+          return answer('ok');
+        }),
+      );
+    },
+  );
+  testWidgets(
+    'narrow chat keeps web consent separate from saved effort and sends through SDK',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(340, 650));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({'aiRpm': 0});
+      await Prefs().initPrefs();
+      Prefs().setShowHint(HintKey.aiDataSharingConsent, false);
+      final provider = alice.copyWith(
+        url: 'https://api.deepseek.com/v1/chat/completions',
+        model: 'deepseek-flash',
+      );
+      Prefs().saveAiProviders([provider]);
+      Prefs().selectedAiService = provider.id;
+      final sent = <http.Request>[];
+      final key = GlobalKey<AiChatStreamState>();
+      Future<void> tap(String id) async {
+        final button = find.byKey(ValueKey(id));
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [aiHistoryProvider.overrideWith(_History.new)],
+              child: MaterialApp(
+                navigatorKey: navigatorKey,
+                locale: const Locale('zh'),
+                localizationsDelegates: L10n.localizationsDelegates,
+                supportedLocales: L10n.supportedLocales,
+                home: AiChatStream(key: key),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tap('model-effort');
+          expect(find.byKey(const ValueKey('effort-medium')), findsNothing);
+          await tap('effort-max');
+          expect(
+            ModelGateway.storedProviders().single.effort,
+            AiReasoningEffort.max,
+          );
+          await tap('web-search');
+          expect(find.byKey(const ValueKey('web-deep')), findsNothing);
+          await tap('web-standard');
+          expect(find.byIcon(Icons.build_outlined), findsNothing);
+          await tap('web-search');
+          await tap('web-off');
+          expect(find.byIcon(Icons.build_outlined), findsOneWidget);
+          expect(sent, isEmpty);
+          key.currentState!.inputController.text = '读书';
+          await tester.tap(find.byIcon(Icons.send));
+          await tester.pumpAndSettle();
+          final body = jsonDecode(utf8.decode(sent.single.bodyBytes));
+          expect(body['reasoning_effort'], 'max');
+          expect(body['thinking'], {'type': 'enabled'});
+          expect(body['messages'].single['content'], '读书');
+          expect(body['tools'], isNull);
+          await tester.pumpWidget(const SizedBox());
+        },
+        () => MockClient((request) async {
+          sent.add(request);
+          return answer('test');
+        }),
+      );
+    },
+  );
   for (final missing in [false, true]) {
     testWidgets(
       'chat preview and long press only draft, missing model=$missing',

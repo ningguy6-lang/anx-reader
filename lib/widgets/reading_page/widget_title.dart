@@ -4,29 +4,34 @@ import 'package:flutter/material.dart';
 
 Widget widgetTitle(String title, ReadingSettings? settings) {
   Widget settingsButton = settings == null
-      ? const SizedBox(
-          height: 48,
-        )
+      ? const SizedBox(height: 48)
       : SizedBox(
           height: 48,
-          child: IconButton(
-              onPressed: () => showMoreSettings(settings),
-              icon: const Icon(Icons.settings)),
+          child: Builder(
+            builder: (context) => IconButton(
+              tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+              onPressed: () => showMoreSettings(context, settings),
+              icon: const Icon(Icons.settings),
+            ),
+          ),
         );
 
   return Column(
     children: [
       Row(
         children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 28,
-              fontFamily: Prefs().displayFont,
-              fontWeight: FontWeight.bold,
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 28,
+                fontFamily: Prefs().displayFont,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
-          const Spacer(),
           settingsButton,
         ],
       ),

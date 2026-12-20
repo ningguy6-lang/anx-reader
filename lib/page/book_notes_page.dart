@@ -42,80 +42,75 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
     );
     return FilledContainer(
       padding: const EdgeInsets.all(10.0),
-      child: LayoutBuilder(builder: (context, constraints) {
-        if (constraints.maxWidth > 500) {
-          return Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      book.title,
-                      style: titleStyle,
-                      maxLines: 1,
-                    ),
-                    notesStatistic(context, numberOfNotes, book),
-                    const SizedBox(
-                      height: 25,
-                    ),
-                    operators(context, book),
-                  ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth > 500) {
+            return Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(book.title, style: titleStyle, maxLines: 1),
+                      notesStatistic(context, numberOfNotes, book),
+                      const SizedBox(height: 25),
+                      operators(context, book),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 30),
-              Hero(
+                const SizedBox(width: 30),
+                Hero(
                   tag: book.coverFullPath,
                   child: BookCover(
                     book: book,
                     height: 180,
                     width: 120,
                     radius: 20,
-                  )),
-            ],
-          );
-        } else {
-          return Column(
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          book.title,
-                          style: titleStyle,
-                          maxLines: 2,
-                        ),
-                        notesStatistic(context, numberOfNotes, book),
-                        const SizedBox(
-                          height: 25,
-                        ),
-                      ],
-                    ),
                   ),
-                  const SizedBox(width: 30),
-                  Hero(
+                ),
+              ],
+            );
+          } else {
+            return Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(book.title, style: titleStyle, maxLines: 2),
+                          notesStatistic(context, numberOfNotes, book),
+                          const SizedBox(height: 25),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 30),
+                    Hero(
                       tag: book.coverFullPath,
                       child: BookCover(
                         book: book,
                         height: 180,
                         width: 120,
                         radius: 20,
-                      )),
-                ],
-              ),
-              operators(context, book),
-            ],
-          );
-        }
-      }),
+                      ),
+                    ),
+                  ],
+                ),
+                operators(context, book),
+              ],
+            );
+          }
+        },
+      ),
     );
   }
 
-  Future<void> handleExportNotes(BuildContext context, Book book,
-      {List<BookNote>? notes}) async {
+  Future<void> handleExportNotes(
+    BuildContext context,
+    Book book, {
+    List<BookNote>? notes,
+  }) async {
     showModalBottomSheet(
       context: context,
       builder: (context) {
@@ -296,10 +291,7 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                         style: Theme.of(context).textTheme.bodyLarge,
                       ),
                     ),
-                    Switch(
-                      value: mergeChapters,
-                      onChanged: onMergeChanged,
-                    ),
+                    Switch(value: mergeChapters, onChanged: onMergeChanged),
                   ],
                 ),
                 Text(
@@ -336,10 +328,11 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
     );
 
     return Padding(
-        padding: const EdgeInsets.only(right: 8.0),
-        child: isActive
-            ? FilledButton(onPressed: onPressed, child: buttonChild)
-            : OutlinedButton(onPressed: onPressed, child: buttonChild));
+      padding: const EdgeInsets.only(right: 8.0),
+      child: isActive
+          ? FilledButton(onPressed: onPressed, child: buttonChild)
+          : OutlinedButton(onPressed: onPressed, child: buttonChild),
+    );
   }
 
   Widget _exportButton(
@@ -355,43 +348,65 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
     return IconAndText(
       icon: icon,
       text: label,
-      onTap: () {
+      onTap: () async {
         final controller = ref.read(bookNotesControllerProvider(book).notifier);
         final sorted = controller.notesForExport(
           selectedOnly: false,
           custom: notes,
         );
         Navigator.pop(context);
-        exportNotes(
-          book,
-          sorted,
-          type,
-          mergeChapterHeadings: mergeChapters,
-        );
+        try {
+          final result = await exportNotes(
+            book,
+            sorted,
+            type,
+            mergeChapterHeadings: mergeChapters,
+          );
+          if (!mounted || widget.book.id != book.id) return;
+          final labels = L10n.of(this.context);
+          if (result.copied || result.path != null) {
+            ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
+              SnackBar(
+                content: Text(
+                  result.copied
+                      ? labels.notesPageCopied
+                      : '${labels.notesPageExportedTo} ${result.path}',
+                ),
+              ),
+            );
+          }
+        } catch (_) {
+          if (!mounted || widget.book.id != book.id) return;
+          ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(
+            SnackBar(content: Text(L10n.of(this.context).commonError)),
+          );
+        }
       },
     );
   }
 
   Row operators(BuildContext context, Book book) {
-    return Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-      IconAndText(
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        IconAndText(
           icon: const Icon(Icons.details),
           text: L10n.of(context).notesPageDetail,
           onTap: () {
             Navigator.push(
               context,
-              MaterialPageRoute(
-                builder: (context) => BookDetail(book: book),
-              ),
+              MaterialPageRoute(builder: (context) => BookDetail(book: book)),
             );
-          }),
-      IconAndText(
+          },
+        ),
+        IconAndText(
           icon: const Icon(Icons.ios_share),
           text: L10n.of(context).notesPageExport,
           onTap: () {
             handleExportNotes(context, book);
-          }),
-      IconAndText(
+          },
+        ),
+        IconAndText(
           icon: const Icon(Icons.file_download_outlined),
           text: L10n.of(context).notesJsonImport,
           onTap: () async {
@@ -401,8 +416,10 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                   .read(bookNotesControllerProvider(book).notifier)
                   .refresh();
             }
-          }),
-    ]);
+          },
+        ),
+      ],
+    );
   }
 
   Widget notesStatistic(BuildContext context, int numberOfNotes, Book book) {
@@ -412,9 +429,10 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
       color: Theme.of(context).textTheme.bodyLarge!.color,
     );
     TextStyle textStyle = TextStyle(
-        fontSize: 18,
-        color: Theme.of(context).textTheme.bodyLarge!.color,
-        fontFamily: Prefs().displayFont);
+      fontSize: 18,
+      color: Theme.of(context).textTheme.bodyLarge!.color,
+      fontFamily: Prefs().displayFont,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -426,7 +444,8 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
         ),
         Text(
           L10n.of(context).notesReadPercentage(
-              '${(book.readingPercentage * 100).toStringAsFixed(2)}%'),
+            '${(book.readingPercentage * 100).toStringAsFixed(2)}%',
+          ),
         ),
       ],
     );
@@ -435,11 +454,7 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: widget.isMobile
-          ? AppBar(
-              title: Text(widget.book.title),
-            )
-          : null,
+      appBar: widget.isMobile ? AppBar(title: Text(widget.book.title)) : null,
       extendBodyBehindAppBar: true,
       body: SafeArea(
         bottom: false,
@@ -449,9 +464,10 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
             bookInfo(context, widget.book, widget.numberOfNotes),
             const SizedBox(height: 170),
             BookNotesList(
-                book: widget.book,
-                reading: false,
-                exportNotes: handleExportNotes),
+              book: widget.book,
+              reading: false,
+              exportNotes: handleExportNotes,
+            ),
           ],
         ),
       ),

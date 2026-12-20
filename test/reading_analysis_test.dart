@@ -277,6 +277,8 @@ void main() {
       );
       expect(start.onPressed, isNull);
       await tap(tester, '恢复默认');
+      expect(Prefs().getAiPrompt(AiPrompts.readingAnalysis), 'custom');
+      await tap(tester, '保存提示词');
       expect(
         Prefs().getAiPrompt(AiPrompts.readingAnalysis),
         AiPrompts.readingAnalysis.getPrompt(),

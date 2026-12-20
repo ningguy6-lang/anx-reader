@@ -11,7 +11,15 @@ import 'package:anx_reader/utils/date/convert_seconds.dart';
 import 'package:anx_reader/utils/date/week_of_year.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
-import 'package:anx_reader/widgets/common/container/outlined_container.dart';
+
+import '../../dao/reading_time_edits.dart';
+import '../../service/vault/session.dart';
+import '../../providers/heatmap_data.dart';
+import '../../providers/last_read_book_provider.dart';
+import '../../providers/reading_streak_provider.dart';
+import '../../providers/reading_duration_trend_provider.dart';
+import '../../providers/total_reading_time.dart';
+
 import 'package:anx_reader/widgets/hint/hint_banner.dart';
 import 'package:anx_reader/widgets/statistic/statistic_card.dart';
 import 'package:anx_reader/widgets/statistic/statistics_dashboard_title.dart';
@@ -31,27 +39,13 @@ class StatisticPage extends StatefulWidget {
 }
 
 class _StatisticPageState extends State<StatisticPage> {
-  int totalNumberOfBook = 0;
-  int totalNumberOfDate = 0;
-  int totalNumberOfNotes = 0;
   late final ScrollController _scrollController =
       widget.controller ?? ScrollController();
 
-  void setNumbers() async {
-    final numberOfBook = await readingTimeDao.selectTotalNumberOfBook();
-    final numberOfDate = await readingTimeDao.selectTotalNumberOfDate();
-    final numberOfNotes = await readingTimeDao.selectTotalNumberOfNotes();
-    setState(() {
-      totalNumberOfBook = numberOfBook;
-      totalNumberOfDate = numberOfDate;
-      totalNumberOfNotes = numberOfNotes;
-    });
-  }
-
   @override
-  void initState() {
-    setNumbers();
-    super.initState();
+  void dispose() {
+    if (widget.controller == null) _scrollController.dispose();
+    super.dispose();
   }
 
   @override
@@ -88,9 +82,7 @@ class _StatisticPageState extends State<StatisticPage> {
                           Expanded(
                             child: ListView(
                               controller: _scrollController,
-                              children: const [
-                                DateBooks(),
-                              ],
+                              children: const [DateBooks()],
                             ),
                           ),
                         ],
@@ -101,14 +93,15 @@ class _StatisticPageState extends State<StatisticPage> {
                         children: [
                           Expanded(
                             child: ListView(
-                                padding: const EdgeInsets.only(bottom: 80),
-                                controller: _scrollController,
-                                children: const [
-                                  StatisticsDashboard(),
-                                  StatisticCard(),
-                                  SizedBox(height: 20),
-                                  DateBooks(),
-                                ]),
+                              padding: const EdgeInsets.only(bottom: 80),
+                              controller: _scrollController,
+                              children: const [
+                                StatisticsDashboard(),
+                                StatisticCard(),
+                                SizedBox(height: 20),
+                                DateBooks(),
+                              ],
+                            ),
                           ),
                         ],
                       );
@@ -139,116 +132,151 @@ class _DateBooksState extends ConsumerState<DateBooks> {
     overflow: TextOverflow.ellipsis,
   );
 
-  List<int> deleteBookIds = [];
+  bool _busy = false;
+  void _message() {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(L10n.of(context).timeChanged)));
+  }
 
-  @override
-  void dispose() {
-    super.dispose();
-    if (deleteBookIds.isNotEmpty) {
-      readingTimeDao.deleteReadingTimeByBookId(deleteBookIds);
+  Future<bool> _confirm(String title, String details) async {
+    final l = L10n.of(context);
+    return await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            scrollable: true,
+            title: Text(title),
+            content: Text(details),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: Text(l.commonCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(l.commonDelete),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _run(Future<bool> Function() edit) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      if (!await edit()) return;
+      VaultSession.device.schedule();
+    } catch (_) {
+      if (mounted) _message();
+    } finally {
+      if (mounted) {
+        ref.invalidate(heatmapDataProvider);
+        ref.invalidate(lastReadBookProvider);
+        ref.invalidate(readingDurationTrendProvider);
+        ref.invalidate(readingStreakProvider);
+        ref.invalidate(totalReadingTimeProvider);
+        ref.read(statisticDataProvider.notifier).refreshPeriod();
+        ref.invalidate(readingTrashProvider);
+        setState(() => _busy = false);
+      }
     }
   }
+
+  Future<void> _delete(
+    Book book,
+    int seconds,
+    TimePeriod range,
+  ) => _run(() async {
+    final db = await readingTimeDao.database;
+    final edit = await TimeEdit.preview(db, book.id, book.filePath, range);
+    if (!mounted) return false;
+    if (edit.seconds != seconds) throw StateError('changed');
+    final l = L10n.of(context);
+    final days =
+        edit.rows
+            .map((r) => r['date'].toString().split('T').first)
+            .toSet()
+            .toList()
+          ..sort();
+    final label = range.start == null
+        ? l.statisticAllTime
+        : '${range.start} – ${range.end}';
+    final info =
+        '${book.title}\n$label\n${days.first} – ${days.last}  ·  ${l.statisticDaysOfReading(days.length)}\n${convertSeconds(seconds)}\n\n${l.timeNotice}';
+    if (!await _confirm(l.timeRemove, info) || !mounted) return false;
+    if (range.start == null &&
+        (!await _confirm(l.timeAllConfirm, book.title) || !mounted)) {
+      return false;
+    }
+    await edit.commit(db);
+    return true;
+  });
 
   @override
   Widget build(BuildContext context) {
     final statisticData = ref.watch(statisticDataProvider);
-
-    Widget dragToDelete(Widget child, int bookId) {
-      return StatefulBuilder(builder: (context, localSetState) {
-        if (deleteBookIds.contains(bookId)) {
-          return OutlinedContainer(
-            margin: const EdgeInsets.only(bottom: 10),
-            height: 146,
-            padding: const EdgeInsets.all(8.0),
-            child: Column(
-              children: [
-                const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.delete,
-                          size: 30,
-                        ),
-                        Text(
-                          L10n.of(context).statisticDeletedRecords,
-                          style: TextStyle(
-                              fontSize: 20, fontWeight: FontWeight.bold),
-                        ),
-                      ],
-                    ),
-                    FilledButton(
-                        onPressed: () {
-                          localSetState(() {
-                            deleteBookIds.remove(bookId);
-                          });
-                        },
-                        child: Text(L10n.of(context).commonUndo)),
-                  ],
-                ),
-                const Spacer(),
-                const Divider(),
-                Row(
-                  children: [
-                    Icon(Icons.info_outline, size: 18),
-                    Text(L10n.of(context).statisticDeletedRecordsTips),
-                  ],
-                ),
-              ],
-            ),
-          );
-        }
-        ActionPane actionPane = ActionPane(
-          motion: const StretchMotion(),
-          children: [
-            SlidableAction(
-              onPressed: (context) {
-                localSetState(() {
-                  deleteBookIds.add(bookId);
-                });
-              },
-              icon: Icons.delete,
-              label: L10n.of(context).commonDelete,
-              backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-            ),
-          ],
-        );
-        return Slidable(
-          key: ValueKey(bookId),
-          startActionPane: actionPane,
-          endActionPane: actionPane,
-          child: child,
-        );
-      });
-    }
-
+    final trash = ref.watch(readingTrashProvider);
+    final l = L10n.of(context);
     return statisticData.when(
       data: (data) {
         final title = data.isSelectingDay
             ? data.date.toString().substring(0, 10)
             : data.mode == ChartMode.week
-                ? weekOfYear(data.date)
-                : data.mode == ChartMode.month
-                    ? '${data.date.year}.${data.date.month}'
-                    : data.mode == ChartMode.year
-                        ? data.date.year.toString()
-                        : L10n.of(context).statisticAllTime;
+            ? weekOfYear(data.date)
+            : data.mode == ChartMode.month
+            ? '${data.date.year}.${data.date.month}'
+            : data.mode == ChartMode.year
+            ? data.date.year.toString()
+            : L10n.of(context).statisticAllTime;
 
         final books = data.bookReadingTime;
+        final range = TimePeriod.forView(
+          data.date,
+          data.mode,
+          data.isSelectingDay,
+        );
         return Column(
           children: [
             Padding(
               padding: const EdgeInsets.only(left: 10, top: 10, right: 10),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: titleStyle),
-                ],
+                children: [Expanded(child: Text(title, style: titleStyle))],
               ),
             ),
+            if (trash.hasError)
+              TextButton.icon(
+                icon: const Icon(Icons.refresh),
+                onPressed: () => ref.invalidate(readingTrashProvider),
+                label: Text(l.timeChanged),
+              ),
+            if (trash.value?.isNotEmpty == true)
+              ExpansionTile(
+                title: Text(l.timeTrash),
+                leading: const Icon(Icons.restore),
+                children: [
+                  for (final item in trash.value!)
+                    ListTile(
+                      title: Text(item['title']?.toString() ?? ''),
+                      subtitle: Text(
+                        "${item['first_day']} – ${item['last_day']}\n${convertSeconds(item['seconds'] as int)}",
+                      ),
+                      trailing: TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _run(() async {
+                                await ReadingTrash.undo(
+                                  await readingTimeDao.database,
+                                  item['op'] as String,
+                                );
+                                return true;
+                              }),
+                        child: Text(l.commonUndo),
+                      ),
+                    ),
+                ],
+              ),
             if (books.isEmpty)
               const Padding(
                 padding: EdgeInsets.only(top: 50),
@@ -266,32 +294,46 @@ class _DateBooksState extends ConsumerState<DateBooks> {
                   ...books.map((bookMap) {
                     final book = bookMap.keys.first;
                     final readingTime = bookMap.values.first;
-                    return dragToDelete(
-                      BookStatisticItem(
+                    ActionPane actions() => ActionPane(
+                      motion: const StretchMotion(),
+                      children: [
+                        SlidableAction(
+                          onPressed: _busy
+                              ? null
+                              : (_) => _delete(book, readingTime, range),
+                          backgroundColor: Theme.of(context).colorScheme.error,
+                          icon: Icons.delete_outline,
+                          label: l.commonDelete,
+                        ),
+                      ],
+                    );
+                    return Slidable(
+                      key: ValueKey(book.id),
+                      startActionPane: actions(),
+                      endActionPane: actions(),
+                      child: BookStatisticItem(
                         bookId: book.id,
                         readingTime: readingTime,
                       ),
-                      book.id,
                     );
-                  })
+                  }),
                 ],
               ),
           ],
         );
       },
-      loading: () => const Center(
-        child: CircularProgressIndicator(),
-      ),
-      error: (error, stack) => Center(
-        child: Text('Error: $error'),
-      ),
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (error, stack) => Center(child: Text('Error: $error')),
     );
   }
 }
 
 class BookStatisticItem extends StatelessWidget {
-  const BookStatisticItem(
-      {super.key, required this.bookId, required this.readingTime});
+  const BookStatisticItem({
+    super.key,
+    required this.bookId,
+    required this.readingTime,
+  });
 
   final int bookId;
   final int readingTime;
@@ -320,9 +362,11 @@ class BookStatisticItem extends StatelessWidget {
           return GestureDetector(
             onTap: () {
               Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (context) => BookDetail(book: snapshot.data!)));
+                context,
+                MaterialPageRoute(
+                  builder: (context) => BookDetail(book: snapshot.data!),
+                ),
+              );
             },
             child: FilledContainer(
               margin: const EdgeInsets.only(bottom: 10),
@@ -330,51 +374,58 @@ class BookStatisticItem extends StatelessWidget {
               child: Row(
                 children: [
                   Hero(
-                      tag: snapshot.data!.coverFullPath,
-                      child: BookCover(
-                        book: snapshot.data!,
-                        height: 130,
-                        width: 90,
-                        radius: 20,
-                      )),
+                    tag: snapshot.data!.coverFullPath,
+                    child: BookCover(
+                      book: snapshot.data!,
+                      height: 130,
+                      width: 90,
+                      radius: 20,
+                    ),
+                  ),
                   const SizedBox(width: 15),
                   Flexible(
                     child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(snapshot.data!.title, style: bookTitleStyle),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                flex: 3,
-                                child: Text(snapshot.data!.author,
-                                    style: bookAuthorStyle),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(snapshot.data!.title, style: bookTitleStyle),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                snapshot.data!.author,
+                                style: bookAuthorStyle,
                               ),
-                              Text(
-                                  // getReadingTime(context),
-                                  convertSeconds(readingTime),
-                                  textAlign: TextAlign.end,
-                                  style: bookReadingTimeStyle),
-                            ],
-                          ),
-                          const SizedBox(height: 20),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: LinearProgressIndicator(
-                                  value: snapshot.data!.readingPercentage,
-                                  backgroundColor: Colors.grey[300],
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                      Theme.of(context).colorScheme.primary),
+                            ),
+                            Text(
+                              // getReadingTime(context),
+                              convertSeconds(readingTime),
+                              textAlign: TextAlign.end,
+                              style: bookReadingTimeStyle,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 20),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: LinearProgressIndicator(
+                                value: snapshot.data!.readingPercentage,
+                                backgroundColor: Colors.grey[300],
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  Theme.of(context).colorScheme.primary,
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              Text(
-                                  '${(snapshot.data!.readingPercentage * 100).toInt()} %'),
-                            ],
-                          ),
-                        ]),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              '${(snapshot.data!.readingPercentage * 100).toInt()} %',
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),

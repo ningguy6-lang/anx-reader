@@ -1,3 +1,5 @@
+import 'package:anx_reader/service/library_files.dart';
+
 import 'dart:io';
 import 'dart:math';
 
@@ -29,19 +31,35 @@ import 'package:iconsx_plus/iconsx_plus.dart';
 import 'package:path/path.dart' as p;
 
 class BookBottomSheet extends ConsumerWidget {
-  const BookBottomSheet({
-    super.key,
-    required this.book,
-  });
+  const BookBottomSheet({super.key, required this.book, this.compact = false});
 
   final Book book;
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    return FutureBuilder<bool>(
+      future: ref
+          .watch(libraryFilesProvider)
+          .local(book.fileFullPath, edition: '${book.id}/${book.md5 ?? ""}'),
+      builder: (context, result) => _actions(
+        context,
+        ref,
+        result.connectionState == ConnectionState.done ? result.data : null,
+      ),
+    );
+  }
+
+  Widget _actions(BuildContext context, WidgetRef ref, bool? local) {
     Future<void> moveBook() async {
       final tree = ShelfTree(await ref.read(shelfFoldersProvider).all());
       if (!context.mounted) return;
-      final target = await pickShelfFolder(context, tree, book.groupId, moving: true);
+      final target = await pickShelfFolder(
+        context,
+        tree,
+        book.groupId,
+        moving: true,
+      );
       if (!context.mounted || target == null) return;
       final moved = await editShelf(context, ref, (dao) async {
         await dao.moveBooks([book.id], target);
@@ -53,21 +71,24 @@ class BookBottomSheet extends ConsumerWidget {
     Future<void> handleDelete(BuildContext context) async {
       final books = ref.read(bookListProvider.notifier);
       Navigator.pop(context);
-      await bookDao.updateBook(Book(
-        id: book.id,
-        title: book.title,
-        coverPath: book.coverPath,
-        filePath: book.filePath,
-        lastReadPosition: book.lastReadPosition,
-        readingPercentage: book.readingPercentage,
-        author: book.author,
-        isDeleted: true,
-        description: book.description,
-        rating: book.rating,
-        md5: book.md5,
-        createTime: book.createTime,
-        updateTime: DateTime.now(),
-      ));
+      await bookDao.updateBook(
+        Book(
+          id: book.id,
+          title: book.title,
+          coverPath: book.coverPath,
+          filePath: book.filePath,
+          lastReadPosition: book.lastReadPosition,
+          readingPercentage: book.readingPercentage,
+          author: book.author,
+          isDeleted: true,
+          description: book.description,
+          rating: book.rating,
+          md5: book.md5,
+          createTime: book.createTime,
+          updateTime: DateTime.now(),
+        ),
+      );
+      LibraryFiles.instance.invalidate(book.fileFullPath);
       books.refresh();
       for (final path in [book.fileFullPath, book.coverFullPath]) {
         final file = File(path);
@@ -80,15 +101,12 @@ class BookBottomSheet extends ConsumerWidget {
       Navigator.pop(context);
       Navigator.push(
         context,
-        MaterialPageRoute(
-          builder: (context) => BookDetail(book: book),
-        ),
+        MaterialPageRoute(builder: (context) => BookDetail(book: book)),
       );
     }
 
-    final local = File(book.fileFullPath).existsSync();
     Future<void> handleLocalFile() async {
-      final action = local
+      final action = local == true
           ? await confirmLocalRemoval(context, book.title)
           : BookAction.download;
       if (!context.mounted || action == null) return;
@@ -125,11 +143,14 @@ class BookBottomSheet extends ConsumerWidget {
 
       if (result == null || !context.mounted) return;
       PlatformFile newFile = result.files.first;
-      String extension =
-          p.extension(newFile.name).replaceAll('.', '').toLowerCase();
+      String extension = p
+          .extension(newFile.name)
+          .replaceAll('.', '')
+          .toLowerCase();
       if (!allowBookExtensions.contains(extension)) {
         AnxToast.show(
-            L10n.of(context).bookBottomSheetUnsupportedFileFormat(extension));
+          L10n.of(context).bookBottomSheetUnsupportedFileFormat(extension),
+        );
         return;
       }
 
@@ -150,10 +171,14 @@ class BookBottomSheet extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(L10n.of(context)
-                  .bookBottomSheetOriginalFileSize(formatSize(oldSize))),
-              Text(L10n.of(context)
-                  .bookBottomSheetNewFileSize(formatSize(newSize))),
+              Text(
+                L10n.of(context)
+                    .bookBottomSheetOriginalFileSize(formatSize(oldSize)),
+              ),
+              Text(
+                L10n.of(context)
+                    .bookBottomSheetNewFileSize(formatSize(newSize)),
+              ),
               const SizedBox(height: 10),
               Text(
                 L10n.of(context).bookBottomSheetReplaceWarning,
@@ -208,12 +233,16 @@ class BookBottomSheet extends ConsumerWidget {
         String? newMd5 = await MD5Service.calculateFileMd5(newDestPath);
 
         // Update DB
-        await bookDao.updateBook(book.copyWith(
-          filePath: newRelativePath,
-          md5: newMd5,
-          updateTime: DateTime.now(),
-        ));
+        await bookDao.updateBook(
+          book.copyWith(
+            filePath: newRelativePath,
+            md5: newMd5,
+            updateTime: DateTime.now(),
+          ),
+        );
 
+        LibraryFiles.instance.invalidate(book.fileFullPath);
+        LibraryFiles.instance.invalidate(newDestPath);
         // Delete old file if path is different
         if (book.fileFullPath != newDestPath) {
           final oldFile = File(book.fileFullPath);
@@ -236,41 +265,69 @@ class BookBottomSheet extends ConsumerWidget {
       } catch (e) {
         if (!context.mounted) return;
         AnxToast.show(
-            L10n.of(context).bookBottomSheetReplaceFailed(e.toString()));
+          L10n.of(context).bookBottomSheetReplaceFailed(e.toString()),
+        );
       }
     }
 
     final actions = [
-      if (p.extension(book.filePath).toLowerCase() == '.pdf') {
-        "icon": Icons.auto_stories_outlined,
-        "text": '转换为 EPUB',
-        "onTap": () async {
-          final success = await convertShelfPdf(context, ref, book);
-          if (success && context.mounted) Navigator.pop(context);
+      if (p.extension(book.filePath).toLowerCase() == '.pdf')
+        {
+          "icon": Icons.auto_stories_outlined,
+          "text": '转换为 EPUB',
+          "onTap": () async {
+            final success = await convertShelfPdf(context, ref, book);
+            if (success && context.mounted) Navigator.pop(context);
+          },
         },
-      },
-      if (local) {
-        "icon": EvaIcons.share,
-        "text": L10n.of(context).shareFile,
-        "onTap": () => handleShare()
-      },
+      if (local == true)
+        {
+          "icon": EvaIcons.share,
+          "text": L10n.of(context).shareFile,
+          "onTap": () => handleShare(),
+        },
       {
         "icon": EvaIcons.refresh,
         "text": L10n.of(context).bookBottomSheetReplaceFile,
-        "onTap": () => handleReplace(context)
+        "onTap": () => handleReplace(context),
       },
-      {
-        "icon": local ? Icons.phonelink_erase_outlined : Icons.cloud_download_outlined,
-        "text": local ? '仅删除本地文件' : '下载原书',
-        "onTap": handleLocalFile
-      },
+      if (local != null)
+        {
+          "icon": local
+              ? Icons.phonelink_erase_outlined
+              : Icons.cloud_download_outlined,
+          "text": local ? '仅删除本地文件' : '下载原书',
+          "onTap": handleLocalFile,
+        },
       {
         "icon": EvaIcons.more_vertical,
         "text": L10n.of(context).notesPageDetail,
-        "onTap": () => handleDetail(context)
+        "onTap": () => handleDetail(context),
       },
     ];
 
+    if (compact) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.drive_file_move_outlined),
+            title: Text(L10n.of(context).shelfMove),
+            onTap: moveBook,
+          ),
+          for (final action in actions)
+            ListTile(
+              leading: Icon(action['icon'] as IconData),
+              title: Text(action['text'] as String),
+              onTap: () => (action['onTap'] as Function())(),
+            ),
+          DeleteConfirm(
+            useTextButton: true,
+            delete: () => handleDelete(context),
+          ),
+        ],
+      );
+    }
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -281,10 +338,12 @@ class BookBottomSheet extends ConsumerWidget {
           BookCover(book: book, width: 40, height: 60),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(book.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium),
+            child: Text(
+              book.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
           ),
           IconAndText(
             icon: const Icon(Icons.drive_file_move_outlined),
@@ -300,33 +359,32 @@ class BookBottomSheet extends ConsumerWidget {
               text: L10n.of(context).commonDelete,
             ),
             confirmIcon: IconAndText(
-              icon: const Icon(
-                EvaIcons.checkmark_circle_2,
-                color: Colors.red,
-              ),
+              icon: const Icon(EvaIcons.checkmark_circle_2, color: Colors.red),
               text: L10n.of(context).commonConfirm,
             ),
           ),
           PopupMenuButton(
-              itemBuilder: (context) {
-                return actions.map((action) {
-                  return PopupMenuItem(
-                      onTap: () {
-                        (action["onTap"] as Function())();
-                      },
-                      child: Row(
-                        children: [
-                          Icon(action["icon"] as IconData),
-                          const SizedBox(width: 8),
-                          Text(action["text"] as String),
-                        ],
-                      ));
-                }).toList();
-              },
-              child: IconAndText(
-                icon: const Icon(EvaIcons.more_vertical),
-                text: L10n.of(context).more,
-              ))
+            itemBuilder: (context) {
+              return actions.map((action) {
+                return PopupMenuItem(
+                  onTap: () {
+                    (action["onTap"] as Function())();
+                  },
+                  child: Row(
+                    children: [
+                      Icon(action["icon"] as IconData),
+                      const SizedBox(width: 8),
+                      Text(action["text"] as String),
+                    ],
+                  ),
+                );
+              }).toList();
+            },
+            child: IconAndText(
+              icon: const Icon(EvaIcons.more_vertical),
+              text: L10n.of(context).more,
+            ),
+          ),
         ],
       ),
     );

@@ -8,10 +8,12 @@ class TocWidget extends StatefulWidget {
   const TocWidget({
     super.key,
     required this.epubPlayerKey,
+    this.searchFocus,
     required this.hideAppBarAndBottomBar,
     required this.closeDrawer,
   });
 
+  final FocusNode? searchFocus;
   final GlobalKey<EpubPlayerState> epubPlayerKey;
   final Function hideAppBarAndBottomBar;
   final VoidCallback closeDrawer;
@@ -52,10 +54,7 @@ class _TocWidgetState extends State<TocWidget>
             padding: const EdgeInsets.all(16.0),
             child: TabBarView(
               controller: _tabController,
-              children: [
-                buildBookToc(),
-                buildBookmarkList(),
-              ],
+              children: [buildBookToc(), buildBookmarkList()],
             ),
           ),
         ),
@@ -75,6 +74,7 @@ class _TocWidgetState extends State<TocWidget>
 
   BookToc buildBookToc() {
     return BookToc(
+      searchFocus: widget.searchFocus,
       epubPlayerKey: widget.epubPlayerKey,
       hideAppBarAndBottomBar: widget.hideAppBarAndBottomBar,
       closeDrawer: widget.closeDrawer,

@@ -76,6 +76,27 @@ Future<List<Book>> readShelfBooks(Database db) async => [
 void main() {
   late Database db;
   late ShelfFolders dao;
+  test(
+    'metadata editing preserves remote progress and rejects a stale title',
+    () async {
+      final old = (await readShelfBooks(db)).first;
+      final dao = _MemoryBookDao(db);
+      await db.update(
+        'tb_books',
+        {'reading_percentage': 0.36, 'last_read_position': 'remote'},
+        where: 'id=?',
+        whereArgs: [old.id],
+      );
+      await dao.editDetails(old, title: 'New title', author: 'New author');
+      await expectLater(dao.editDetails(old, title: 'stale'), throwsStateError);
+      await dao.editDetails(old, rating: 4);
+      final saved = (await readShelfBooks(db)).first;
+      expect(saved.title, 'New title');
+      expect(saved.rating, 4);
+      expect(saved.readingPercentage, 0.36);
+      expect(saved.lastReadPosition, 'remote');
+    },
+  );
   setUp(() async {
     db = await folderTestDb();
     dao = ShelfFolders(() async => db);
@@ -215,30 +236,33 @@ void main() {
     },
   );
 
-  test('folder preview prefers direct books, then nearby children in shelf order', () {
-    final tree = ShelfTree(
-      const [
-        TbGroup(id: 1, name: 'Parent'),
-        TbGroup(id: 2, name: 'B', parentId: 1),
-        TbGroup(id: 3, name: 'A', parentId: 1),
-        TbGroup(id: 4, name: 'Nested', parentId: 3),
-        TbGroup(id: 5, name: 'Empty'),
-      ],
-      [
-        Book.mock().copyWith(id: 1, groupId: 4),
-        Book.mock().copyWith(id: 2, groupId: 2),
-        Book.mock().copyWith(id: 3, groupId: 1, isDeleted: true),
-        Book.mock().copyWith(id: 4, groupId: 3),
-        Book.mock().copyWith(id: 9, groupId: 1),
-        Book.mock().copyWith(id: 5, groupId: 1),
-        Book.mock().copyWith(id: 6),
-      ],
-    );
-    expect(tree.previewIn(1).map((b) => b.id), [9, 5, 4, 2]);
-    expect(tree.countIn(1), 5);
-    expect(tree.previewIn(3).map((b) => b.id), [4, 1]);
-    expect(tree.previewIn(5), isEmpty);
-  });
+  test(
+    'folder preview prefers direct books, then nearby children in shelf order',
+    () {
+      final tree = ShelfTree(
+        const [
+          TbGroup(id: 1, name: 'Parent'),
+          TbGroup(id: 2, name: 'B', parentId: 1),
+          TbGroup(id: 3, name: 'A', parentId: 1),
+          TbGroup(id: 4, name: 'Nested', parentId: 3),
+          TbGroup(id: 5, name: 'Empty'),
+        ],
+        [
+          Book.mock().copyWith(id: 1, groupId: 4),
+          Book.mock().copyWith(id: 2, groupId: 2),
+          Book.mock().copyWith(id: 3, groupId: 1, isDeleted: true),
+          Book.mock().copyWith(id: 4, groupId: 3),
+          Book.mock().copyWith(id: 9, groupId: 1),
+          Book.mock().copyWith(id: 5, groupId: 1),
+          Book.mock().copyWith(id: 6),
+        ],
+      );
+      expect(tree.previewIn(1).map((b) => b.id), [9, 5, 4, 2]);
+      expect(tree.countIn(1), 5);
+      expect(tree.previewIn(3).map((b) => b.id), [4, 1]);
+      expect(tree.previewIn(5), isEmpty);
+    },
+  );
 
   test(
     'deep, orphaned or cyclic data is still reachable without recursion',

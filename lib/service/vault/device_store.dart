@@ -20,6 +20,10 @@ class SystemDeviceStore implements DeviceStore {
     : _name = 'anx.voice.device.v1',
       _channel = const MethodChannel('anx/voice-device');
 
+  const SystemDeviceStore.localHistory()
+    : _name = 'anx.history.device.v1',
+      _channel = const MethodChannel('anx/history-device');
+
   const SystemDeviceStore.ai()
     : _name = 'anx.ai.device.v1',
       _channel = const MethodChannel('anx/ai-device');
@@ -47,12 +51,37 @@ class SystemDeviceStore implements DeviceStore {
   // and noBackupFilesDir instead. Local Mac builds use hardware-bound Keychain.
   bool get _native => Platform.isAndroid || Platform.isMacOS;
 
-  /// macOS can show a login Keychain prompt even when a field is obscured.
-  /// null means this platform uses its regular settings read.
-  static Future<bool?> settingsPresence(DeviceStore store) async {
-    if (!Platform.isMacOS || store is! SystemDeviceStore) return null;
-    return await store._channel.invokeMethod<bool>('contains') ?? true;
+  static const _startup = MethodChannel('anx/credentials');
+  static Future<bool>? _opening;
+  static bool _locked = false;
+  static bool get locked => _locked;
+  static const lockedMessage = '本次未解锁本机密钥。请重新打开阅读器并授权。';
+
+  // Both successful and denied attempts are final for this process. A
+  // credential failure cannot trigger another prompt from a different tab.
+  static Future<bool> openSession() => _opening ??= _openOnce();
+
+  static Future<bool> _openOnce() async {
+    try {
+      if (await _startup.invokeMethod<bool>('open') == true) return true;
+    } on PlatformException {
+      // Keep local reading available even when Keychain access is denied.
+    } on MissingPluginException {
+      // Never fall back to an unprotected store.
+    }
+    _locked = true;
+    return false;
   }
+
+  static Future<void> _requireSession() async {
+    final opening = _opening;
+    if (opening != null && !await opening) throw StateError(lockedMessage);
+  }
+
+  static bool deferSettingsRead(DeviceStore store) =>
+      Platform.isMacOS &&
+      store is SystemDeviceStore &&
+      (_opening == null || locked);
 
   FlutterSecureStorage get _plugin {
     if (!(Platform.isIOS || Platform.isWindows || Platform.isLinux)) {
@@ -62,12 +91,16 @@ class SystemDeviceStore implements DeviceStore {
   }
 
   @override
-  Future<String?> read() => _native
-      ? _channel.invokeMethod<String>('read')
-      : _plugin.read(key: _name);
+  Future<String?> read() async {
+    if (Platform.isMacOS) await _requireSession();
+    return _native
+        ? _channel.invokeMethod<String>('read')
+        : _plugin.read(key: _name);
+  }
 
   @override
   Future<void> write(String value) async {
+    if (Platform.isMacOS) await _requireSession();
     if (_native) {
       await _channel.invokeMethod<void>('write', value);
     } else {
@@ -78,6 +111,7 @@ class SystemDeviceStore implements DeviceStore {
 
   @override
   Future<void> delete() async {
+    if (Platform.isMacOS) await _requireSession();
     if (_native) {
       await _channel.invokeMethod<void>('delete');
     } else {

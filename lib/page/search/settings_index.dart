@@ -295,6 +295,18 @@ List<SettingLink> settingsIndex(BuildContext context) {
           '翻页区域 点击翻页 点击区域 自定义翻页 点按 手势 ${l.customPageTurnConfig}',
         );
       case SettingsArea.sync:
+        add('本地导入', '本地备份 导入导出 还原书库 ZIP 合并 恢复 离线迁移 覆盖 import');
+        add('本地导出', '本地备份 导入导出 备份书库 ZIP 加密备份 离线迁移 export');
+        add(
+          '导入原版 Anx Reader 云端数据',
+          '原项目 旧版 旧书库 云备份 迁移 兼容 WebDAV 坚果云 书籍 批注 笔记 进度',
+        );
+        add(
+          '本地自动备份',
+          '定时备份 备份时间 数据变动 翻页 立即备份 5分钟 间隔 频率 启动 打开书籍 结束阅读 本地版本 找回 恢复',
+        );
+        add('云端同步时机', '自动同步 备份时间 定时同步 数据变动 进度 翻页 5分钟 延迟 间隔 频率 启动 前台 打开书籍 结束阅读');
+        add('云端版本历史', '自动备份 历史版本 误删 恢复书籍 找回笔记 按时间 按次数 保留策略');
         add(
           '加密同步 · 云存储服务',
           '${VaultBackend.values.map((b) => b.label).join(" ")} 网盘 云盘 云同步 保险库 坚果云 对象存储 存储桶 云备份 同步地址 用户名 更换存储或凭据 endpoint bucket 密码 S3兼容 路径样式 PathStyle SessionToken 临时凭据 SAS 容器 目录前缀 AccessKey SecretAccessKey 区域 Region WebDAV密码 WebDAV地址',
@@ -336,9 +348,10 @@ List<SettingLink> settingsIndex(BuildContext context) {
         );
       case SettingsArea.ai:
         const providers = AiProviderListPage();
+        add(l.aiDefaultImageModel, '封面绘图 生图模型 图片生成 文生图 AI封面 image model');
         add(
           l.settingsAiProviders,
-          'AI服务 AI供应商 配置模型 默认模型 切换模型 聊天模型 添加供应商 大模型 模型列表 自定义接口 请求地址 url API key apikey 密钥 秘钥 轮换 连接测试 DeepSeek OpenAI Claude Gemini GPT 豆包 ${l.settingsAiServices}',
+          'AI服务 AI供应商 配置模型 默认模型 切换模型 聊天模型 添加供应商 大模型 模型列表 自定义接口 请求地址 url API key apikey 密钥 秘钥 轮换 连接测试 DeepSeek OpenAI Claude Gemini GPT 豆包 智谱 Zhipu GLM ${l.settingsAiServices}',
           page: providers,
         );
         for (final (name, aliases) in [
@@ -398,7 +411,7 @@ List<SettingLink> settingsIndex(BuildContext context) {
           );
         }
         add(l.settingsAiUserPrompts, '自定义提示词 快捷提示词 我的指令 用户提示词 快捷提问 prompts');
-        add(l.settingsAiTools, '工具调用 智能体 工具权限 agent tools');
+        add(l.settingsAiTools, '工具调用 智能体 工具权限 工具授权 默认批准 撤销授权 agent tools approvals');
         for (final tool in AiToolRegistry.definitions) {
           add(tool.displayName(l), 'AI工具 ${tool.id}');
         }

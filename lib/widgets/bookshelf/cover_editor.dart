@@ -1,11 +1,15 @@
 import 'dart:io';
 
-import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
-import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
+import 'package:anx_reader/page/settings_page/ai.dart';
+import 'package:anx_reader/service/ai/ai_services.dart';
+import 'package:anx_reader/widgets/ai/provider_picker.dart'
+    show openAiProviderSettings;
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/cover_generation.dart';
-import 'package:anx_reader/service/ai/model_gateway.dart';
+import 'package:anx_reader/service/ai/cover_options.dart';
+import 'package:anx_reader/widgets/bookshelf/cover_parameters.dart';
 import 'package:anx_reader/service/book_cover.dart';
 import 'package:anx_reader/service/vault/transport.dart' show VaultFailure;
 import 'package:anx_reader/utils/env_var.dart';
@@ -49,42 +53,28 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
   late final _prompt = TextEditingController(
     text: coverPrompt(widget.book.title, widget.book.author),
   );
-  final _key = TextEditingController(), _custom = TextEditingController();
   final _scroll = ScrollController();
   bool _ai = false, _picking = false, _saving = false, _closed = false;
-  PreparedCover? _local, _generated;
+  CoverOptions _options = const CoverOptions();
+  PreparedCover? _local, _generated, _partial;
   PreparedCover? get _preview => _ai ? _generated : _local;
   String? _error;
   CoverGeneration? _request;
-  bool _lookingUp = false;
-  List<String>? _detected;
   bool get _busy => _picking || _saving || _request != null;
-  List<CoverDestination> _services = [];
-  late CoverDestination _service;
-  String _model = '';
 
-  void _select(CoverDestination service) {
-    _key.clear();
-    _custom.clear();
-    _service = service;
-    _detected = null;
-    _model = service.models.first;
-    _error = null;
-  }
-
-  void _servicesFromSettings() {
-    _services = CoverDestination.choices(
-      ref.read(aiProvidersProvider),
-      Prefs().selectedAiService,
-    );
-    _select(_services.first);
-  }
-
-  Future<void> _manage() async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const AiProviderListPage()));
-    if (mounted && !_closed) setState(_servicesFromSettings);
+  Future<void> _settings({String? providerId}) async {
+    if (_closed || _busy) return;
+    FocusScope.of(context).unfocus();
+    if (providerId == null) {
+      await openDefaultImageSettings(context);
+    } else {
+      await openAiProviderSettings(
+        context,
+        providerId: providerId,
+        showApiKeys: true,
+      );
+    }
+    if (mounted && !_closed) setState(() => _error = null);
   }
 
   void _close() {
@@ -97,8 +87,6 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
   void dispose() {
     _close();
     _scroll.dispose();
-    _key.dispose();
-    _custom.dispose();
     _prompt.dispose();
     super.dispose();
   }
@@ -128,7 +116,8 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
     _request?.close();
     setState(() {
       _request = null;
-      _error = _lookingUp ? null : '已停止等待。已发出的请求可能仍会计费。';
+      _partial = null;
+      _error = '已停止等待。已发出的请求可能仍会计费。';
     });
   }
 
@@ -136,77 +125,70 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
-  Future<void> _generate({bool lookup = false}) async {
+  Future<void> _generate(ImageModelSelection selection) async {
     if (_busy || _closed) return;
-    final source = _service.account;
-    bool sameAccount() =>
-        source == null ||
-        ModelGateway.resolve(
-              providers: ref.read(aiProvidersProvider),
-              id: source.id,
-            ) ==
-            source;
-    if (!sameAccount()) {
-      setState(() {
-        _servicesFromSettings();
-        _error = '服务配置已更新，请核对接收方和模型后再生成。';
-      });
+    final registry = ref.read(aiProvidersProvider.notifier);
+    const changed = '默认生图模型或服务设置已变更，请核对后再生成。';
+    if (registry.getDefaultImageModel() != selection) {
+      setState(() => _error = changed);
       return;
     }
     FocusScope.of(context).unfocus();
+    final CoverDestination destination;
+    try {
+      destination = CoverDestination(selection.account);
+    } on CoverError catch (error) {
+      setState(() => _error = error.message);
+      return;
+    }
     final request = CoverGeneration(
-      _service,
+      destination,
       transport: widget.clientFactory?.call(),
     );
     setState(() {
       _request = request;
-      _lookingUp = lookup;
       _error = null;
     });
-    bool active() => !_closed && _request == request && sameAccount();
+    bool active() =>
+        !_closed &&
+        _request == request &&
+        registry.getDefaultImageModel() == selection;
     try {
-      if (lookup) {
-        final ids = await request.availableModels(
-          temporaryKey: _key.text,
-          active: active,
-        );
-        if (!active()) return;
-        _detected = ids;
-        _model = ids.first;
-        return;
-      }
       final image = await request.generate(
         prompt: _prompt.text,
-        model: _model.isEmpty ? _custom.text : _model,
-        temporaryKey: _key.text,
+        model: selection.model,
+        options: _options,
+        onPartialImage: (preview) {
+          if (!active()) return;
+          final first = _partial == null;
+          setState(() => _partial = preview);
+          if (first) _revealPreview();
+        },
         active: active,
       );
-      if (!active()) return;
+      if (!active()) {
+        if (!_closed && _request == request) _error = changed;
+        return;
+      }
       _generated = image;
       _revealPreview();
-      if (source != null) {
-        final notifier = ref.read(aiProvidersProvider.notifier);
-        notifier.advanceKeyIndex(source.id, sent: source);
-        // Keep the explicit destination, even if the default chat provider changed.
-        final updated = CoverDestination.choices(
-          ref.read(aiProvidersProvider),
-          source.id,
-        );
-        final next = updated
-            .where((d) => d.account?.id == source.id)
-            .firstOrNull;
-        if (next != null) {
-          _services = updated;
-          _service = next;
-        }
-      }
+      registry.advanceKeyIndex(selection.account.id, sent: selection.account);
     } catch (error) {
       if (!_closed && _request == request) {
-        _error = error is CoverError ? error.message : '生成封面失败，请检查生图服务。';
+        _error = !active()
+            ? changed
+            : error is CoverError
+            ? error.message
+            : '生成封面失败，请检查生图服务。';
       }
     } finally {
       request.close();
-      if (!_closed && _request == request) setState(() => _request = null);
+      if (!_closed && _request == request) {
+        setState(() {
+          _request = null;
+          _partial = null;
+        });
+      }
     }
   }
 
@@ -260,7 +242,7 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
   }
 
   Widget _art(double width) {
-    final cover = _preview;
+    final cover = _partial ?? _preview;
     final height = width * 230 / 160;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -290,7 +272,7 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
                         key: const ValueKey('new-cover-preview'),
                         width: width,
                         height: height,
-                        fit: BoxFit.cover,
+                        fit: BoxFit.contain,
                       ),
                     ),
                   ),
@@ -298,7 +280,11 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
         ),
         const SizedBox(height: 10),
         Text(
-          cover == null ? '当前封面' : '新封面预览',
+          _partial != null
+              ? '生成中 · 预览图'
+              : cover == null
+              ? '当前封面'
+              : '新封面预览',
           style: Theme.of(context).textTheme.labelMedium,
         ),
       ],
@@ -323,130 +309,68 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
     ],
   );
 
-  Widget _aiControls() {
-    final style = Theme.of(context).textTheme.bodySmall;
-    final hasAccount = _service.account != null;
-    final models = _detected ?? _service.models;
+  Widget _aiControls(ImageModelSelection? selection) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.bodySmall;
+    final labels = L10n.of(context);
+    final account = selection?.account;
+    final uri = account == null ? null : Uri.tryParse(account.url.trim());
+    final ready = selection != null && selection.account.hasValidKey;
+    final defaultSize = CoverDestination.defaultSizeFor(uri);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: DropdownButtonFormField<CoverDestination>(
-                key: ObjectKey(_service),
-                initialValue: _service,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: '生图服务',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+        Material(
+          color: theme.colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  labels.aiDefaultImageModel,
+                  style: theme.textTheme.labelMedium,
                 ),
-                items: [
-                  for (final s in _services)
-                    DropdownMenuItem(
-                      value: s,
-                      child: Text(s.title, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: _busy
-                    ? null
-                    : (s) {
-                        if (s != null) setState(() => _select(s));
-                      },
-              ),
-            ),
-            IconButton(
-              tooltip: '管理 AI 服务',
-              onPressed: _busy ? null : _manage,
-              icon: const Icon(Icons.settings_outlined),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                key: ValueKey((_service, _model)),
-                initialValue: _model,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: '生图模型',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+                const SizedBox(height: 4),
+                Text(
+                  selection == null
+                      ? '请在 AI 设置中指定默认生图模型'
+                      : '${selection.account.title} · ${selection.model}',
+                  style: theme.textTheme.titleSmall,
                 ),
-                items: [
-                  for (final id in models)
-                    DropdownMenuItem(
-                      value: id,
-                      child: Text(id, overflow: TextOverflow.ellipsis),
-                    ),
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('自定义模型或接入点 ID'),
+                if (uri != null &&
+                    uri.host.isNotEmpty &&
+                    (uri.scheme == 'https' || uri.scheme == 'http'))
+                  Text(uri.origin, style: style),
+                if (account != null && !account.hasValidKey)
+                  Text(
+                    labels.settingsAiProviderNoValidKeys,
+                    style: style?.copyWith(color: theme.colorScheme.error),
                   ),
-                ],
-                onChanged: _busy
-                    ? null
-                    : (v) {
-                        if (v != null) {
-                          setState(() {
-                            _model = v;
-                            _error = null;
-                          });
-                        }
-                      },
-              ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _busy ? null : _settings,
+                      icon: const Icon(Icons.settings_outlined, size: 17),
+                      label: Text(labels.settingsAi),
+                    ),
+                    if (account != null)
+                      TextButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () => _settings(providerId: account.id),
+                        icon: const Icon(Icons.key_outlined, size: 17),
+                        label: Text(labels.settingsAiProviderApiKeys),
+                      ),
+                  ],
+                ),
+              ],
             ),
-            TextButton(
-              onPressed: _busy ? null : () => _generate(lookup: true),
-              child: const Text('自动选择'),
-            ),
-          ],
+          ),
         ),
-        if (_detected != null)
-          Text('从账号可见的模型中找到 ${models.length} 个生图模型。', style: style),
-        if (_model.isEmpty) ...[
-          const SizedBox(height: 12),
-          TextField(
-            controller: _custom,
-            enabled: !_busy,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: const InputDecoration(
-              labelText: '模型或接入点 ID',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-          ),
-        ],
-        if (!hasAccount) ...[
-          const SizedBox(height: 12),
-          TextField(
-            controller: _key,
-            onChanged: (_) {
-              if (_detected != null) {
-                setState(() {
-                  _detected = null;
-                  _model = _service.models.first;
-                });
-              }
-            },
-            enabled: !_busy,
-            obscureText: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            decoration: InputDecoration(
-              labelText: _service.seedream ? '火山方舟 API Key' : 'OpenAI API Key',
-              hintText: '仅在此窗口中使用',
-              border: const OutlineInputBorder(),
-              isDense: true,
-            ),
-          ),
-        ],
         const SizedBox(height: 12),
         TextField(
           key: const ValueKey('cover-prompt'),
@@ -464,23 +388,43 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
           ),
         ),
         const SizedBox(height: 10),
-        Text(
-          '${hasAccount ? '使用已配置的密钥' : '临时密钥不保存'} · ${_service.endpoint.origin}',
-          style: style,
+        if (_options.extraPrompt.isNotEmpty)
+          Text(_options.extraPrompt, style: theme.textTheme.bodyMedium),
+        ListTile(
+          key: const ValueKey('cover-options'),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.tune_rounded),
+          title: const Text('生成参数'),
+          subtitle: Text(_options.label(defaultSize)),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _busy
+              ? null
+              : () async {
+                  final result = await showDialog<CoverOptions>(
+                    context: context,
+                    builder: (_) => CoverParameters(
+                      initial: _options,
+                      defaultSize: defaultSize,
+                    ),
+                  );
+                  if (!mounted || _closed || result == null) return;
+                  setState(() {
+                    _options = result;
+                    _error = null;
+                  });
+                },
         ),
-        const SizedBox(height: 4),
-        Text('仅发送上方提示词，不上传原书、旧封面或笔记。每次生成一张，服务商可能收费。', style: style),
+        Text('只发送上方提示词和生成参数，不上传原书、旧封面或笔记。每次生成一张，服务商可能收费。', style: style),
+        if (account?.id == zhipuPreset.id)
+          Text('将从智谱返回的链接下载图片，下载时不携带密钥。', style: style),
         const SizedBox(height: 10),
         if (_request != null) ...[
           const LinearProgressIndicator(),
           const SizedBox(height: 8),
-          Text(
-            _lookingUp ? '正在查询生图模型…' : '正在等待生成封面…',
-            textAlign: TextAlign.center,
-          ),
+          const Text('正在等待生成封面…', textAlign: TextAlign.center),
         ] else
           FilledButton.tonalIcon(
-            onPressed: _busy ? null : _generate,
+            onPressed: _busy || !ready ? null : () => _generate(selection),
             icon: const Icon(Icons.auto_awesome_outlined),
             label: Text(_generated == null ? '生成封面' : '重新生成'),
           ),
@@ -491,6 +435,10 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (_ai) ref.watch(aiProvidersProvider);
+    final selection = _ai
+        ? ref.read(aiProvidersProvider.notifier).getDefaultImageModel()
+        : null;
     return PopScope(
       canPop: !_saving,
       onPopInvokedWithResult: (popped, _) {
@@ -542,9 +490,6 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
                               : (values) => setState(() {
                                   _ai = values.single;
                                   _error = null;
-                                  if (_ai && _services.isEmpty) {
-                                    _servicesFromSettings();
-                                  }
                                 }),
                         ),
                       ],
@@ -552,7 +497,7 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
                       LayoutBuilder(
                         builder: (context, box) {
                           final controls = _ai
-                              ? _aiControls()
+                              ? _aiControls(selection)
                               : _localControls();
                           if (box.maxWidth >= 510) {
                             return Row(
@@ -579,11 +524,17 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
                 ),
               ),
               if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(color: theme.colorScheme.error),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * .22,
+                  ),
+                  child: SingleChildScrollView(
+                    primary: false,
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
                   ),
                 ),
               const Divider(height: 1),
@@ -606,7 +557,7 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
                     if (_request != null)
                       OutlinedButton(
                         onPressed: _stop,
-                        child: Text(_lookingUp ? '停止查询' : '停止生成'),
+                        child: const Text('停止生成'),
                       )
                     else
                       FilledButton(

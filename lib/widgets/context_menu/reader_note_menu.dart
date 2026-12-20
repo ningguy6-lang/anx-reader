@@ -1,5 +1,5 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/widgets/common/axis_flex.dart';
 import 'package:anx_reader/widgets/voice/recording.dart';
 import 'package:flutter/material.dart';
@@ -62,7 +62,7 @@ class ReaderNoteMenuState extends State<ReaderNoteMenu> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       // Hand keyboard to Flutter; CEF otherwise keeps GTK/CEF focus.
-      readingPageKey.currentState?.releaseReaderFocusForChrome();
+      ReaderScope.of(context)?.page?.releaseReaderFocusForChrome();
       _noteFocusNode.requestFocus();
     });
   }

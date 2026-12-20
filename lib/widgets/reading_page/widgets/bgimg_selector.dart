@@ -6,7 +6,7 @@ import 'package:anx_reader/enums/bgimg_theme_mode.dart';
 import 'package:anx_reader/enums/bgimg_type.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/bgimg.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/providers/bgimg.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
@@ -53,7 +53,7 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
           : bgimgModel.opacity,
     );
     Prefs().bgimg = updatedBgimg;
-    epubPlayerKey.currentState?.changeStyle(null);
+    ReaderScope.of(context)?.player?.changeStyle(null);
   }
 
   Widget buildImportBgimgItem() {
@@ -63,10 +63,10 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
         children: [
           Icon(Icons.add, color: Theme.of(context).colorScheme.onSurface),
           SizedBox(height: 10),
-          Text(L10n.of(context).readingPageStyleImportBackgroundImage,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurface,
-              )),
+          Text(
+            L10n.of(context).readingPageStyleImportBackgroundImage,
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+          ),
         ],
       ),
       onTap: () {
@@ -80,18 +80,20 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.not_interested,
-              color: Theme.of(context).colorScheme.onSurface),
+          Icon(
+            Icons.not_interested,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
           SizedBox(height: 10),
-          Text(L10n.of(context).readingPageStyleNoBackgroundImage,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurface,
-              )),
+          Text(
+            L10n.of(context).readingPageStyleNoBackgroundImage,
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+          ),
         ],
       ),
       onTap: () {
         Prefs().bgimg = bgimgModel;
-        epubPlayerKey.currentState?.changeStyle(null);
+        ReaderScope.of(context)?.player?.changeStyle(null);
       },
     );
   }
@@ -177,8 +179,8 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                 child: IgnorePointer(
                   child: CustomPaint(
                     painter: _DiagonalLinePainter(
-                      color:
-                          Theme.of(context).colorScheme.onSurface.withAlpha(80),
+                      color: Theme.of(context).colorScheme.onSurface
+                          .withAlpha(80),
                       offset: _diagonalOffset,
                     ),
                   ),
@@ -202,8 +204,10 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.add_photo_alternate_outlined,
-                              color: Theme.of(context).colorScheme.onSurface),
+                          Icon(
+                            Icons.add_photo_alternate_outlined,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
                           SizedBox(height: 4),
                           Text(
                             L10n.of(context).readingPageStyleImportNightImage,
@@ -229,7 +233,9 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                       // Day label
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
                         margin: const EdgeInsets.only(left: 8, bottom: 8),
                         decoration: BoxDecoration(
                           color: Colors.white.withAlpha(180),
@@ -243,7 +249,9 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                       // Night label
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
                         margin: const EdgeInsets.only(right: 8, bottom: 8),
                         decoration: BoxDecoration(
                           color: Colors.black.withAlpha(180),
@@ -269,6 +277,8 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () async {
+                        final handle = ReaderScope.of(context);
+                        final active = handle?.capture();
                         // Actually swap file contents
                         ref.read(bgimgProvider.notifier).swapBgimg(bgimgModel);
 
@@ -276,7 +286,8 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                         final bgimgDir = getBgimgDir().path;
                         final dayPath =
                             bgimgDir + Platform.pathSeparator + bgimgModel.path;
-                        final nightPath = bgimgDir +
+                        final nightPath =
+                            bgimgDir +
                             Platform.pathSeparator +
                             bgimgModel.nightPath!;
 
@@ -284,17 +295,17 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                         await FileImage(File(nightPath)).evict();
 
                         // If this background is currently in use, re-apply to refresh display
-                        if (Prefs().bgimg.path == bgimgModel.path) {
-                          epubPlayerKey.currentState?.changeStyle(null);
+                        if (mounted &&
+                            active?.call() == true &&
+                            Prefs().bgimg.path == bgimgModel.path) {
+                          handle?.player?.changeStyle(null);
                         }
                       },
                       child: Container(
                         width: 36,
                         height: 36,
                         decoration: BoxDecoration(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .primary
+                          color: Theme.of(context).colorScheme.primary
                               .withAlpha(220),
                           shape: BoxShape.circle,
                           boxShadow: [
@@ -451,7 +462,8 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                   return buildImportBgimgItem();
                 }
                 final model = bgimgList[index - 1];
-                final isSelected = model.type != BgimgType.none &&
+                final isSelected =
+                    model.type != BgimgType.none &&
                     currentBgimg.type != BgimgType.none &&
                     currentBgimg.path == model.path;
                 final item = switch (model.type) {
@@ -462,10 +474,7 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                 if (isSelected) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      item,
-                      _buildBlurOpacityControls(context),
-                    ],
+                    children: [item, _buildBlurOpacityControls(context)],
                   );
                 }
                 return item;
@@ -509,7 +518,7 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
               onSelectionChanged: (value) {
                 final fit = value.first;
                 Prefs().bgimgFit = fit;
-                epubPlayerKey.currentState?.changeBgimgEffect();
+                ReaderScope.of(context)?.player?.changeBgimgEffect();
               },
             ),
           ),
@@ -542,7 +551,7 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                   label: bgimg.blur.toStringAsFixed(1),
                   onChanged: (value) {
                     Prefs().bgimg = Prefs().bgimg.copyWith(blur: value);
-                    epubPlayerKey.currentState?.changeBgimgEffect();
+                    ReaderScope.of(context)?.player?.changeBgimgEffect();
                   },
                 ),
               ),
@@ -574,7 +583,7 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                   label: '${(bgimg.opacity * 100).round()}%',
                   onChanged: (value) {
                     Prefs().bgimg = Prefs().bgimg.copyWith(opacity: value);
-                    epubPlayerKey.currentState?.changeBgimgEffect();
+                    ReaderScope.of(context)?.player?.changeBgimgEffect();
                   },
                 ),
               ),

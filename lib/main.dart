@@ -10,6 +10,7 @@ import 'package:anx_reader/dao/database.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/window_info.dart';
 import 'package:anx_reader/page/home_page.dart';
+import 'package:anx_reader/page/mac_credentials.dart';
 import 'package:anx_reader/page/migration_page.dart';
 import 'package:anx_reader/service/book_player/book_player_server.dart';
 import 'package:anx_reader/service/network/http_proxy_overrides.dart';
@@ -25,6 +26,8 @@ import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/book_notes.dart';
 import 'package:anx_reader/providers/bookmark.dart';
 import 'package:anx_reader/providers/statistic_data.dart';
+import 'package:anx_reader/providers/tb_groups.dart';
+import 'package:anx_reader/providers/tags.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -45,7 +48,9 @@ MigrationCheckResult? _migrationCheckResult;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Prefs().initPrefs();
-  await CustomAiKeys.device.restoreIfNeeded(Prefs().getAiProviders());
+  if (!Platform.isMacOS) {
+    await CustomAiKeys.device.restoreIfNeeded(Prefs().getAiProviders());
+  }
   HttpOverrides.global = AnxHttpProxyOverrides();
 
   // Initialize desktop window with validated position
@@ -84,17 +89,24 @@ Future<void> main() async {
     ),
   );
 
-  SmartDialog.config.custom = SmartConfigCustom(
-    maskColor: Colors.black.withAlpha(35),
-    useAnimation: !Prefs().eInkMode,
-    animationType: SmartAnimationType.centerFade_otherSlide,
-  );
+  void configureAnimations() {
+    SmartDialog.config.custom = SmartConfigCustom(
+      maskColor: Colors.black.withAlpha(35),
+      useAnimation: !Prefs().eInkMode,
+      animationType: SmartAnimationType.centerFade_otherSlide,
+    );
+  }
 
-  runApp(
-    const ProviderScope(
-      child: MyApp(),
-    ),
-  );
+  configureAnimations();
+  var ink = Prefs().eInkMode;
+  Prefs().addListener(() {
+    if (ink != Prefs().eInkMode) {
+      ink = Prefs().eInkMode;
+      configureAnimations();
+    }
+  });
+
+  runApp(const ProviderScope(child: MyApp()));
 }
 
 class MyApp extends ConsumerStatefulWidget {
@@ -120,6 +132,9 @@ class _MyAppState extends ConsumerState<MyApp>
       ref.invalidate(bookNotesControllerProvider);
       ref.invalidate(bookmarkProvider);
       ref.invalidate(statisticDataProvider);
+      ref.invalidate(readingTrashProvider);
+      ref.invalidate(groupDaoProvider);
+      ref.invalidate(tagListProvider);
     };
     VaultSession.device.onPaused = (message) {
       final context = navigatorKey.currentContext;
@@ -142,29 +157,47 @@ class _MyAppState extends ConsumerState<MyApp>
     // 关闭窗口时先立即隐藏窗口：原先要等 Server/WebView2/数据库全部释放完
     // 才真正关闭窗口，期间窗口会长时间「无响应」（实测十几秒）。
     // 现在每一步都带超时兜底，任何一步卡住都不再拖住关闭流程。
-    await _shutdownStep('hide window',
-        () => windowManager.hide(), const Duration(seconds: 2));
+    await _shutdownStep(
+      'hide window',
+      () => windowManager.hide(),
+      const Duration(seconds: 2),
+    );
 
     await _shutdownStep(
-        'stop local server', () => Server().stop(), const Duration(seconds: 3));
+      'stop local server',
+      () => Server().stop(),
+      const Duration(seconds: 3),
+    );
 
     final environment = webViewEnvironment;
     webViewEnvironment = null;
     if (environment != null) {
-      await _shutdownStep('dispose webview environment',
-          () => environment.dispose(), const Duration(seconds: 5));
+      await _shutdownStep(
+        'dispose webview environment',
+        () => environment.dispose(),
+        const Duration(seconds: 5),
+      );
     }
 
     if (AnxPlatform.isLinux) {
-      await _shutdownStep('quit CEF webview manager',
-          () => cef.WebviewManager().quit(), const Duration(seconds: 5));
+      await _shutdownStep(
+        'quit CEF webview manager',
+        () => cef.WebviewManager().quit(),
+        const Duration(seconds: 5),
+      );
     }
 
     await _shutdownStep(
-        'close database', () => DBHelper.close(), const Duration(seconds: 3));
+      'close database',
+      () => DBHelper.close(),
+      const Duration(seconds: 3),
+    );
 
-    final destroyed = await _shutdownStep('destroy window',
-        () => windowManager.destroy(), const Duration(seconds: 3));
+    final destroyed = await _shutdownStep(
+      'destroy window',
+      () => windowManager.destroy(),
+      const Duration(seconds: 3),
+    );
     if (!destroyed) {
       // 兜底：连窗口销毁都超时的话，直接结束进程，避免应用关不掉
       AnxLog.warning('onWindowClose: forcing exit');
@@ -182,11 +215,14 @@ class _MyAppState extends ConsumerState<MyApp>
     try {
       await action().timeout(timeout);
       AnxLog.info(
-          'onWindowClose: $name done in ${stopwatch.elapsedMilliseconds}ms');
+        'onWindowClose: $name done in ${stopwatch.elapsedMilliseconds}ms',
+      );
       return true;
     } catch (e) {
-      AnxLog.warning('onWindowClose: $name failed or timed out after '
-          '${stopwatch.elapsedMilliseconds}ms: $e');
+      AnxLog.warning(
+        'onWindowClose: $name failed or timed out after '
+        '${stopwatch.elapsedMilliseconds}ms: $e',
+      );
       return false;
     }
   }
@@ -220,18 +256,19 @@ class _MyAppState extends ConsumerState<MyApp>
     final isMaximized = await windowManager.isMaximized();
 
     Prefs().windowInfo = WindowInfo(
-        x: windowOffset.dx,
-        y: windowOffset.dy,
-        width: windowSize.width,
-        height: windowSize.height,
-        isMaximized: isMaximized);
+      x: windowOffset.dx,
+      y: windowOffset.dy,
+      width: windowSize.width,
+      height: windowSize.height,
+      isMaximized: isMaximized,
+    );
     AnxLog.info('onWindowClose: Offset: $windowOffset, Size: $windowSize');
   }
 
   @override
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
     if (state == AppLifecycleState.resumed) {
-      VaultSession.device.schedule();
+      VaultSession.device.event(BackupTrigger.foreground);
       if (AnxPlatform.isIOS) {
         Server().start();
       }
@@ -241,13 +278,12 @@ class _MyAppState extends ConsumerState<MyApp>
   @override
   Widget build(BuildContext context) {
     return provider.MultiProvider(
-      providers: [
-        provider.ChangeNotifierProvider(
-          create: (_) => Prefs(),
-        ),
-      ],
+      providers: [provider.ChangeNotifierProvider.value(value: Prefs())],
       child: provider.Consumer<Prefs>(
         builder: (context, prefsNotifier, child) {
+          final home = _needsMigration
+              ? _MigrationWrapper(migrationCheckResult: _migrationCheckResult!)
+              : const HomePage();
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             scrollBehavior: ScrollConfiguration.of(context).copyWith(
@@ -273,13 +309,10 @@ class _MyAppState extends ConsumerState<MyApp>
             localizationsDelegates: L10n.localizationsDelegates,
             supportedLocales: L10n.supportedLocales,
             title: 'Anx Reader',
-            themeMode: prefsNotifier.themeMode,
+            themeMode: prefsNotifier.effectiveThemeMode,
             theme: colorSchema(prefsNotifier, context, Brightness.light),
             darkTheme: colorSchema(prefsNotifier, context, Brightness.dark),
-            home: _needsMigration
-                ? _MigrationWrapper(
-                    migrationCheckResult: _migrationCheckResult!)
-                : const HomePage(),
+            home: Platform.isMacOS ? MacCredentials(child: home) : home,
           );
         },
       ),

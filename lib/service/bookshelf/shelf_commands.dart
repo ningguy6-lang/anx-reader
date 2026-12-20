@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:anx_reader/dao/book.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -251,8 +252,14 @@ class ShelfCommands {
     }
   });
 
+  Future<bool> _committed(Future<bool> transaction) async {
+    final changed = await transaction;
+    if (changed) VaultSession.device.schedule(localOnly: true);
+    return changed;
+  }
+
   Future<bool> apply(ShelfCommand command) =>
-      store.withTransaction((tx, folders) async {
+      _committed(store.withTransaction((tx, folders) async {
         final receipt = await tx.query(
           'shelf_receipts',
           where: 'id=?',
@@ -277,9 +284,9 @@ class ShelfCommands {
           'inverse': jsonEncode(before.inverse(after)),
         });
         return true;
-      });
+      }));
 
-  Future<bool> undo(String id) => store.withTransaction((tx, _) async {
+  Future<bool> undo(String id) => _committed(store.withTransaction((tx, _) async {
     await _ensure(tx);
     final rows = await tx.query(
       'shelf_receipts',
@@ -317,7 +324,7 @@ class ShelfCommands {
       whereArgs: [id],
     );
     return true;
-  });
+  }));
 
   Future<ShelfCommand> organize(
     BookshelfOrganizePlan plan, {

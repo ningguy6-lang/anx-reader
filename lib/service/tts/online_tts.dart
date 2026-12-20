@@ -1,8 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
-import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
 import 'package:anx_reader/service/tts/narration_tts.dart';
@@ -13,18 +13,20 @@ import 'package:audioplayers/audioplayers.dart';
 class OnlineTts extends NarrationTts {
   static final _instance = OnlineTts.withPlayer(
     () => AudioPlayer(),
-    () async => epubPlayerKey.currentState?.ttsPrepare(),
+    () async => null,
     () => getTtsService(Prefs().ttsService).provider,
   );
   factory OnlineTts() => _instance;
   OnlineTts.withPlayer(this._createPlayer, this._preview, this._provider);
   final AudioPlayer Function() _createPlayer;
   final Future<String?> Function() _preview;
+  Future<String?> Function()? readerPreview;
   final TtsServiceProvider Function() _provider;
 
   AudioPlayer? _player;
   Completer<void>? _completion;
   Completer<void>? _paused;
+  int _resumeId = 0;
   StreamSubscription<void>? _subscription;
   TtsServiceProvider get backend => _provider();
   (String, Future<Uint8List?>)? _pending;
@@ -55,8 +57,25 @@ class OnlineTts extends NarrationTts {
 
   @override
   Future<void> preparePlayback() async {
+    await _preparePlayer(narrating: true);
+  }
+
+  Future<void> _preparePlayer({required bool narrating}) async {
     if (_player != null) await cancelPlayback();
     final player = _player = _createPlayer();
+    // The reader's AudioSession owns focus across sentences. A second
+    // Android focus listener on the MP3 player could restart a paused clip.
+    if (narrating && Platform.isAndroid) {
+      await player.setAudioContext(
+        AudioContext(
+          android: const AudioContextAndroid(
+            audioFocus: AndroidAudioFocus.none,
+            contentType: AndroidContentType.speech,
+          ),
+        ),
+      );
+      if (player != _player) return;
+    }
     _subscription = player.onPlayerComplete.listen(
       (_) {
         if (player == _player) _finish();
@@ -93,7 +112,7 @@ class OnlineTts extends NarrationTts {
     Completer<void> playing,
   ) async {
     try {
-      final next = await _preview();
+      final next = await (readerPreview ?? _preview)();
       if (!active() ||
           !isPlaying ||
           playing.isCompleted ||
@@ -141,7 +160,8 @@ class OnlineTts extends NarrationTts {
   @override
   Future<void> pause() async {
     if (!isPlaying) return;
-    _paused = Completer<void>();
+    _resumeId++;
+    _paused ??= Completer<void>();
     updateTtsState(TtsStateEnum.paused);
     if (_completion != null) await _player?.pause();
   }
@@ -149,11 +169,21 @@ class OnlineTts extends NarrationTts {
   @override
   Future<void> resume() async {
     final paused = _paused;
-    if (paused == null) return;
-    if (_completion != null) await _player?.resume();
-    if (_paused != paused) return;
-    _paused = null;
+    if (paused == null || isPlaying) return;
+    final request = ++_resumeId;
     updateTtsState(TtsStateEnum.playing);
+    try {
+      if (_completion != null) await _player?.resume();
+    } catch (_) {
+      if (_resumeId == request && _paused == paused) {
+        onPlaybackError?.call();
+        onPlaybackEnded?.call();
+        await stop();
+      }
+      return;
+    }
+    if (_paused != paused || _resumeId != request) return;
+    _paused = null;
     paused.complete();
   }
 
@@ -173,7 +203,7 @@ class OnlineTts extends NarrationTts {
 
   Future<void> speakWithVoice(String content, String? voice) async {
     await stop();
-    await preparePlayback();
+    await _preparePlayer(narrating: false);
     final player = _player;
     final bytes = await _fetch(content, voice);
     if (player == _player) {

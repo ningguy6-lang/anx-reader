@@ -3,7 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
+import 'package:anx_reader/page/settings_page/ai.dart';
+import 'package:anx_reader/page/settings_page/ai_provider_detail_page.dart';
+import 'package:anx_reader/providers/ai_providers.dart';
+import 'package:anx_reader/service/ai/custom_ai_keys.dart';
+import 'package:anx_reader/widgets/ai/provider_picker.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/service/book_cover.dart';
 import 'package:anx_reader/widgets/bookshelf/cover_editor.dart';
@@ -14,7 +20,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'cover_generation_test.dart' show ark, openAI, artwork, coverPng;
+import 'vault_session_test.dart' show TestStore;
+import 'cover_generation_test.dart'
+    show ark, openAI, artwork, coverPng, imageEvent;
 
 void main() {
   late List<PreparedCover> saved;
@@ -43,6 +51,8 @@ void main() {
     List<AiProvider> providers = const [openAI, ark],
     Future<http.Response> Function()? response,
     bool mobile = false,
+    String? imageProviderId = 'chat',
+    String imageModel = 'user-selected',
   }) async {
     await tester.binding.setSurfaceSize(
       mobile ? const Size(360, 650) : const Size(1060, 806),
@@ -50,6 +60,12 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     Prefs().saveAiProviders(providers);
     Prefs().selectedAiService = 'chat';
+    if (imageProviderId != null) {
+      await Prefs().saveDefaultImageModel((
+        providerId: imageProviderId,
+        model: imageModel,
+      ));
+    }
     final book = Book.mock().copyWith(
       title: '东风',
       author: '测试作者',
@@ -60,6 +76,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: L10n.localizationsDelegates,
+          supportedLocales: L10n.supportedLocales,
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
@@ -84,6 +103,7 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     await press(tester, '打开');
     await tester.pumpAndSettle();
     expect(find.text('当前封面'), findsOneWidget);
@@ -101,38 +121,174 @@ void main() {
   }
 
   testWidgets(
-    'automatic choice only fetches account model IDs until generation is confirmed',
+    'phone uses optional WebP preset and editable art direction without overwriting prompt or changing the model',
     (tester) async {
       await start(
         tester,
-        response: () async => sent.length == 1
-            ? http.Response(
-                '{"data":[{"id":"gpt-image-probe"},{"id":"gpt-text"}]}',
-                200,
-              )
-            : artwork(),
+        mobile: true,
+        response: () async => http.Response(
+          imageEvent('partial_image', 30) + imageEvent('completed', 42),
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        ),
       );
       await press(tester, 'AI 生成');
-      expect(sent, isEmpty);
-      await press(tester, '自动选择');
+      final prompt = find.byKey(const ValueKey('cover-prompt'));
+      await tester.enterText(prompt, '图书：东风');
+      await press(tester, '生成参数');
       await tester.pumpAndSettle();
-      expect(sent.single.method, 'GET');
-      expect(sent.single.body, isEmpty);
-      expect(find.text('gpt-image-probe'), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('cover-genre')), '东方水墨');
+      await tester.enterText(find.byKey(const ValueKey('cover-scene')), '雪中孤城');
+      tester.testTextInput.hide();
+      await tester.pumpAndSettle();
+      Future<void> tapControl(String id) async {
+        final field = find.byKey(ValueKey(id));
+        await Scrollable.ensureVisible(tester.element(field), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+      }
+
+      await tapControl('cover-封面文字-default');
+      await press(tester, '由 AI 绘制书名和作者');
+      await tester.pumpAndSettle();
+      await tapControl('cover-webp-preset');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('压缩质量  85%'), findsOneWidget);
+      await tapControl('cover-中途预览-0');
+      await press(tester, '最多 2 次');
+      await tester.pumpAndSettle();
+      await press(tester, '应用参数');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(prompt).controller!.text, '图书：东风');
+      expect(sent, isEmpty);
       await press(tester, '生成封面');
       await waitPreview(tester);
-      expect(sent, hasLength(2));
+      final body = jsonDecode(utf8.decode(sent.single.bodyBytes));
+      expect(body['model'], 'user-selected');
       expect(
-        jsonDecode(utf8.decode(sent.last.bodyBytes))['model'],
-        'gpt-image-probe',
+        body['prompt'],
+        allOf(
+          contains('东方水墨'),
+          contains('雪中孤城'),
+          contains('原样排在封面'),
+          isNot(contains('绝密内容')),
+        ),
       );
-      await tester.tap(find.byTooltip('放大预览'));
-      await tester.pumpAndSettle();
-      expect(find.byType(InteractiveViewer), findsOneWidget);
-      await tester.tap(find.byTooltip('关闭预览'));
-      await tester.pumpAndSettle();
+      expect(body['output_format'], 'webp');
+      expect(body['output_compression'], 85);
+      expect(body['partial_images'], 2);
       expect(saved, isEmpty);
-      await press(tester, '取消');
+      await press(tester, '使用此封面');
+      expect(saved, hasLength(1));
+    },
+  );
+
+  for (final mobile in [true, false]) {
+    testWidgets(
+      'only AI settings selects a default, with unfiltered model discovery and no implicit generation (mobile $mobile)',
+      (tester) async {
+        await start(tester, imageProviderId: null, mobile: mobile);
+        await press(tester, 'AI 生成');
+        await tester.pumpAndSettle();
+        final prompt = find.byKey(const ValueKey('cover-prompt'));
+        await tester.enterText(prompt, '保留我的自定义提示词');
+        expect(find.byType(AiProviderPicker), findsNothing);
+        expect(find.byType(TextField), findsOneWidget);
+        expect(find.text('自动选择'), findsNothing);
+        expect(find.text('选择模型'), findsNothing);
+        await press(tester, '生成封面');
+        expect(sent, isEmpty);
+        await press(tester, 'AI 设置');
+        await tester.pumpAndSettle();
+        expect(find.byType(AISettings), findsOneWidget);
+        await press(tester, '默认生图模型');
+        await tester.pumpAndSettle();
+        await press(tester, '我的 GPT · chat-only');
+        await tester.pumpAndSettle();
+        expect(Prefs().defaultImageModel, isNull);
+        final requests = <http.Request>[];
+        await http.runWithClient(
+          () async {
+            await press(tester, '获取模型列表');
+            await tester.pumpAndSettle();
+          },
+          () => MockClient((r) async {
+            requests.add(r);
+            return http.Response(
+              '{"data":[{"id":"arbitrary-v301"},{"id":"chat-only"},{"id":"vision-input","task_type":["VisualQuestionAnswering"]}]}',
+              200,
+            );
+          }),
+        );
+        expect(requests.single.method, 'GET');
+        expect(requests.single.url.path, '/v1/models');
+        expect(requests.single.body, isEmpty);
+        expect(find.text('vision-input'), findsOneWidget);
+        await press(tester, 'arbitrary-v301');
+        expect(Prefs().defaultImageModel, isNull);
+        await press(tester, '设为默认生图模型');
+        await tester.pumpAndSettle();
+        expect(Prefs().defaultImageModel, (
+          providerId: 'chat',
+          model: 'arbitrary-v301',
+        ));
+        expect(find.text('我的 GPT · arbitrary-v301'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(prompt).controller!.text, '保留我的自定义提示词');
+        expect(find.byType(AiProviderPicker), findsNothing);
+        expect(find.text('我的 GPT · arbitrary-v301'), findsOneWidget);
+        expect(sent, isEmpty);
+        await press(tester, '生成封面');
+        await waitPreview(tester);
+        expect(sent.single.method, 'POST');
+        expect(
+          jsonDecode(utf8.decode(sent.single.bodyBytes))['model'],
+          'arbitrary-v301',
+        );
+        await tester.tap(find.byTooltip('放大预览'));
+        await tester.pumpAndSettle();
+        expect(find.byType(InteractiveViewer), findsOneWidget);
+        await tester.tap(find.byTooltip('关闭预览'));
+        await tester.pumpAndSettle();
+        expect(saved, isEmpty);
+        await press(tester, '取消');
+      },
+    );
+  }
+
+  testWidgets(
+    'cancel leaves the default untouched, then an arbitrary manual model can be saved in settings',
+    (tester) async {
+      await start(tester, mobile: true);
+      await press(tester, 'AI 生成');
+      await press(tester, 'AI 设置');
+      await tester.pumpAndSettle();
+      for (final cancel in [true, false]) {
+        await press(tester, '默认生图模型');
+        await tester.pumpAndSettle();
+        await press(tester, '豆包 · text-only');
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byWidgetPredicate(
+            (w) => w is TextField && w.decoration?.labelText == '输入模型名称',
+          ),
+          'ep-fresh',
+        );
+        await press(tester, cancel ? '取消' : '设为默认生图模型');
+        await tester.pumpAndSettle();
+        expect(
+          Prefs().defaultImageModel?.model,
+          cancel ? 'user-selected' : 'ep-fresh',
+        );
+        expect(Prefs().selectedAiService, openAI.id);
+      }
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('豆包 · ep-fresh'), findsOneWidget);
+      expect(find.byType(AiProviderPicker), findsNothing);
+      expect(sent, isEmpty);
     },
   );
 
@@ -162,9 +318,9 @@ void main() {
   );
 
   testWidgets(
-    'choose image provider, custom endpoint ID and edit the full outbound prompt before generation',
+    'use the saved endpoint and key once and edit only the prompt in the cover dialog',
     (tester) async {
-      await start(tester);
+      await start(tester, imageProviderId: ark.id, imageModel: 'ep-test');
       await press(tester, 'AI 生成');
       await tester.pumpAndSettle();
       final prompt = find.byKey(const ValueKey('cover-prompt'));
@@ -177,14 +333,10 @@ void main() {
         tester.widget<TextField>(prompt).controller!.text,
         isNot(contains('绝密内容')),
       );
-      await press(tester, '我的 GPT');
-      await press(tester, '豆包');
-      await tester.pumpAndSettle();
       expect(find.textContaining('ark.cn-beijing.volces.com'), findsOneWidget);
-      await press(tester, 'doubao-seedream-5-5-261028');
-      await press(tester, '自定义模型或接入点 ID');
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'ep-test');
+      expect(find.text('豆包 · ep-test'), findsOneWidget);
+      expect(find.byType(AiProviderPicker), findsNothing);
+      expect(find.byType(TextField), findsOneWidget);
       await tester.enterText(prompt, '仅绘制水墨竹林');
       expect(sent, isEmpty);
       await press(tester, '生成封面');
@@ -222,31 +374,117 @@ void main() {
     },
   );
 
-  testWidgets('switching endpoints clears temporary key, never persists it', (
+  testWidgets(
+    'mobile key link opens the existing supplier, returns with its saved key and keeps chat unchanged',
+    (tester) async {
+      final previous = CustomAiKeys.device;
+      addTearDown(() => CustomAiKeys.device = previous);
+      final store = TestStore();
+      CustomAiKeys.device = CustomAiKeys(store);
+      final profile = openAI.copyWith(
+        id: '${customAiPrefix}fixture',
+        url: 'https://gateway.invalid/a/v1/chat/completions',
+        apiKeys: [],
+      );
+      await start(
+        tester,
+        mobile: true,
+        providers: [openAI, profile],
+        imageProviderId: profile.id,
+      );
+      await press(tester, 'AI 生成');
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('API Key'), findsNothing);
+      await press(tester, '生成封面');
+      expect(sent, isEmpty);
+      await press(tester, 'API 密钥');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<AiProviderDetailPage>(find.byType(AiProviderDetailPage))
+            .providerId,
+        profile.id,
+      );
+      final key = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'API Key',
+      );
+      expect(key.hitTestable(), findsOneWidget);
+      await tester.enterText(key, 'secret-fixture');
+      await press(tester, '保存');
+      await tester.pumpAndSettle();
+      expect(find.byType(AiProviderDetailPage), findsNothing);
+      expect(sent, isEmpty);
+      expect(store.writes, 1);
+      expect(
+        Prefs().prefs.getString('aiProviders'),
+        isNot(contains('secret-fixture')),
+      );
+      expect(Prefs().selectedAiService, openAI.id);
+      await press(tester, '生成封面');
+      await waitPreview(tester);
+      expect(sent.single.headers['authorization'], 'Bearer secret-fixture');
+      expect(
+        sent.single.url.toString(),
+        'https://gateway.invalid/a/v1/images/generations',
+      );
+      expect(
+        jsonDecode(utf8.decode(sent.single.bodyBytes))['model'],
+        'user-selected',
+      );
+      expect(Prefs().defaultImageModel?.model, 'user-selected');
+      await press(tester, '取消');
+    },
+  );
+
+  testWidgets(
+    'a provider error is shown without silent model fallback, retry or saved changes',
+    (tester) async {
+      await start(
+        tester,
+        imageModel: 'text-only',
+        mobile: true,
+        response: () async => http.Response.bytes(
+          utf8.encode(
+            '{"error":{"code":"not_supported","message":"该模型不支持生图"}}',
+          ),
+          400,
+        ),
+      );
+      await press(tester, 'AI 生成');
+      await press(tester, '生成封面');
+      await tester.pumpAndSettle();
+      expect(find.text('HTTP 400 · not_supported · 该模型不支持生图'), findsOneWidget);
+      expect(
+        jsonDecode(utf8.decode(sent.single.bodyBytes))['model'],
+        'text-only',
+      );
+      expect(Prefs().defaultImageModel?.model, 'text-only');
+      expect(saved, isEmpty);
+      expect(find.text('新封面预览'), findsNothing);
+    },
+  );
+
+  testWidgets('changing the default during a request discards its late image', (
     tester,
   ) async {
-    await start(tester, providers: [openAI.copyWith(apiKeys: [])]);
+    final pending = Completer<http.Response>();
+    await start(tester, response: () => pending.future);
     await press(tester, 'AI 生成');
-    await tester.enterText(find.byType(TextField).first, 'temp-only');
-    await press(tester, 'OpenAI');
-    await press(tester, '豆包 · 火山方舟');
+    await press(tester, '生成封面');
+    final registry = ProviderScope.containerOf(
+      tester.element(find.byType(CoverEditor)),
+      listen: false,
+    ).read(aiProvidersProvider.notifier);
+    expect(
+      await registry.setDefaultImageModel((account: ark, model: 'next')),
+      isTrue,
+    );
+    pending.complete(artwork());
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<TextField>(find.byType(TextField).first).controller!.text,
-      isEmpty,
-    );
-    await press(tester, '生成封面');
-    expect(sent, isEmpty);
-    expect(find.textContaining('有效 API Key'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, 'new-temporary');
-    await press(tester, '生成封面');
-    await waitPreview(tester);
-    expect(sent.single.headers['authorization'], 'Bearer new-temporary');
-    expect(
-      jsonEncode(Prefs().getAiProviders()),
-      isNot(contains('new-temporary')),
-    );
-    await press(tester, '取消');
+    expect(find.text('豆包 · next'), findsOneWidget);
+    expect(find.text('新封面预览'), findsNothing);
+    expect(sent, hasLength(1));
     expect(saved, isEmpty);
   });
 }

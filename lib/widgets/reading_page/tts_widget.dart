@@ -10,6 +10,7 @@ import 'package:anx_reader/page/settings_page/narrate.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
+
 import 'dart:async';
 
 class TtsWidget extends StatefulWidget {
@@ -27,28 +28,6 @@ class _TtsWidgetState extends State<TtsWidget> {
   double rate = TtsHandler().rate;
   double stopSeconds = 0;
   Timer? stopTimer;
-
-  @override
-  void initState() {
-    if (TtsHandler().ttsStateNotifier.value != TtsStateEnum.playing) {
-      TtsHandler()
-          .init(
-        widget.epubPlayerKey.currentState!.initTts,
-        widget.epubPlayerKey.currentState!.ttsNext,
-        widget.epubPlayerKey.currentState!.ttsPrev,
-      )
-          .then((value) {
-        audioHandler.play();
-      });
-    }
-
-    super.initState();
-  }
-
-  @override
-  void dispose() {
-    super.dispose();
-  }
 
   String _getTtsServiceLabel(BuildContext context) {
     final serviceId = Prefs().ttsService;
@@ -191,7 +170,10 @@ class _TtsWidgetState extends State<TtsWidget> {
             children: [
               IconButton(
                 onPressed: () async {
-                  await TtsHandler().playSection(widget.epubPlayerKey.currentState!.ttsPrevSection);
+                  final player = widget.epubPlayerKey.currentState;
+                  if (player != null) {
+                    await TtsHandler().playSection(player.ttsPrevSection);
+                  }
                 },
                 icon: const Icon(EvaIcons.arrowhead_left),
               ),
@@ -225,7 +207,10 @@ class _TtsWidgetState extends State<TtsWidget> {
               ),
               IconButton(
                 onPressed: () async {
-                  await TtsHandler().playSection(widget.epubPlayerKey.currentState!.ttsNextSection);
+                  final player = widget.epubPlayerKey.currentState;
+                  if (player != null) {
+                    await TtsHandler().playSection(player.ttsNextSection);
+                  }
                 },
                 icon: const Icon(EvaIcons.arrowhead_right),
               ),
@@ -277,9 +262,7 @@ class _TtsWidgetState extends State<TtsWidget> {
                         .commonMinutesFull((stopSeconds / 60).round()),
                   ),
                 ),
-                Text(
-                  L10n.of(context).ttsStopAfter((stopSeconds / 60).ceil()),
-                ),
+                Text(L10n.of(context).ttsStopAfter((stopSeconds / 60).ceil())),
               ],
             ),
           );
@@ -289,10 +272,7 @@ class _TtsWidgetState extends State<TtsWidget> {
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
           child: Column(
             children: [
-              widgetTitle(
-                L10n.of(context).ttsNarrator,
-                ReadingSettings.style,
-              ),
+              widgetTitle(L10n.of(context).ttsNarrator, ReadingSettings.style),
               buttons(),
               const Divider(),
               stopTimerWidget(),

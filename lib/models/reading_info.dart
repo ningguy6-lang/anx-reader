@@ -23,11 +23,7 @@ abstract class ReadingInfoSectionModel with _$ReadingInfoSectionModel {
 @freezed
 abstract class ReadingInfoModel with _$ReadingInfoModel {
   const factory ReadingInfoModel({
-    @Default(
-      ReadingInfoSectionModel(
-        left: ReadingInfoEnum.chapterTitle,
-      ),
-    )
+    @Default(ReadingInfoSectionModel(left: ReadingInfoEnum.chapterTitle))
     ReadingInfoSectionModel header,
     @Default(
       ReadingInfoSectionModel(
@@ -41,4 +37,14 @@ abstract class ReadingInfoModel with _$ReadingInfoModel {
 
   factory ReadingInfoModel.fromJson(Map<String, dynamic> json) =>
       _$ReadingInfoModelFromJson(json);
+}
+
+extension ReaderInsets on ReadingInfoSectionModel {
+  double reserve(double margin) {
+    if ([left, center, right].every((value) => value == ReadingInfoEnum.none)) {
+      return margin;
+    }
+    final min = verticalMargin + fontSize * 1.5;
+    return margin < min ? min : margin;
+  }
 }

@@ -5,7 +5,7 @@ import 'package:anx_reader/page/settings_page/appearance.dart';
 import 'package:anx_reader/page/settings_page/conversion.dart';
 import 'package:anx_reader/page/settings_page/narrate.dart';
 import 'package:anx_reader/page/settings_page/reading.dart';
-import 'package:anx_reader/page/settings_page/storege.dart';
+import 'package:anx_reader/page/settings_page/storage.dart';
 import 'package:anx_reader/page/settings_page/sync.dart';
 import 'package:anx_reader/page/settings_page/translate.dart';
 import 'package:anx_reader/page/settings_page/voice.dart';
@@ -40,11 +40,11 @@ enum SettingsArea {
     appearance => l.settingsAppearance,
     reading => l.settingsReading,
     sync => l.settingsSync,
-    conversion => "PDF 转 EPUB",
+    conversion => l.convertArea,
     narrate => l.settingsNarrate,
     translate => l.settingsTranslate,
     ai => l.settingsAi,
-    voice => "语音输入与助手",
+    voice => l.voiceSettingsArea,
     storage => l.storage,
     advanced => l.settingsAdvanced,
   };
@@ -53,18 +53,19 @@ enum SettingsArea {
     appearance => [
       l.settingsAppearanceTheme,
       l.settingsAppearanceDisplay,
-      '字体管理',
+      l.manageReaderFonts,
       l.settingsBookshelfCover,
     ],
     reading => [
       l.readingPageReading,
-      '字体管理',
+      l.manageReaderFonts,
       l.readingPageStyle,
       l.readingPageOther,
     ],
     sync => [
       VaultSession.device.account?.backend.label ?? 'WebDAV / S3 / Azure',
-      '加密保险库',
+      l.syncVaultName,
+      l.backupLocalName,
     ],
     conversion => ["转换服务", "上传提醒"],
     narrate => [l.settingsNarrateVoice, l.settingsNarrateVoiceModel],

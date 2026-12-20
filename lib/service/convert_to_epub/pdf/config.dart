@@ -32,7 +32,8 @@ class ConversionConfig {
   final Uri endpoint;
   final String key;
   final bool ask;
-  static final _overviews = Expando<ConversionOverview>();
+  // No entry means unread. A successful lookup can also find an empty store.
+  static final _overviews = Expando<({ConversionOverview? saved})>();
 
   ConversionOverview get overview =>
       (service: service, endpoint: endpoint, hasKey: key.isNotEmpty, ask: ask);
@@ -41,13 +42,9 @@ class ConversionConfig {
     DeviceStore store, {
     bool edit = false,
   }) async {
-    if (!edit) {
-      final presence = await SystemDeviceStore.settingsPresence(store);
-      if (presence == true) {
-        final saved = _overviews[store];
-        return (needsAccess: saved == null, saved: saved);
-      }
-      if (presence == false) return (needsAccess: false, saved: null);
+    if (!edit && SystemDeviceStore.deferSettingsRead(store)) {
+      final cached = _overviews[store];
+      return (needsAccess: cached == null, saved: cached?.saved);
     }
     return (needsAccess: false, saved: (await load(store))?.overview);
   }
@@ -116,18 +113,18 @@ class ConversionConfig {
         'ask': ask,
       }),
     );
-    _overviews[store] = overview;
+    _overviews[store] = (saved: overview);
   }
 
   static Future<void> clear(DeviceStore store) async {
     await store.delete();
-    _overviews[store] = null;
+    _overviews[store] = (saved: null);
   }
 
   static Future<ConversionConfig?> load([DeviceStore store = device]) async {
     final value = await store.read();
     if (value == null) {
-      _overviews[store] = null;
+      _overviews[store] = (saved: null);
       return null;
     }
     final json = jsonDecode(value) as Map<String, dynamic>;
@@ -139,7 +136,7 @@ class ConversionConfig {
     final saved = config.withWarning(
       json['ask'] != false || json['url'] != config.endpoint.toString(),
     );
-    _overviews[store] = saved.overview;
+    _overviews[store] = (saved: saved.overview);
     return saved;
   }
 }

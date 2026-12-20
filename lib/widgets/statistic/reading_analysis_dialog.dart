@@ -1,3 +1,5 @@
+import '../../l10n/generated/L10n.dart';
+
 import 'dart:async';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -326,10 +328,9 @@ class _AnalysisState extends ConsumerState<ReadingAnalysisDialog> {
                       onPressed: _confirming
                           ? null
                           : () {
-                              Prefs().deleteAiPrompt(_identifier);
                               setState(() {
                                 _prompt.text = _identifier.getPrompt();
-                                _notice = '已恢复默认提示词';
+                                _notice = '';
                               });
                             },
                       child: const Text('恢复默认'),
@@ -338,9 +339,23 @@ class _AnalysisState extends ConsumerState<ReadingAnalysisDialog> {
                       onPressed:
                           _confirming || prompt.isEmpty || prompt.length > 4000
                           ? null
-                          : () {
-                              Prefs().saveAiPrompt(_identifier, prompt);
-                              setState(() => _notice = '已保存提示词');
+                          : () async {
+                              setState(() => _confirming = true);
+                              final ok =
+                                  await (prompt ==
+                                          _identifier.getPrompt().trim()
+                                      ? Prefs().deleteAiPrompt(_identifier)
+                                      : Prefs().saveAiPrompt(
+                                          _identifier,
+                                          prompt,
+                                        ));
+                              if (!mounted) return;
+                              setState(() {
+                                _confirming = false;
+                                _notice = ok
+                                    ? '已保存提示词'
+                                    : L10n.of(context).commonError;
+                              });
                             },
                       child: const Text('保存提示词'),
                     ),

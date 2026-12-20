@@ -52,10 +52,11 @@ abstract class AiProvider with _$AiProvider {
     @Default([]) List<AiApiKey> apiKeys,
     // Current selected model
     @JsonKey(fromJson: _stringOrEmpty) @Default('') String model,
-    // OpenAI reasoning effort
+    // Active model and saved choices for other models in this profile.
     @_AiReasoningEffortConverter()
     @Default(AiReasoningEffort.auto)
     AiReasoningEffort reasoningEffort,
+    @Default(<String, String>{}) Map<String, String> modelEfforts,
     // Current round-robin key index
     @Default(0) int keyIndex,
     // Creation time

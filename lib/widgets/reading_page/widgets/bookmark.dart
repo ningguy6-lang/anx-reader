@@ -25,7 +25,8 @@ class BookmarkWidget extends ConsumerStatefulWidget {
 class _BookmarkWidgetState extends ConsumerState<BookmarkWidget> {
   @override
   Widget build(BuildContext context) {
-    final bookId = widget.epubPlayerKey.currentState!.book.id;
+    final bookId = widget.epubPlayerKey.currentState?.book.id;
+    if (bookId == null) return const SizedBox.shrink();
 
     final bookmarkList = ref.watch(bookmarkProvider(bookId));
     return bookmarkList.when(
@@ -36,9 +37,8 @@ class _BookmarkWidgetState extends ConsumerState<BookmarkWidget> {
               children: [
                 Text(
                   L10n.of(context).noBookmarks,
-                  style: Theme.of(context).textTheme.titleLarge!.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                  style: Theme.of(context).textTheme.titleLarge!
+                      .copyWith(fontWeight: FontWeight.bold),
                 ),
                 SizedBox(height: 16.0),
                 Text(L10n.of(context).noBookmarksTip),
@@ -59,9 +59,9 @@ class _BookmarkWidgetState extends ConsumerState<BookmarkWidget> {
                   widget.onNavigate();
                 },
                 onDelete: (id) {
-                  ref.read(bookmarkProvider(bookId).notifier).removeBookmark(
-                        id: id,
-                      );
+                  ref
+                      .read(bookmarkProvider(bookId).notifier)
+                      .removeBookmark(id: id);
                 },
               ),
             );
@@ -72,9 +72,7 @@ class _BookmarkWidgetState extends ConsumerState<BookmarkWidget> {
         return errorHandler(error, stack: stackTrace);
       },
       loading: () {
-        return const Center(
-          child: CircularProgressIndicator(),
-        );
+        return const Center(child: CircularProgressIndicator());
       },
     );
   }
@@ -100,12 +98,7 @@ class BookmarkItem extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              bookmark.content,
-              style: TextStyle(
-                fontSize: 16,
-              ),
-            ),
+            Text(bookmark.content, style: TextStyle(fontSize: 16)),
             const Divider(height: 2),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -114,18 +107,20 @@ class BookmarkItem extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(bookmark.chapter,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          )),
-                      Text('${(bookmark.percentage * 100).toStringAsFixed(2)}%',
-                          style: TextStyle(
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          )),
+                      Text(
+                        bookmark.chapter,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      Text(
+                        '${(bookmark.percentage * 100).toStringAsFixed(2)}%',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -133,7 +128,7 @@ class BookmarkItem extends StatelessWidget {
                   delete: () {
                     onDelete(bookmark.id!);
                   },
-                )
+                ),
               ],
             ),
           ],

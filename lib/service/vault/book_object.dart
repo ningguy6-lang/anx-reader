@@ -83,15 +83,14 @@ Stream<Uint8List> _frames(Stream<List<int>> source, int width) async* {
 String _context(String id, String key, int size, int index) =>
     'book/1/$id/$key/$size/$frameSize/$index';
 
-class BookTransfer {
-  BookTransfer(this.store, this.dir, this.crypt);
-  final Store store;
+/// Authenticated streaming files, shared by the local recovery history and
+/// the cloud transfer queue. A local snapshot never opens a network store.
+class BookCache {
+  BookCache(this.dir, this.crypt);
   final Directory dir;
   final FrameCipher crypt;
 
   File _upload(String id) => File('${dir.path}/send-$id');
-  File _part(String id) => File('${dir.path}/read-$id.part');
-  File _validator(String id) => File('${dir.path}/read-$id.etag');
 
   Future<Json> stage(String key, int size, Stream<List<int>> source) async {
     check(size > 0 && _contentKey.hasMatch(key));
@@ -174,6 +173,19 @@ class BookTransfer {
 
   Stream<List<int>> stagedPlain(BookObject book) =>
       _decode(book, _upload(book.id).openRead());
+
+  Future<void> discardUpload(String id) async {
+    check(validId.hasMatch(id));
+    final file = _upload(id);
+    if (await file.exists()) await file.delete();
+  }
+}
+
+class BookTransfer extends BookCache {
+  BookTransfer(this.store, super.dir, super.crypt);
+  final Store store;
+  File _part(String id) => File('${dir.path}/read-$id.part');
+  File _validator(String id) => File('${dir.path}/read-$id.etag');
 
   Future<void> publish(BookObject book) async {
     final source = _upload(book.id);
@@ -269,11 +281,5 @@ class BookTransfer {
     }
     if (await validator.exists()) await validator.delete();
     return temp;
-  }
-
-  Future<void> discardUpload(String id) async {
-    check(validId.hasMatch(id));
-    final file = _upload(id);
-    if (await file.exists()) await file.delete();
   }
 }

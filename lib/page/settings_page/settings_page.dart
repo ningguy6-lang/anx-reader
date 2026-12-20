@@ -3,16 +3,17 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 class SettingsPageBuilder extends StatelessWidget {
-  const SettingsPageBuilder(
-      {super.key,
-      required this.isMobile,
-      required this.id,
-      required this.selectedIndex,
-      required this.setDetail,
-      required this.icon,
-      required this.title,
-      required this.sections,
-      required this.subTitles});
+  const SettingsPageBuilder({
+    super.key,
+    required this.isMobile,
+    required this.id,
+    required this.selectedIndex,
+    required this.setDetail,
+    required this.icon,
+    required this.title,
+    required this.sections,
+    required this.subTitles,
+  });
 
   final bool isMobile;
   final int id;
@@ -26,6 +27,7 @@ class SettingsPageBuilder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return settingsTitle(
+      context: context,
       icon: icon,
       title: title,
       isMobile: isMobile,
@@ -68,9 +70,10 @@ class _SettingsPageBodyState extends State<SettingsPageBody> {
               ? <Widget>[
                   CupertinoSliverNavigationBar(
                     largeTitle: Text(widget.title),
-                    backgroundColor:
-                        Theme.of(context).appBarTheme.backgroundColor,
-                  )
+                    backgroundColor: Theme.of(context)
+                        .appBarTheme
+                        .backgroundColor,
+                  ),
                 ]
               : <Widget>[];
         },

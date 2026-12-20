@@ -94,7 +94,7 @@ Map<String, String> _azureToken(String credential) {
 
 /// The same vault object layout on an existing S3 bucket or Blob container.
 /// No bucket provisioning, ACLs, public URLs, or deletion of library objects.
-final class CloudStore extends HttpStore {
+final class CloudStore extends ObjectHttpStore {
   CloudStore(
     VaultAccount account,
     String credential, {

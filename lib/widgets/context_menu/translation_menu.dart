@@ -5,7 +5,7 @@ import 'package:anx_reader/enums/hint_key.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
@@ -48,6 +48,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
   String _result = '';
   bool _busy = false;
   bool _failed = false;
+  SearchFailure? _webFailure;
   bool _needsConsent = false;
   bool _needsSearchConsent = false;
 
@@ -92,6 +93,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
     _result = '';
     _otherService = null;
     _failed = false;
+    _webFailure = null;
     _needsConsent = false;
     _needsSearchConsent = false;
     _timer = Timer(const Duration(milliseconds: 220), _start);
@@ -132,7 +134,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
       provider,
       ref.read(selectionModelProvider),
     );
-    final player = epubPlayerKey.currentState;
+    final player = ReaderScope.of(context)?.player;
     final selection = widget.content;
     setState(() {
       _job = job;
@@ -157,10 +159,13 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
       );
       if (!mounted || _job != job) return;
       setState(() => _busy = false);
-      if (provider.apiKeys.length > 1) providers.advanceKeyIndex(provider.id,sent:provider);
-    } catch (_) {
+      if (provider.apiKeys.length > 1) {
+        providers.advanceKeyIndex(provider.id, sent: provider);
+      }
+    } catch (error) {
       if (!mounted || _job != job) return;
       setState(() {
+        _webFailure = error is SearchFailure ? error : null;
         _failed = true;
         _busy = false;
       });
@@ -169,7 +174,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
 
   Future<void> _edit({required bool prompt}) async {
     widget.onModalChanged?.call(true);
-    readingPageKey.currentState?.releaseReaderFocusForChrome();
+    ReaderScope.of(context)?.page?.releaseReaderFocusForChrome();
     try {
       if (prompt) {
         final changed = await editSelectionPrompt(context);
@@ -301,7 +306,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
         children: [
           Text(
             _scope == TranslationScope.web
-                ? labels.aiWebFailed
+                ? webSearchError(labels, _webFailure ?? const SearchFailure())
                 : labels.translateError,
           ),
           TextButton.icon(

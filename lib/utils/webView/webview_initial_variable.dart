@@ -1,3 +1,4 @@
+import 'package:anx_reader/models/reading_info.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/models/book_style.dart';
 import 'package:anx_reader/models/read_theme.dart';
@@ -33,7 +34,8 @@ Future<void> webviewInitialVariable(
     return value.replaceAll("'", "\\'");
   }
 
-  final script = '''
+  final script =
+      '''
       const importing = $importing
       const url = '${replaceSingleQuote(url)}'
       let initialCfi = '${replaceSingleQuote(cfi)}'
@@ -48,8 +50,8 @@ Future<void> webviewInitialVariable(
           textIndent: ${bookStyle.indent},
           fontColor: '#$textColor',
           backgroundColor: '#$backgroundColor',
-          topMargin: ${bookStyle.topMargin},
-          bottomMargin: ${bookStyle.bottomMargin},
+          topMargin: ${Prefs().readingInfo.header.reserve(bookStyle.topMargin)},
+          bottomMargin: ${Prefs().readingInfo.footer.reserve(bookStyle.bottomMargin)},
           sideMargin: ${bookStyle.sideMargin},
           justify: true,
           hyphenate: true,
@@ -58,7 +60,6 @@ Future<void> webviewInitialVariable(
       }
       let readingRules = {
         convertChineseMode: '${Prefs().readingRules.convertChineseMode.name}',
-        bionicReadingMode: ${Prefs().readingRules.bionicReading},
       }
 
       window.loadBook()

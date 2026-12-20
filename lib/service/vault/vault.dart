@@ -8,9 +8,12 @@ import 'package:sodium/sodium.dart' show SodiumException;
 
 import '../book_cover.dart';
 import 'book_object.dart';
+import 'diagnostics.dart';
 import 'key.dart';
 import 'library.dart';
 import 'transport.dart';
+
+part 'history.dart';
 
 typedef Cipher = Future<List<int>> Function(
   bool,
@@ -31,8 +34,33 @@ typedef Result = ({
 String hashOf(Object? data) =>
     sha256.convert(utf8.encode(jsonEncode(data))).toString();
 
+// Both cloud objects and offline backups use this authenticated envelope.
+// Callers use distinct context names to prevent cross-format substitution.
+Future<List<int>> vaultFrame(
+  Cipher cipher,
+  String name,
+  List<int> data, {
+  bool seal = false,
+}) async {
+  check(seal || data.length >= 40);
+  final nonce = seal
+      ? randomBytes(24)
+      : Uint8List.fromList(data.sublist(0, 24));
+  final output = await cipher(
+    seal,
+    seal ? data : data.sublist(24),
+    nonce,
+    utf8.encode('anx-vault/v1/$name'),
+  );
+  if (!seal) return output;
+  return Uint8List(nonce.length + output.length)
+    ..setAll(0, nonce)
+    ..setAll(nonce.length, output);
+}
+
 class Vault {
-  Vault(this.store, this.dir, this.cipher);
+  Vault(this.store, this.dir, this.cipher, {this.clock = DateTime.now});
+  final DateTime Function() clock;
   final Store store;
   final Directory dir;
   final Cipher cipher;
@@ -40,26 +68,8 @@ class Vault {
   late final _books = BookTransfer(store, dir, _crypt);
   static final _busy = <String>{};
   File _file(String name) => File('${dir.path}/$name');
-  Future<List<int>> _crypt(
-    String name,
-    List<int> data, {
-    bool seal = false,
-  }) async {
-    check(seal || data.length >= 40);
-    final nonce = seal
-        ? randomBytes(24)
-        : Uint8List.fromList(data.sublist(0, 24));
-    final output = await cipher(
-      seal,
-      seal ? data : data.sublist(24),
-      nonce,
-      utf8.encode('anx-vault/v1/$name'),
-    );
-    if (!seal) return output;
-    return Uint8List(nonce.length + output.length)
-      ..setAll(0, nonce)
-      ..setAll(nonce.length, output);
-  }
+  Future<List<int>> _crypt(String name, List<int> data, {bool seal = false}) =>
+      vaultFrame(cipher, name, data, seal: seal);
 
   // Batch all small operations in one authenticated envelope. Never rely
   // on padding for resistance to key guessing. Book blocks stay streamable.
@@ -109,11 +119,19 @@ class Vault {
     return _unpack('local', await _file('state').readAsBytes());
   }
 
-  Future<void> _queue(Json state, Library library, Tips existing) async {
+  Future<void> _queue(
+    Json state,
+    Library library,
+    Tips existing,
+    Journal events,
+    Map<String, String> removedTimes,
+  ) async {
     final tracked = state['tracked'] as Json;
     final pending = state['pending'] as Json;
     final objects = <String, Json>{
       for (final e in [
+        for (final id in state['recovered'] ?? const [])
+          if (events.containsKey(id)) events[id]!,
         ...existing.values.expand((list) => list),
         ...pending.values,
       ])
@@ -175,6 +193,10 @@ class Vault {
             ? <String>[]
             : parent['ids'] ?? [parent['id']],
         'value': row?.value,
+        if (row == null &&
+            removedTimes.containsKey(key) &&
+            removedTimes[key] == parent?['hash'])
+          'timeRemoval': parent!['hash'],
         if (object != null) 'object': object,
       };
       pending[id] = event;
@@ -308,9 +330,13 @@ class Vault {
     }
   }
 
-  Future<int> _apply(LibrarySnapshot snapshot, Tips tips, Json state) async {
+  Future<(int, int)> _apply(
+    LibrarySnapshot snapshot,
+    Tips tips,
+    Json state,
+  ) async {
     final covers = <String, File>{};
-    var missing = 0;
+    var missing = 0, skipped = 0;
     final tracked = Json.from(state['tracked']);
     final changes = <String, Json>{};
     final available = <String>{
@@ -326,7 +352,32 @@ class Vault {
     for (final entry in tips.entries) {
       final key = entry.key, heads = entry.value;
       final event = heads.first;
-      if (_diverged(heads) || event['value'] == null) continue;
+      if (_diverged(heads)) continue;
+      if (event['value'] == null) {
+        if (!key.startsWith('report/')) continue;
+        final local = snapshot.library[key];
+        if (local != null) {
+          final known = tracked[key] as Json?;
+          final expected = hashOf(local.value);
+          final ids = known?['ids'] ?? [known?['id']];
+          if (known?['hash'] != expected ||
+              !heads.every(
+                (e) =>
+                    e['timeRemoval'] == expected &&
+                    (ids as List).isNotEmpty &&
+                    ids.every((id) => (e['parents'] as List).contains(id)),
+              )) {
+            skipped++;
+            continue;
+          }
+          changes[key] = event;
+        }
+        tracked[key] = {
+          'hash': hashOf(null),
+          'ids': [for (final e in heads) e['id']],
+        };
+        continue;
+      }
       if (!available.contains('book/${key.split('/')[1]}')) continue;
       final fingerprint = hashOf(event['value']);
       if (hashOf(snapshot.library[key]?.value) != fingerprint) {
@@ -348,7 +399,7 @@ class Vault {
     state['paths'] = snapshot.paths;
     await snapshot.apply(changes, covers, () => _save(state));
     state['tracked'] = tracked;
-    return missing;
+    return (missing, skipped);
   }
 
   // Only publish newly created bodies. A title or author edit references the
@@ -418,8 +469,9 @@ class Vault {
 
   Future<(Blob?, Journal, Map<String, String>, int)> _remote(
     Json state,
-    bool requireExisting,
-  ) async {
+    bool requireExisting, {
+    _HistoryIndex? history,
+  }) async {
     final head = await store.get('head');
     final branches = await store.branches();
     final events = <String, Json>{};
@@ -433,6 +485,7 @@ class Vault {
       final blob = name == 'head' ? head : await store.get(name);
       check(blob != null, '远端分支不完整');
       final data = await _unpack(name, blob!.bytes);
+      history?.add(data['history'] as Json?);
       final v = data['version'] as int;
       check(v > 0);
       if (v > version) version = v;
@@ -563,7 +616,10 @@ class Vault {
     LibrarySnapshot? snapshot,
     Cipher? previousLocal,
     bool requireExisting = false,
+    BackupRetention? retention,
+    Duration readingInterval = const Duration(hours: 1),
   }) async {
+    check(retention == null || (upload == null && snapshot == null));
     check(_busy.add(dir.absolute.path), '保险库正在同步');
     try {
       await dir.create(recursive: true);
@@ -584,13 +640,16 @@ class Vault {
       };
       final known = state['version'] > 0;
       final published = <String>{};
-      // No probe writes on a routine read-only sync. Recheck capabilities
-      // before committing changes, and on first connection to create the root.
+      // No probe writes on read-only sync. Verify the storage protocol on
+      // first use and recheck before replacing a shared pointer.
       bool? cas = known ? null : await store.probe();
       for (var attempt = 0; attempt < 5; attempt++) {
+        SyncDiagnostics.record(SyncStage.directory);
+        final history = _HistoryIndex();
         final (head, events, summaries, current) = await _remote(
           state,
-          requireExisting || known,
+          requireExisting || known || retention != null,
+          history: history,
         );
         var version = current;
         final existing = _validate(events);
@@ -598,24 +657,62 @@ class Vault {
           if (e['object'] != null) published.add(BookObject.fromEvent(e).name);
         }
         if (snapshot != null && attempt == 0) {
+          SyncDiagnostics.record(SyncStage.catalog);
           final links = state['paths'] ??= <String, dynamic>{};
           await snapshot.project(links);
           snapshot = await snapshot.separateEditions(links, () => _save(state));
           upload = snapshot.library;
+          if (snapshot.localRestore != null &&
+              state['restore'] != snapshot.localRestore) {
+            // Absence after a local replacement is not a deletion request.
+            // Keep authenticated ancestry and rollback protection intact.
+            final present = snapshot.library;
+            (state['tracked'] as Json).removeWhere(
+              (key, _) => !present.containsKey(key),
+            );
+            state['restore'] = snapshot.localRestore;
+          }
         }
         // Only the authenticated directory is needed to merge metadata.
         if (upload != null && attempt == 0) {
           await snapshot?.ensureCurrent();
           await _preparePending(state, previous, events);
-          await _queue(state, upload, existing);
+          await _queue(
+            state,
+            upload,
+            existing,
+            events,
+            snapshot?.removedTimes ?? const {},
+          );
         }
         final pending = state['pending'] as Json;
         // An authenticated empty manifest lets even an empty library establish
         // a password. A bare 404 must never suffice to remember credentials.
         final initialize = version == 0 && snapshot != null && !known;
         final changed =
-            initialize || pending.keys.any((id) => !events.containsKey(id));
-        if (upload != null && changed) cas ??= await store.probe();
+            upload != null &&
+            (initialize || pending.keys.any((id) => !events.containsKey(id)));
+        final commit =
+            changed || (retention != null && retention != history.policy);
+        final now = clock().toUtc();
+        if (changed) {
+          history.beforeChange(
+            events,
+            existing,
+            pending.values,
+            now,
+            readingInterval,
+          );
+        }
+        if (commit && cas == null) {
+          final target = store;
+          if (state['conditional'] == false && target is ImmutableWrites) {
+            target.useImmutableWrites();
+            cas = false;
+          } else {
+            cas = await store.probe();
+          }
+        }
         final conditional =
             (cas ?? state['conditional'] == true) &&
             (head == null || strong(head.tag));
@@ -637,12 +734,14 @@ class Vault {
         final tips = _validate(events);
         final conflicts = tips.values.where(_diverged).length;
         final sorted = events.keys.toList()..sort();
-        if (upload != null && changed) {
+        if (commit) {
+          SyncDiagnostics.record(SyncStage.upload);
           await snapshot?.ensureCurrent();
-          await _publish(state, published);
+          if (upload != null) await _publish(state, published);
           final name = conditional ? 'head' : 'branch-${token()}';
           final data = {
             'version': ++version,
+            'history': history.write(now, retention),
             'events': [for (final id in sorted) events[id]],
           };
           final bytes = await _pack(name, data);
@@ -655,13 +754,15 @@ class Vault {
             continue;
           }
           final actual = await store.get(name);
+          SyncDiagnostics.record(SyncStage.verify);
           if (actual == null || !same(actual.bytes, bytes)) continue;
           summaries[name] = hashOf(data);
         }
         final hashes = {for (final id in sorted) id: hashOf(events[id]!)};
         final digest = hashOf([version, hashes]);
-        final missingCovers = snapshot == null
-            ? 0
+        SyncDiagnostics.record(SyncStage.merge);
+        final (missingCovers, skipped) = snapshot == null
+            ? (0, 0)
             : await _apply(snapshot, tips, state);
         state['confirmed'] = hashes;
         state['events'] = events;
@@ -674,6 +775,7 @@ class Vault {
             if (e['object'] != null) staged.add(e['object']['id']);
           }
           pending.clear();
+          state.remove('recovered');
         }
         await _save(state);
         for (final id in staged) {
@@ -682,7 +784,7 @@ class Vault {
         return (
           digest: digest,
           version: version,
-          conflicts: conflicts,
+          conflicts: conflicts + skipped,
           missingCovers: missingCovers,
           count: events.length,
           conditional: conditional,

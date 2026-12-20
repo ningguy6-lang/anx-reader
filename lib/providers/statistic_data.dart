@@ -1,16 +1,23 @@
 import 'package:anx_reader/dao/reading_time.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show FutureProvider;
 import 'package:anx_reader/enums/chart_mode.dart';
-import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/main.dart';
+
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/statistic_data_model.dart';
-import 'package:flutter/cupertino.dart';
+
+import '../dao/reading_time_edits.dart';
+
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'statistic_data.g.dart';
 
+final readingTrashProvider = FutureProvider.autoDispose<List<TimeRow>>(
+  (ref) async => ReadingTrash.list(await readingTimeDao.database),
+);
+
 @riverpod
 class StatisticData extends _$StatisticData {
+  int _generation = 0;
   Future<void> _updateState({
     ChartMode? mode,
     bool? isSelectingDay,
@@ -21,11 +28,11 @@ class StatisticData extends _$StatisticData {
     final newIsSelectingDay = isSelectingDay ?? currentState.isSelectingDay;
     final newDate = date ?? currentState.date;
 
-    state = AsyncValue.data(await _fetchData(
-      newMode,
-      newIsSelectingDay,
-      newDate,
-    ));
+    final generation = ++_generation;
+    final next = await AsyncValue.guard(
+      () => _fetchData(newMode, newIsSelectingDay, newDate),
+    );
+    if (ref.mounted && generation == _generation) state = next;
   }
 
   Future<void> setMode(ChartMode mode) =>
@@ -42,7 +49,10 @@ class StatisticData extends _$StatisticData {
     const mode = ChartMode.month;
     const isSelectingDay = false;
     await _updateState(
-        date: newDate, mode: mode, isSelectingDay: isSelectingDay);
+      date: newDate,
+      mode: mode,
+      isSelectingDay: isSelectingDay,
+    );
   }
 
   Future<void> touchDay(int days, int index) async {
@@ -81,21 +91,14 @@ class StatisticData extends _$StatisticData {
   }
 
   List<String> _getxLabels(ChartMode mode, DateTime date) {
-    BuildContext context = navigatorKey.currentContext!;
     final labelGenerators = {
-      ChartMode.week: () => [
-            L10n.of(context).statisticMonday,
-            L10n.of(context).statisticTuesday,
-            L10n.of(context).statisticWednesday,
-            L10n.of(context).statisticThursday,
-            L10n.of(context).statisticFriday,
-            L10n.of(context).statisticSaturday,
-            L10n.of(context).statisticSunday,
-          ],
+      ChartMode.week: () => List.generate(7, (i) => '${i + 1}'),
       ChartMode.month: () {
         final daysInMonth = DateTime(date.year, date.month + 1, 0).day;
-        return List.generate(daysInMonth,
-            (i) => (i + 1) % 5 == 0 || i == 0 ? (i + 1).toString() : '');
+        return List.generate(
+          daysInMonth,
+          (i) => (i + 1) % 5 == 0 || i == 0 ? (i + 1).toString() : '',
+        );
       },
       ChartMode.year: () => List.generate(12, (i) => (i + 1).toString()),
       ChartMode.heatmap: () => [''],
@@ -108,29 +111,21 @@ class StatisticData extends _$StatisticData {
     ChartMode mode,
     DateTime date,
   ) {
-    if (isSelectingDay) {
-      return readingTimeDao.selectBookReadingTimeOfDay(date);
-    } else {
-      final bookReadingTimeMap = {
-        ChartMode.week: () => readingTimeDao.selectBookReadingTimeOfWeek(date),
-        ChartMode.month: () =>
-            readingTimeDao.selectBookReadingTimeOfMonth(date),
-        ChartMode.year: () => readingTimeDao.selectBookReadingTimeOfYear(date),
-        ChartMode.heatmap: () => readingTimeDao.selectBookReadingTimeOfAll(),
-      };
-      return bookReadingTimeMap[mode]!();
-    }
+    return readingTimeDao.forPeriod(
+      TimePeriod.forView(date, mode, isSelectingDay),
+    );
+  }
+
+  Future<void> refreshPeriod() async {
+    if (state.hasValue) await _updateState();
   }
 
   @override
   FutureOr<StatisticDataModel> build() async {
+    _generation++;
     const initialMode = ChartMode.week;
     final initialDate = DateTime.now();
 
-    return _fetchData(
-      initialMode,
-      false,
-      initialDate,
-    );
+    return _fetchData(initialMode, false, initialDate);
   }
 }

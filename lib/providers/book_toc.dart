@@ -1,5 +1,5 @@
 import 'package:anx_reader/models/toc_item.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'book_toc.g.dart';
@@ -16,6 +16,7 @@ class BookToc extends _$BookToc {
   }
 
   Future<void> refresh(String bookId) async {
-    epubPlayerKey.currentState?.refreshToc();
+    final handle = ref.read(readerRoutesProvider).current;
+    if (handle?.bookId.toString() == bookId) handle?.player?.refreshToc();
   }
 }

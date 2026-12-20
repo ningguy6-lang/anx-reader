@@ -1,4 +1,7 @@
+import 'package:anx_reader/service/library_files.dart';
+
 import 'dart:io';
+
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:path/path.dart' as p;
 
@@ -15,40 +18,35 @@ part 'storage_info.g.dart';
 
 @riverpod
 class StorageInfo extends _$StorageInfo {
+  final _files = <String, Future<List<SizedFile>>>{};
+  Future<List<SizedFile>> _scan(Directory dir) =>
+      _files.putIfAbsent(dir.path, () => scanLibraryDirectory(dir));
+  Future<int> _total(Directory dir) async =>
+      (await _scan(dir)).fold<int>(0, (total, f) => total + (f.size ?? 0));
   @override
   Future<StorageInfoModel> build() async {
+    _files.clear();
     return StorageInfoModel(
       databaseSize: await calculatePathSize(await getAnxDataBasesDir()),
-      booksSize: await calculatePathSize(getFileDir()),
-      fontSize: await calculatePathSize(getFontDir()),
+      booksSize: await _total(getFileDir()),
+      fontSize: await _total(getFontDir()),
       cacheSize: await calculatePathSize(
         await getAnxCacheDir(),
         recursive: true,
       ),
-      logSize: await calsulateFileSize(await getLogFile()),
-      coverSize: await calculatePathSize(getCoverDir()),
+      logSize: await (await getLogFile()).length(),
+      coverSize: await _total(getCoverDir()),
     );
   }
 
   Future<bool> clearCache() async {
     try {
       final cacheDir = await getAnxCacheDir();
-      if (!cacheDir.existsSync()) {
-        return true;
+      if (!await cacheDir.exists()) return true;
+      await for (final entity in cacheDir.list(followLinks: false)) {
+        await entity.delete(recursive: entity is Directory);
       }
-
-      final entities = await cacheDir.list(recursive: true).toList();
-      for (var entity in entities) {
-        if (entity.existsSync()) {
-          if (entity is File) {
-            entity.deleteSync();
-          } else if (entity is Directory) {
-            entity.deleteSync(recursive: true);
-          }
-        }
-      }
-
-      state = AsyncData(await build());
+      if (ref.mounted) ref.invalidateSelf();
 
       return true;
     } catch (e) {
@@ -58,82 +56,21 @@ class StorageInfo extends _$StorageInfo {
   }
 
   Future<int> calculatePathSize(Directory dir, {bool recursive = false}) async {
-    if (!dir.existsSync()) {
-      return 0;
-    }
-
-    int totalSize = 0;
-    final entities = await dir.list(recursive: recursive).toList();
-    for (var entity in entities) {
-      if (entity is File) {
-        totalSize += await entity.length();
-      }
-    }
-
-    return totalSize;
+    final files = await scanLibraryDirectory(dir, recursive: recursive);
+    return files.fold<int>(0, (total, f) => total + (f.size ?? 0));
   }
 
-  Future<int> calsulateFileSize(File file) async {
-    return await file.length();
-  }
-
-  Future<List<File>> listBookFiles() async {
-    final fileDir = getFileDir();
-    if (!fileDir.existsSync()) {
-      return [];
-    }
-
-    final files = <File>[];
-    final entities = await fileDir.list(recursive: true).toList();
-    for (var entity in entities) {
-      if (entity is File) {
-        files.add(entity);
-      }
-    }
-
-    return files;
-  }
-
-  Future<List<File>> listFontFiles() async {
-    final fontDir = getFontDir();
-    if (!fontDir.existsSync()) {
-      return [];
-    }
-
-    final files = <File>[];
-    final entities = await fontDir.list(recursive: true).toList();
-    for (var entity in entities) {
-      if (entity is File) {
-        files.add(entity);
-      }
-    }
-
-    return files;
-  }
-
-  Future<List<File>> listCoverFiles() async {
-    final coverDir = getCoverDir();
-    if (!coverDir.existsSync()) {
-      return [];
-    }
-
-    final files = <File>[];
-    final entities = await coverDir.list(recursive: true).toList();
-    for (var entity in entities) {
-      if (entity is File) {
-        files.add(entity);
-      }
-    }
-
-    return files;
-  }
+  Future<List<SizedFile>> listBookFiles() => _scan(getFileDir());
+  Future<List<SizedFile>> listFontFiles() => _scan(getFontDir());
+  Future<List<SizedFile>> listCoverFiles() => _scan(getCoverDir());
 
   Future<void> deleteFile(File file) async {
     await file.delete();
+    LibraryFiles.instance.invalidate(file.path);
     if (p.equals(file.parent.path, getFontDir().path)) {
       await Prefs().forgetFont(p.basename(file.path));
       ref.invalidate(fontListProvider);
     }
-    state = AsyncData(await build());
+    if (ref.mounted) ref.invalidateSelf();
   }
 }

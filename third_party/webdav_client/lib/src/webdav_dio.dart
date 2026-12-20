@@ -56,6 +56,8 @@ class WdDio with DioMixin implements Dio {
     String method,
     String path, {
     dynamic data,
+    bool singleHop = false,
+    bool authenticate = true,
     Function(Options)? optionsHandler,
     ProgressCallback? onSendProgress,
     ProgressCallback? onReceiveProgress,
@@ -73,14 +75,32 @@ class WdDio with DioMixin implements Dio {
     }
 
     // authorization
-    String? str = self.auth.authorize(method, path);
+    String? str = authenticate ? self.auth.authorize(method, path) : null;
     if (str != null) {
       options.headers?['authorization'] = str;
     }
 
+    final url = path.startsWith(RegExp(r'(http|https)://'))
+        ? path
+        : join(self.uri, path);
+    // Dio 5.8 wraps ResponseType.stream in an eagerly listened controller
+    // that does not forward pause/cancel to the adapter. Expose the original
+    // stream to readers which implement their own timeouts and redirects.
+    if (singleHop && method == 'GET' && data == null && T == ResponseBody) {
+      final request = options.compose(this.options, url, cancelToken: cancelToken);
+      request.followRedirects = false;
+      final raw = await httpClientAdapter.fetch(
+        request, null, cancelToken?.whenCancel,
+      );
+      return Response<T>(
+        requestOptions: request,
+        statusCode: raw.statusCode,
+        headers: Headers.fromMap(raw.headers),
+        data: raw as T,
+      );
+    }
     var resp = await this.requestUri<T>(
-      Uri.parse(
-          '${path.startsWith(RegExp(r'(http|https)://')) ? path : join(self.uri, path)}'),
+      Uri.parse(url),
       options: options,
       data: data,
       onSendProgress: onSendProgress,
@@ -88,6 +108,9 @@ class WdDio with DioMixin implements Dio {
       cancelToken: cancelToken,
     );
 
+    // Single-use streams must not be replayed. Let callers validate each
+    // Location and decide which origin, if any, may receive credentials.
+    if (singleHop || !authenticate) return resp;
     if (resp.statusCode == 401) {
       String? w3AHeader = resp.headers.value('www-authenticate');
       String? lowerW3AHeader = w3AHeader?.toLowerCase();

@@ -693,7 +693,8 @@ export class Paginator extends HTMLElement {
     const style = getComputedStyle(this.#top)
     const maxInlineSize = parseFloat(style.getPropertyValue('--_column-threshold')) || parseFloat(style.getPropertyValue('--_max-inline-size'))
     const maxColumnCount = parseInt(style.getPropertyValue('--_max-column-count'))
-    const margin = parseFloat(style.getPropertyValue('--_top-margin'))
+    // The grid already reserves the two independent margins in scroll mode.
+    const margin = this.scrolled ? 0 : parseFloat(style.getPropertyValue('--_top-margin'))
     this.#margin = margin
 
     const g = parseFloat(style.getPropertyValue('--_gap')) / 100

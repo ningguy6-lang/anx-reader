@@ -55,6 +55,21 @@ export class FixedLayout extends HTMLElement {
     // side margin of the app, as a percentage of the width
     #gap = 0
     #zoom = 1
+    #sharpenTimer
+    #activeSpread = []
+    #releaseSpread() {
+        for (const section of this.#activeSpread) section.release?.()
+        this.#activeSpread = []
+    }
+    #sharpen() {
+        clearTimeout(this.#sharpenTimer)
+        if (this.#zoom <= 1 || !this.book?.closePDF) return
+        this.#sharpenTimer = setTimeout(() => {
+            for (const { index, doc } of this.getContents()) {
+                if (doc && index != null) this.book.sections[index]?.sharpen?.(doc, this.#zoom)
+            }
+        }, 220)
+    }
     #scroller = null
     #rows = []
     #rowObserver = null
@@ -152,6 +167,14 @@ export class FixedLayout extends HTMLElement {
                 const doc = iframe.contentDocument
                 doc.position = position
                 iframe.sectionIndex = index
+                if (this.#flow === 'paginated' && this.book?.closePDF) {
+                    doc.addEventListener('wheel', this.#onWheel, { passive: false })
+                    doc.addEventListener('keydown', this.#onKeyDown)
+                    doc.addEventListener('touchstart', this.#onTouchStart, { passive: true })
+                    doc.addEventListener('touchmove', this.#onTouchMove, { passive: false })
+                    doc.addEventListener('touchend', this.#onTouchEnd, { passive: true })
+                }
+                this.#sharpen()
                 this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
                 const { width, height } = getViewport(doc, this.defaultViewport)
                 this.dispatchEvent(new CustomEvent('create-overlayer', { detail: {
@@ -186,7 +209,7 @@ export class FixedLayout extends HTMLElement {
         const blankWidth = left.width ?? right.width
         const blankHeight = left.height ?? right.height
 
-        const scale = portrait || this.#center
+        const fit = portrait || this.#center
             ? Math.min(
                 width / (target.width ?? blankWidth),
                 height / (target.height ?? blankHeight))
@@ -196,7 +219,12 @@ export class FixedLayout extends HTMLElement {
                     left.height ?? blankHeight,
                     right.height ?? blankHeight))
 
+        const scale = fit * this.#zoom
+        Object.assign(this.style, this.#zoom > 1
+            ? { overflow: 'auto', alignItems: 'safe center', justifyContent: 'safe center' }
+            : { overflow: '', alignItems: '', justifyContent: '' })
         const transform = frame => {
+            frame.element.style.flex = 'none'
             const { element, iframe, width, height, blank } = frame
             iframe.contentDocument.scale = scale
             Object.assign(iframe.style, {
@@ -273,6 +301,10 @@ export class FixedLayout extends HTMLElement {
     }
     open(book) {
         this.book = book
+        if (book.closePDF) {
+            document.addEventListener('keydown', this.#onKeyDown)
+            this.addEventListener('wheel', this.#onWheel, { passive: false })
+        }
         const { rendition } = book
         this.#metaSpread = rendition?.spread
         this.defaultViewport = rendition?.viewport
@@ -376,6 +408,7 @@ export class FixedLayout extends HTMLElement {
                 if (generation === this.#generation) this.#reportLocation('page')
             })
         } else {
+            if (this.book.closePDF) document.addEventListener('keydown', this.#onKeyDown)
             // force `goToSpread` to create the frames again
             this.#index = -1
             this.goToSpread(index, side)
@@ -445,7 +478,13 @@ export class FixedLayout extends HTMLElement {
         this.#slideFrame = requestAnimationFrame(step)
     }
     setZoom(zoom, anchor) {
-        if (this.#flow !== 'scrolled') return
+        if (this.#flow !== 'scrolled') {
+            if (!this.book?.closePDF) return
+            this.#zoom = Math.max(1, Math.min(5, zoom))
+            this.#render()
+            this.#sharpen()
+            return
+        }
         const scroller = this.#scroller
         if (!scroller) return
         const next = Math.min(5, Math.max(0.25, zoom))
@@ -456,6 +495,7 @@ export class FixedLayout extends HTMLElement {
         const position = this.#offset + offset
         this.#zoom = next
         this.#relayoutScroller()
+        this.#sharpen()
         // keep the point under the cursor in place while zooming
         this.#scrollTo(position * (next / previous) - offset, true)
     }
@@ -494,9 +534,22 @@ export class FixedLayout extends HTMLElement {
         }
         this.#index = index
         const spread = this.#spreads[index]
+        const generation = ++this.#generation
+        const pages = [spread.center, spread.left, spread.right].filter(Boolean)
+        for (const page of pages) page.retain?.()
+        const commit = () => {
+            if (generation !== this.#generation) {
+                for (const page of pages) page.release?.()
+                return false
+            }
+            this.#releaseSpread()
+            this.#activeSpread = pages
+            return true
+        }
         if (spread.center) {
             const index = this.book.sections.indexOf(spread.center)
             const src = await spread.center?.load?.()
+            if (!commit()) return
             await this.#showSpread({ center: { index, src } })
         } else {
             const indexL = this.book.sections.indexOf(spread.left)
@@ -505,9 +558,10 @@ export class FixedLayout extends HTMLElement {
             const srcR = await spread.right?.load?.()
             const left = { index: indexL, src: srcL }
             const right = { index: indexR, src: srcR }
+            if (!commit()) return
             await this.#showSpread({ left, right, side })
         }
-        this.#reportLocation(reason)
+        if (generation === this.#generation) this.#reportLocation(reason)
     }
     async #scrollToRow(index, immediate = false) {
         const scroller = this.#scroller
@@ -563,7 +617,17 @@ export class FixedLayout extends HTMLElement {
     // pinch to zoom on touch screens; Ctrl/⌘ + wheel (or a trackpad pinch,
     // which browsers report as a wheel event with `ctrlKey`) on desktop
     #onWheel = event => {
-        if (this.#flow !== 'scrolled') return
+        if (event.currentTarget === this && this.#flow === 'scrolled') return
+        if (this.#flow !== 'scrolled') {
+            if (event.ctrlKey || event.metaKey) {
+                event.preventDefault()
+                this.#zoomByWheel(event)
+            } else if (this.#zoom > 1 && event.currentTarget !== this) {
+                event.preventDefault()
+                this.scrollBy(event.deltaX, event.deltaY)
+            }
+            return
+        }
         const scroller = this.#scroller
         if (!scroller) return
         this.#stopSlide()
@@ -617,7 +681,7 @@ export class FixedLayout extends HTMLElement {
         this.setZoom(this.#zoom * Math.exp(-delta * 0.002), anchor)
     }
     #onKeyDown = event => {
-        if (this.#flow !== 'scrolled') return
+        if (this.#flow !== 'scrolled' && !this.book?.closePDF) return
         if (!event.ctrlKey && !event.metaKey) return
         const zoom = event.key === '=' || event.key === '+'
             ? this.#zoom * 1.25
@@ -730,6 +794,12 @@ export class FixedLayout extends HTMLElement {
         return this.#scrollToRow(this.#index, true)
     }
     #destroyScroller() {
+        this.#releaseSpread()
+        clearTimeout(this.#sharpenTimer)
+        Object.assign(this.style, { overflow: '', alignItems: '', justifyContent: '' })
+        for (const row of this.#rows)
+            for (const page of row.pages)
+                if (page.frame) page.section?.release?.()
         this.#stopSlide()
         if (this.#scrollFrame) cancelAnimationFrame(this.#scrollFrame)
         this.#scrollFrame = null
@@ -766,12 +836,21 @@ export class FixedLayout extends HTMLElement {
             await Promise.all(row.pages.map(async page => {
                 if (page.frame || this.#flow !== 'scrolled') return
                 const index = this.book.sections.indexOf(page.section)
-                const src = await page.section?.load?.()
-                if (this.#flow !== 'scrolled' || generation !== this.#generation)
+                page.section?.retain?.()
+                let src
+                try { src = await page.section?.load?.() }
+                catch (error) {
+                    page.section?.release?.()
+                    throw error
+                }
+                if (this.#flow !== 'scrolled' || generation !== this.#generation) {
+                    page.section?.release?.()
                     return
+                }
                 const frame = await this.#createFrame(page.position, { index, src },
                     page.holder)
                 if (generation !== this.#generation) {
+                    page.section?.release?.()
                     frame.element.remove()
                     return
                 }
@@ -806,6 +885,7 @@ export class FixedLayout extends HTMLElement {
             page.frame.iframe.src = 'about:blank'
             page.frame.element.remove()
             page.frame = null
+            page.section?.release?.()
         }
         this.#relayoutScroller()
     }
@@ -910,13 +990,14 @@ export class FixedLayout extends HTMLElement {
         else return this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
     getContents() {
-        return Array.from(this.#root.querySelectorAll('iframe'), frame => ({
+        return Array.from(this.#root.querySelectorAll('iframe')).filter(frame => frame.sectionIndex != null).map(frame => ({
             doc: frame.contentDocument,
             index: frame.sectionIndex,
             overlayer: frame.overlayer,
         }))
     }
     destroy() {
+        this.removeEventListener('wheel', this.#onWheel)
         this.#observer.unobserve(this)
         this.#destroyScroller()
     }

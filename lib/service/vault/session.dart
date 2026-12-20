@@ -1,22 +1,30 @@
+import 'package:anx_reader/service/library_files.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../../config/shared_preference_provider.dart';
 import '../../dao/database.dart';
 import '../../models/book.dart';
 import '../../utils/get_path/get_base_path.dart';
+import '../backup/legacy_webdav.dart';
+import '../backup/local_backup.dart';
+import '../backup/schedule.dart';
 import 'account.dart';
 import 'book_object.dart';
 import 'cloud_store.dart';
 import 'device_store.dart';
+import 'diagnostics.dart';
 import 'key.dart';
 import 'library.dart';
 import 'transport.dart';
 import 'vault.dart';
 
 export 'account.dart';
+export '../backup/schedule.dart';
 
 typedef SyncRunner = Future<Result> Function(
   VaultAccount account,
@@ -39,10 +47,12 @@ Future<Result> _sync(
   PasswordCipher cipher,
   PasswordCipher? previous,
   bool requireExisting,
+  Duration readingInterval,
 ) async {
   final store = openVaultStore(account, token);
   try {
     final root = await getAnxDocumentDir();
+    SyncDiagnostics.record(SyncStage.snapshot);
     final snapshot = await captureLibrary(
       await DBHelper().database,
       getFileDir(path: root.path),
@@ -52,6 +62,7 @@ Future<Result> _sync(
       snapshot: snapshot,
       previousLocal: previous?.call,
       requireExisting: requireExisting,
+      readingInterval: readingInterval,
     );
   } finally {
     store.close();
@@ -131,10 +142,58 @@ class _Access {
 /// Single owner of the device's active vault. All network and storage
 /// operations are serialized. Only transient failures schedule bounded retries.
 class VaultSession extends ChangeNotifier {
-  VaultSession(this._store, {this.runner = _sync});
-  static final device = VaultSession(SystemDeviceStore());
+  VaultSession(
+    this._store, {
+    SyncRunner? runner,
+    this.preferences,
+    LocalHistory? history,
+    this.clock = DateTime.now,
+  }) : localHistory =
+           history ??
+           LocalHistory(
+             () async => LocalBackup(
+               await DBHelper().database,
+               await getAnxDocumentDir(),
+             ),
+             const SystemDeviceStore.localHistory(),
+           ) {
+    this.runner =
+        runner ??
+        (account, credential, cipher, previous, existing) => _sync(
+          account,
+          credential,
+          cipher,
+          previous,
+          existing,
+          Duration(minutes: cloudSchedule.timing.readingMinutes),
+        );
+  }
+  static final device = VaultSession(
+    const SystemDeviceStore(),
+    preferences: () => Prefs().prefs,
+  );
   final DeviceStore _store;
-  final SyncRunner runner;
+  late final SyncRunner runner;
+  final TimingPreferences? preferences;
+  final DateTime Function() clock;
+  final LocalHistory localHistory;
+  late final localSchedule = BackupSchedule(
+    'backup.local.v1',
+    BackupTiming.local,
+    _pump,
+    preferences: preferences,
+    clock: clock,
+  );
+  late final cloudSchedule = BackupSchedule(
+    'backup.cloud.v1',
+    BackupTiming.cloud,
+    _pump,
+    preferences: preferences,
+    clock: clock,
+  );
+  bool _started = false;
+  String? _lastCloudDigest;
+  String backupMessage = '';
   _Access? _access;
   Timer? _timer;
   int _retries = 0;
@@ -142,14 +201,36 @@ class VaultSession extends ChangeNotifier {
   HttpStore? _transfer;
   bool _cancelled = false;
   bool _deferredSync = false;
+  bool managingBackup = false;
   Future<void>? _loading;
   bool _closed = false;
-  bool busy = false, remember = true, paused = false, auto = true;
+  bool busy = false, remember = true, paused = false;
+  bool get auto => cloudSchedule.timing.enabled;
   bool _stored = false;
   String message = '';
   static const reenter = '自动同步已暂停。书库密码可能已更换或数据校验失败，请在同步设置中重新输入加密密码。';
   VaultAccount? get account => _access?.account;
   bool get unlocked => _access != null && !paused;
+  // A saved app password can only be used for its authenticated endpoint.
+  // The original library reader has no upload or account configuration API.
+  Future<LegacyWebDav> openOriginalSource() async {
+    await initialize();
+    final access = _access;
+    check(
+      unlocked && access?.account.backend == VaultBackend.webdav,
+      '请先解锁当前 WebDAV 连接，或临时填写原版地址',
+    );
+    final endpoint = access!.account;
+    final credential = await access.token();
+    check(unlocked && _access == access, '连接已更改，请重新读取');
+    return LegacyWebDav(
+      endpoint.address,
+      endpoint.user,
+      credential,
+      authorized: () => !_closed && unlocked && _access == access,
+    );
+  }
+
   bool get canClear => _access != null || _stored;
   VoidCallback? onSynced;
   ValueChanged<String>? onPaused;
@@ -157,13 +238,17 @@ class VaultSession extends ChangeNotifier {
   Future<void> initialize() => _loading ??= _restore();
   Future<void> _restore() async {
     busy = true;
+    localSchedule.restore();
+    cloudSchedule.restore();
     try {
       final record = await _store.read();
       if (record == null) return;
       final data = jsonDecode(record) as Json;
       if (data['remember'] == false) {
         remember = false;
-        auto = data['auto'] == true;
+        cloudSchedule.timing = cloudSchedule.timing.copyWith(
+          enabled: data['auto'] == true,
+        );
         return;
       }
       final access = await _Access.decode(record);
@@ -174,7 +259,9 @@ class VaultSession extends ChangeNotifier {
       _access = access;
       _stored = true;
       paused = data['paused'] == true;
-      auto = data['auto'] == true;
+      cloudSchedule.timing = cloudSchedule.timing.copyWith(
+        enabled: data['auto'] == true,
+      );
       if (paused) {
         message = data['pauseReason'] as String? ?? reenter;
         onPaused?.call(message);
@@ -190,11 +277,71 @@ class VaultSession extends ChangeNotifier {
 
   void _finish() {
     busy = false;
-    if (_deferredSync) {
-      _deferredSync = false;
-      schedule();
+    if (_closed) return;
+    _activate();
+    notifyListeners();
+    if (_deferredSync || localSchedule.ready || cloudSchedule.ready) {
+      scheduleMicrotask(_pump);
     }
-    if (!_closed) notifyListeners();
+  }
+
+  void _activate() {
+    localSchedule.activate(_started && !_closed);
+    cloudSchedule.activate(_started && !_closed && unlocked);
+  }
+
+  Future<void> startAutomation() async {
+    await initialize();
+    if (_started || _closed) return;
+    _started = true;
+    _activate();
+    event(BackupTrigger.startup);
+  }
+
+  void event(BackupTrigger trigger) {
+    if (!_started || _closed) return;
+    if (trigger == BackupTrigger.foreground && managingBackup) return;
+    localSchedule.trigger(trigger);
+    cloudSchedule.trigger(trigger);
+  }
+
+  void _pump() {
+    if (_closed || busy) return;
+    if (localSchedule.ready) {
+      unawaited(backupNow());
+    } else if (_deferredSync ||
+        (cloudSchedule.ready && _timer?.isActive != true)) {
+      if (!_deferredSync) _retries = 0;
+      _deferredSync = false;
+      unawaited(synchronize(automatic: true));
+    }
+  }
+
+  Future<void> backupNow() async {
+    await initialize();
+    if (busy || _closed) return;
+    localSchedule.begin();
+    busy = managingBackup = true;
+    _syncDone = Completer<void>();
+    backupMessage = '正在备份到本机…';
+    notifyListeners();
+    var success = false;
+    try {
+      final result = await localHistory.capture(localSchedule.timing.keep);
+      success = true;
+      backupMessage = result.created ? '已保存新的本地版本' : '没有需要备份的新内容';
+      if (result.skipped > 0) backupMessage += '。跳过 ${result.skipped} 本未下载的书';
+    } on VaultFailure catch (e) {
+      backupMessage = e.reason;
+    } catch (_) {
+      backupMessage = '本地备份失败，请检查可用空间和设备安全存储。';
+    } finally {
+      localSchedule.finish(success);
+      _syncDone?.complete();
+      _syncDone = null;
+      managingBackup = false;
+      _finish();
+    }
   }
 
   Future<void> _persist() async {
@@ -254,18 +401,42 @@ class VaultSession extends ChangeNotifier {
     }
   }
 
-  Future<void> setAuto(bool value) async {
+  Future<void> setAuto(bool value) => configureTiming(
+    local: false,
+    timing: cloudSchedule.timing.copyWith(enabled: value),
+  );
+
+  Future<void> configureTiming({
+    required bool local,
+    required BackupTiming timing,
+  }) async {
     await initialize();
     if (busy || _closed) return;
+    final task = local ? localSchedule : cloudSchedule;
+    final previous = task.timing;
     busy = true;
-    auto = value;
-    _timer?.cancel();
-    if (remember) {
-      await _persist();
-    } else {
-      await _saveOptOut();
+    try {
+      await task.configure(timing);
+      if (!local && previous.enabled != timing.enabled) {
+        _timer?.cancel();
+        _deferredSync = false;
+        if (remember) {
+          await _persist();
+        } else {
+          await _saveOptOut();
+        }
+      }
+      _activate();
+      if (local && !previous.enabled && timing.enabled) task.request();
+    } catch (_) {
+      if (local) {
+        backupMessage = '无法保存本机备份设置，请重试。';
+      } else {
+        message = '无法保存自动同步设置，请重试。';
+      }
+    } finally {
+      _finish();
     }
-    _finish();
   }
 
   Future<void> lock() async {
@@ -288,27 +459,84 @@ class VaultSession extends ChangeNotifier {
     }
   }
 
-  void schedule() {
-    if (_closed || paused || !auto || !unlocked) return;
-    _timer?.cancel();
-    if (busy) {
-      _deferredSync = true;
-      return;
+  void schedule({bool localOnly = false}) {
+    if (_closed || !_started) return;
+    localSchedule.changed();
+    if (!localOnly) cloudSchedule.changed();
+  }
+
+  // The system file picker may resume the app while a restore is pending.
+  // Suppress that automatic sync without changing the user's preferences.
+  Future<T> withBackup<T>(Future<T> Function() operation) async {
+    await initialize();
+    check(!busy && !_closed, '请等待当前任务完成');
+    busy = managingBackup = true;
+    notifyListeners();
+    try {
+      return await operation();
+    } finally {
+      managingBackup = false;
+      _finish();
     }
-    _retries = 0;
-    _timer = Timer(const Duration(seconds: 3), () {
-      if (busy) {
-        _deferredSync = true;
-      } else {
-        unawaited(synchronize(automatic: true));
-      }
-    });
   }
 
   void cancelBookTransfer() {
     _cancelled = true;
     _transfer?.close();
   }
+
+  Future<T> _versions<T>(Future<T> Function(Vault, Directory) run) =>
+      withBackup(() async {
+        check(unlocked, '请先解锁云端书库');
+        final access = _access!;
+        try {
+          final root = await getAnxDocumentDir();
+          final store = _transfer = openVaultStore(
+            access.account,
+            await access.token(),
+          );
+          return await run(
+            Vault(store, _journal(root, access.account), access.cipher.call),
+            root,
+          );
+        } on VaultFailure catch (e) {
+          if (e is VaultUnlockFailure ||
+              e is VaultHistoryFailure ||
+              e is StorageAuthorizationFailure) {
+            paused = true;
+            message = e is VaultUnlockFailure ? reenter : e.reason;
+            await _persist();
+            onPaused?.call(message);
+          }
+          rethrow;
+        } finally {
+          _transfer?.close();
+          _transfer = null;
+        }
+      });
+
+  Future<CloudHistory> versions() => _versions((vault, _) => vault.history());
+
+  Future<void> setRetention(BackupRetention policy) =>
+      _versions((vault, _) async {
+        await vault.run(retention: policy, requireExisting: true);
+      });
+
+  Future<int> recoverVersion(String id, ConfirmRecovery confirm) =>
+      _versions((vault, root) async {
+        final snapshot = await captureLibrary(
+          await DBHelper().database,
+          getFileDir(path: root.path),
+          covers: getCoverDir(path: root.path),
+        );
+        final count = await vault.recover(id, snapshot, confirm);
+        if (count > 0) {
+          LibraryFiles.instance.invalidate();
+          onSynced?.call();
+          schedule();
+        }
+        return count;
+      });
 
   Future<void> transferBook(
     Book book,
@@ -361,6 +589,7 @@ class VaultSession extends ChangeNotifier {
             progress?.call(done, total);
           },
         );
+        schedule(localOnly: true);
       } else {
         await vault.removeLocalBook(
           books,
@@ -384,6 +613,7 @@ class VaultSession extends ChangeNotifier {
     } finally {
       _transfer?.close();
       _transfer = null;
+      LibraryFiles.instance.invalidate(book.fileFullPath);
       _finish();
     }
   }
@@ -419,11 +649,15 @@ class VaultSession extends ChangeNotifier {
     if (target == null) return false;
     final same = old != null && old.account == target;
     if (password == null && (!unlocked || !same)) return false;
+    cloudSchedule.begin();
+    _deferredSync = false;
     busy = true;
     _syncDone = Completer<void>();
     message = '正在验证并同步…';
+    SyncDiagnostics.record(SyncStage.start);
     notifyListeners();
     PasswordCipher? candidate;
+    var completed = false;
     try {
       final token = appToken ?? (same ? await old.token() : '');
       check(token.isNotEmpty, '请填写云存储访问凭据');
@@ -458,7 +692,12 @@ class VaultSession extends ChangeNotifier {
         message += ' 有 ${result.missingCovers} 张封面暂未同步，下次同步会重试。';
       }
       if (replacing || appToken != null) await _persist();
+      if (result.digest != _lastCloudDigest) {
+        _lastCloudDigest = result.digest;
+        schedule(localOnly: true);
+      }
       onSynced?.call();
+      completed = true;
       return true;
     } on VaultUnlockFailure catch (e) {
       if (same && candidate == null) {
@@ -470,7 +709,14 @@ class VaultSession extends ChangeNotifier {
       } else {
         message = e.reason;
       }
+      SyncDiagnostics.record(SyncStage.unlockFailed);
     } on VaultFailure catch (e) {
+      SyncDiagnostics.record(switch (e) {
+        VaultRetry() => SyncStage.retry,
+        VaultHistoryFailure() => SyncStage.historyFailed,
+        StorageAuthorizationFailure() => SyncStage.auth,
+        _ => SyncStage.checkFailed,
+      });
       message = e.reason;
       // A rejected replacement credential says nothing about the one that
       // is still active. Only pause for failures of the saved credential.
@@ -484,7 +730,20 @@ class VaultSession extends ChangeNotifier {
         _retry();
       }
     } catch (e) {
-      message = '同步未完成，请检查网络和 ${target.backend.label} 设置后重试。';
+      SyncDiagnostics.record(switch (e) {
+        HandshakeException() => SyncStage.tls,
+        TimeoutException() => SyncStage.timeout,
+        SocketException() => SyncStage.connection,
+        FileSystemException() => SyncStage.localFiles,
+        _ => SyncStage.transport,
+      });
+      message = switch (e) {
+        HandshakeException() => 'HTTPS 证书校验或 TLS 握手失败，请检查服务地址和系统时间。',
+        TimeoutException() => '云端请求超时，请稍后重试。',
+        SocketException() => '无法连接云端，请检查网络和服务地址。',
+        FileSystemException() => '读写本机书库失败，请检查文件权限及可用空间。',
+        _ => '同步未完成，请检查网络和 ${target.backend.label} 设置后重试。',
+      };
       if (automatic &&
           (e is SocketException ||
               e is TimeoutException ||
@@ -492,6 +751,8 @@ class VaultSession extends ChangeNotifier {
         _retry();
       }
     } finally {
+      SyncDiagnostics.record(completed ? SyncStage.complete : SyncStage.failed);
+      cloudSchedule.finish(completed);
       candidate?.dispose();
       _syncDone?.complete();
       _syncDone = null;
@@ -503,6 +764,8 @@ class VaultSession extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    localSchedule.dispose();
+    cloudSchedule.dispose();
     cancelBookTransfer();
     _timer?.cancel();
     _access?.cipher.dispose();

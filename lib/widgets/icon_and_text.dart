@@ -6,7 +6,7 @@ class IconAndText extends StatelessWidget {
   final String text;
   final VoidCallback? onTap;
   final double? fontSize;
-  final bool compact;
+  final bool compact, secondary;
 
   const IconAndText({
     super.key,
@@ -15,68 +15,57 @@ class IconAndText extends StatelessWidget {
     this.onTap,
     this.fontSize,
     this.compact = false,
+    this.secondary = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final double width = compact ? 42 : 48;
-    final double height = compact ? 50 : 60;
-
-    if (!Prefs().showActionLabels) {
-      if (onTap == null) {
-        return SizedBox(
-          width: width,
-          height: height,
-          child: Center(child: icon),
-        );
-      }
-
-      return IconButton(
-        onPressed: onTap,
-        padding: const EdgeInsets.all(8),
-        constraints: const BoxConstraints(),
-        style: const ButtonStyle(
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        icon: icon,
-        tooltip: text,
-      );
-    }
-
-    Widget content = SizedBox(
-      width: width,
-      height: height,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          icon,
-          SizedBox(height: compact ? 2 : 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Container(
-              constraints: BoxConstraints(maxWidth: compact ? 72 : 96),
-              child: Text(
+    final labels = Prefs().showActionLabels;
+    final content = ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight: 48,
+        minWidth: 48,
+        maxWidth: compact ? 68 : 84,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            icon,
+            if (labels) ...[
+              const SizedBox(height: 3),
+              Text(
                 text,
-                style: TextStyle(fontSize: fontSize),
+                style: TextStyle(fontSize: fontSize ?? 12),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
               ),
-            ),
-          ),
-        ],
+            ],
+          ],
+        ),
       ),
     );
-
-    if (onTap == null) {
-      return content;
-    }
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return Tooltip(
+      message: text,
+      excludeFromSemantics: true,
+      child: Semantics(
+        label: text,
+        button: onTap != null,
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: content,
+        excludeSemantics: true,
+        child: onTap == null
+            ? content
+            : Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: onTap,
+                  borderRadius: BorderRadius.circular(8),
+                  child: content,
+                ),
+              ),
       ),
     );
   }

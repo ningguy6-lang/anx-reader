@@ -1,4 +1,5 @@
 import 'package:anx_reader/dao/tag.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/models/tag.dart';
 import 'package:anx_reader/utils/color/rgb.dart';
 import 'package:flutter/material.dart';
@@ -57,6 +58,7 @@ class TagList extends _$TagList {
   }
 
   Future<void> _refresh() async {
+    VaultSession.device.schedule(localOnly: true);
     state = const AsyncValue.loading();
     state = AsyncValue.data(await build());
   }
@@ -107,6 +109,7 @@ class BookTagEditor extends _$BookTagEditor {
   }
 
   Future<void> _refresh() async {
+    VaultSession.device.schedule(localOnly: true);
     state = const AsyncValue.loading();
     state = AsyncValue.data(await build(bookId));
   }

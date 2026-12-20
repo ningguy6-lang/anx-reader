@@ -6,6 +6,8 @@ Anx Reader Vault 基于 [Anx Reader](https://github.com/Anxcye/anx-reader) 开�
 
 **当前源码版本为 1.15.0+6358**，开发分支为 `develop`。本仓库尚未发布安装包。[查看版本记录](assets/CHANGELOG.md) · [公开发布页](https://github.com/ningguy6-lang/anx-reader/releases) · [MIT 许可](LICENSE)
 
+> **Mac 测试版升级提醒**　新版直接进入书架，不迁移旧钥匙串。升级前请保存好服务凭据和原书库密码。需要保留的旧自动备份，请先在原版本恢复并单独导出。升级后按需重新配置服务。[了解本机密钥与备份的变化](docs/vault-storage.md#mac-版升级)
+
 ## 第一次使用
 
 1. 在书架点「+」导入书籍。用「文件夹」建立多层目录，文件夹会显示书籍封面缩略图。
@@ -17,12 +19,18 @@ Anx Reader Vault 基于 [Anx Reader](https://github.com/Anxcye/anx-reader) 开�
 | 想做什么 | 从哪里开始 |
 | --- | --- |
 | [加密同步](docs/vault-storage.md) | 选择 WebDAV、Amazon S3、兼容 S3 的服务、Cloudflare R2、Backblaze B2 或 Azure Blob。用「仅删除本地文件」释放空间。 |
+| [本地备份](docs/vault-storage.md#本地导出和导入) | 在「同步 → 本地备份」导出普通 ZIP 或加密备份。导入时可合并，或二次确认后覆盖本机书库。 |
+| [从原版迁移](docs/vault-storage.md#导入原版-anx-reader-云端数据) | 在「同步」读取原版 WebDAV 书架，选择书籍、笔记和进度合并到本机。原网盘内容保持不变。 |
+| [自动备份](docs/vault-storage.md#备份时间) | 分别设置云端同步和本地备份的时间。可在翻页后立即执行、延迟几分钟，或在打开和关闭书籍时检查。 |
+| [找回误删内容](docs/vault-storage.md#云端版本历史) | 在「云端版本历史」按时间或次数保留版本，预览后勾选要补回的书和笔记。 |
 | 调整阅读体验 | 导入字体，分别应用于全局阅读、单本阅读或应用界面。阅读竖排古籍时可在翻页方式中选「横向滚动」。 |
 | 整理书架 | 移动书籍、管理标签，在书籍详情中更换本地封面或用 AI 生成封面。 |
 | [翻译与提问](docs/ai-and-voice.md) | 选中文字后翻译或点「问这段」。开启「边读边译」后可调预译页数、前文和书内用例。 |
 | [核对引文](docs/reading-evidence.md) | 从回答跳回同一版本的原文。生成章节、PDF 单页或全书报告，查看覆盖记录，导出 Markdown 和 JSON。 |
 | [连续听书](docs/ai-and-voice.md) | 在「朗读」中开关「自动播放下一章」。可选系统 TTS、阿里云、微软 Azure、OpenAI、豆包 2.0、MiniMax 和 ElevenLabs。 |
 | 语音输入 | 在「语音输入与助手」选择豆包或 DeepSeek。豆包提供录完转文字、实时转写和已有音频识别。 |
+| [聊天与生图](docs/ai-and-voice.md) | 按模型设置思考强度和默认工具权限。联网搜索单独开启。可在 AI 设置中指定默认生图模型，生成封面前调整尺寸、画质和格式。 |
+| 管理阅读时长 | 在统计页核对书籍和日期范围后删除记录。误删后可在 7 天内从「最近删除」撤销。 |
 | 分析阅读习惯 | 在「统计 → AI 分析」编辑提示词，决定是否附上书名和进度，预览发送内容。 |
 | PDF 转 EPUB | 在「更多设置」配置 Marker 或 Datalab。长按或右键 PDF，选择「更多 → 转换为 EPUB」，重排版单独入库。 |
 
@@ -46,7 +54,7 @@ flutter run
 | Android | `./release_build.sh android -d` | [专机配置与签名](docs/android-device.md)。脚本包含代码生成。去掉 `-d` 只构建 ARM64 APK。 |
 | macOS | `./release_build.sh macos -d` | [本机签名和安装](docs/local-builds.md)。首次先生成代码，覆盖前退出应用。 |
 
-[构建与验证记录](docs/local-builds.md) · [参与开发](CONTRIBUTING.md#让安读更好) · [故障排除](docs/troubleshooting.md#简体中文) · [反馈问题](https://github.com/ningguy6-lang/anx-reader/issues)
+[阅读体验与自动化验收](docs/ergonomics-implementation.md) · [构建与验证记录](docs/local-builds.md) · [参与开发](CONTRIBUTING.md#让安读更好) · [故障排除](docs/troubleshooting.md#简体中文) · [反馈问题](https://github.com/ningguy6-lang/anx-reader/issues)
 
 <details>
 <summary>早期界面截图</summary>

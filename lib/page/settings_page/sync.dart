@@ -1,11 +1,15 @@
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/service/vault/cloud_store.dart';
-import 'package:anx_reader/service/vault/key.dart';
+import 'package:anx_reader/service/sync/webdav_connection.dart';
+import 'package:anx_reader/widgets/settings/vault_password.dart';
+import 'package:anx_reader/widgets/settings/local_backup.dart';
+import 'package:anx_reader/page/settings_page/cloud_history.dart';
+import 'package:anx_reader/page/settings_page/legacy_import.dart';
+import 'package:anx_reader/page/settings_page/backup_schedule.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/service/vault/transport.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 class SyncSetting extends StatefulWidget {
   const SyncSetting({super.key, this.session});
@@ -39,13 +43,13 @@ class _SyncSettingState extends State<SyncSetting> {
       password = TextEditingController(),
       secret = TextEditingController(),
       confirmation = TextEditingController();
-  bool visible = false, confirmVisible = false;
+  int passwordGeneration = 0;
   bool changing = false, pathStyle = true;
   VaultBackend selected = VaultBackend.webdav;
   bool get configuring => changing || session.account == null;
   VaultBackend get backend => configuring ? selected : session.account!.backend;
   String message = '';
-  String? secretEditError, confirmationEditError;
+
   @override
   void dispose() {
     session.removeListener(_status);
@@ -70,8 +74,7 @@ class _SyncSettingState extends State<SyncSetting> {
     sessionToken.clear();
     secret.clear();
     confirmation.clear();
-    secretEditError = confirmationEditError = null;
-    visible = confirmVisible = false;
+    passwordGeneration++;
   }
 
   void _select(VaultBackend value, {bool? change}) {
@@ -102,7 +105,10 @@ class _SyncSettingState extends State<SyncSetting> {
       if (backend == VaultBackend.webdav) {
         target =
             existing ??
-            VaultAccount.webdav(address: url.text.trim(), user: user.text);
+            VaultAccount.webdav(
+              address: normalizeDavAddress(url.text),
+              user: user.text.trim(),
+            );
         check(
           target.address.isNotEmpty &&
               target.user.trim().isNotEmpty &&
@@ -224,7 +230,7 @@ class _SyncSettingState extends State<SyncSetting> {
         ),
         const SizedBox(height: 16),
         if (backend == VaultBackend.webdav) ...[
-          field(url, 'WebDAV 地址', hint: 'https://…'),
+          field(url, 'WebDAV 地址', hint: '例如 $nutstoreRoot'),
           field(user, '用户名'),
         ] else ...[
           if (custom)
@@ -279,76 +285,15 @@ class _SyncSettingState extends State<SyncSetting> {
     ];
   }
 
-  Widget _passwordField({required bool confirm}) {
-    final show = confirm ? confirmVisible : visible;
-    final label = confirm ? '确认加密密码' : '加密密码';
-    return TextFormField(
-      controller: confirm ? confirmation : secret,
-      enabled: !busy,
-      obscureText: !show,
-      autocorrect: false,
-      enableSuggestions: false,
-      enableIMEPersonalizedLearning: false,
-      smartDashesType: SmartDashesType.disabled,
-      smartQuotesType: SmartQuotesType.disabled,
-      textInputAction: confirm ? TextInputAction.done : TextInputAction.next,
-      keyboardType: TextInputType.visiblePassword,
-      inputFormatters: [
-        TextInputFormatter.withFunction((oldValue, newValue) {
-          final error = passwordEditError(newValue.text);
-          if (error != (confirm ? confirmationEditError : secretEditError)) {
-            setState(() {
-              message = '';
-              if (confirm) {
-                confirmationEditError = error;
-              } else {
-                secretEditError = error;
-              }
-            });
-          }
-          return error == null ? newValue : oldValue;
-        }),
-      ],
-      forceErrorText: confirm ? confirmationEditError : secretEditError,
-      maxLength: maxPasswordLength,
-      maxLengthEnforcement: MaxLengthEnforcement.none,
-      autovalidateMode: AutovalidateMode.onUserInteraction,
-      validator: (input) {
-        final value = input ?? '';
-        if (!confirm) return passwordError(value);
-        if (value.isEmpty) return '请再次输入加密密码';
-        if (value != secret.text) {
-          return '两次输入的加密密码不一致';
-        }
-        return null;
-      },
-      onChanged: (_) {
-        if (message.isNotEmpty) setState(() => message = '');
-      },
-      decoration: InputDecoration(
-        labelText: label,
-        helperText: confirm ? null : '12 到 128 位，仅限英文字母、数字和英文半角符号，不含空格',
-        helperMaxLines: 2,
-        errorMaxLines: 2,
-        border: const OutlineInputBorder(),
-        suffixIcon: IconButton(
-          tooltip: show ? '隐藏$label' : '显示$label',
-          onPressed: busy
-              ? null
-              : () => setState(() {
-                  if (confirm) {
-                    confirmVisible = !confirmVisible;
-                  } else {
-                    visible = !visible;
-                  }
-                }),
-          icon: Icon(
-            show ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _passwordField({required bool confirm}) => VaultPasswordField(
+    key: ValueKey((passwordGeneration, confirm)),
+    controller: confirm ? confirmation : secret,
+    match: confirm ? secret : null,
+    enabled: !busy,
+    onEdit: () {
+      if (message.isNotEmpty) setState(() => message = '');
+    },
+  );
 
   @override
   Widget build(BuildContext context) => SingleChildScrollView(
@@ -356,6 +301,28 @@ class _SyncSettingState extends State<SyncSetting> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        LocalBackupPanel(session),
+        BackupTimingTile(session, local: true),
+        SettingFocus.mark(
+          context,
+          originalImportTitle,
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.cloud_download_outlined),
+            title: const Text(originalImportTitle),
+            subtitle: const Text('从原版 WebDAV 选择书籍和笔记，合并到本机'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: busy
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => LegacyImportPage(session),
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 20),
         Text('加密同步', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 8),
         const Text('先同步书架、封面、笔记、阅读进度和时长，打开书籍时再下载原书。所有设备使用相同的加密密码。'),
@@ -449,13 +416,12 @@ class _SyncSettingState extends State<SyncSetting> {
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               title: const Text('自动同步'),
-              subtitle: Text(
-                session.paused ? '已暂停，请重新验证凭据。' : '启动、回到前台和结束阅读时同步。',
-              ),
+              subtitle: session.paused ? const Text('已暂停，请重新验证凭据。') : null,
               value: session.auto,
               onChanged: busy ? null : session.setAuto,
             ),
           ),
+          BackupTimingTile(session, local: false),
         ],
         const SizedBox(height: 20),
         SettingFocus.mark(
@@ -465,14 +431,14 @@ class _SyncSettingState extends State<SyncSetting> {
             onPressed: busy ? null : _run,
             child: Text(
               busy
-                  ? '正在同步…'
+                  ? (session.managingBackup ? '备份操作中…' : '正在同步…')
                   : changing
                   ? '验证并切换存储'
                   : '立即同步',
             ),
           ),
         ),
-        if (busy) const LinearProgressIndicator(),
+        if (busy && !session.managingBackup) const LinearProgressIndicator(),
         if (message.isNotEmpty || session.message.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -488,6 +454,28 @@ class _SyncSettingState extends State<SyncSetting> {
               label: const Text('锁定并清除本机保存的密钥'),
             ),
           ),
+        SettingFocus.mark(
+          context,
+          '云端版本历史',
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.history_rounded),
+            title: const Text('云端版本历史'),
+            subtitle: Text(
+              session.unlocked
+                  ? '按时间或次数保留，找回误删的书和笔记'
+                  : '连接并解锁云端书库后，可设置保留规则、找回误删内容。',
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: busy || !session.unlocked || changing
+                ? null
+                : () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CloudHistoryPage(session),
+                    ),
+                  ),
+          ),
+        ),
         SettingFocus.mark(
           context,
           '删除本地文件前询问是否核验云端副本',

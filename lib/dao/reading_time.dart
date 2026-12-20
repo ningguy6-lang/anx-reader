@@ -1,10 +1,11 @@
+import 'reading_time_edits.dart';
+import '../enums/chart_mode.dart';
+
 import 'package:anx_reader/dao/base_dao.dart';
 import 'package:anx_reader/dao/book.dart';
-import 'package:anx_reader/enums/sync_direction.dart';
-import 'package:anx_reader/enums/sync_trigger.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/reading_time.dart';
-import 'package:anx_reader/providers/sync.dart';
+import 'package:anx_reader/service/vault/session.dart';
 
 class ReadingTimeDao extends BaseDao {
   ReadingTimeDao();
@@ -38,16 +39,14 @@ class ReadingTimeDao extends BaseDao {
           whereArgs: [existing.first['id']],
         );
       } else {
-        await txn.insert(
-          table,
-          {
-            'book_id': readingTime.bookId,
-            'date': resolvedDay,
-            'reading_time': readingTime.readingTime,
-          },
-        );
+        await txn.insert(table, {
+          'book_id': readingTime.bookId,
+          'date': resolvedDay,
+          'reading_time': readingTime.readingTime,
+        });
       }
     });
+    VaultSession.device.schedule();
   }
 
   Future<void> insertReadingSession({
@@ -209,9 +208,11 @@ class ReadingTimeDao extends BaseDao {
     };
 
     return List<int>.generate(12, (index) {
-      final monthKey = DateTime(dateTime.year, index + 1, 1)
-          .toIso8601String()
-          .substring(0, 7);
+      final monthKey = DateTime(
+        dateTime.year,
+        index + 1,
+        1,
+      ).toIso8601String().substring(0, 7);
       return totals[monthKey] ?? 0;
     });
   }
@@ -266,8 +267,9 @@ class ReadingTimeDao extends BaseDao {
   }
 
   Future<List<Map<int, int>>> selectThisWeekBooks() async {
-    final monday =
-        DateTime.now().subtract(Duration(days: DateTime.now().weekday - 1));
+    final monday = DateTime.now().subtract(
+      Duration(days: DateTime.now().weekday - 1),
+    );
     final rows = await rawQueryList(
       '''
       SELECT book_id, SUM(reading_time) AS total_sum 
@@ -293,66 +295,26 @@ class ReadingTimeDao extends BaseDao {
     return total ?? 0;
   }
 
-  Future<List<Map<Book, int>>> selectBookReadingTimeOfDay(DateTime date) async {
-    final rows = await _aggregateByBook(
-      where: 'DATE(date) = DATE(?)',
-      whereArgs: [date.toIso8601String().substring(0, 10)],
-    );
-    return _attachBooks(rows);
-  }
+  Future<List<Map<Book, int>>> forPeriod(TimePeriod range) async =>
+      _attachBooks(
+        await _aggregateByBook(where: range.condition, whereArgs: range.args),
+      );
 
-  Future<List<Map<Book, int>>> selectBookReadingTimeOfWeek(
-      DateTime date) async {
-    final start = date.subtract(Duration(days: date.weekday - 1));
-    final end = start.add(const Duration(days: 6));
-    final rows = await _aggregateByBook(
-      where: 'DATE(date) BETWEEN DATE(?) AND DATE(?)',
-      whereArgs: [
-        start.toIso8601String().substring(0, 10),
-        end.toIso8601String().substring(0, 10),
-      ],
-    );
-    return _attachBooks(rows);
-  }
-
-  Future<List<Map<Book, int>>> selectBookReadingTimeOfMonth(
-      DateTime date) async {
-    final start = DateTime(date.year, date.month, 1);
-    final end = DateTime(date.year, date.month + 1, 0);
-    final rows = await _aggregateByBook(
-      where: 'DATE(date) BETWEEN DATE(?) AND DATE(?)',
-      whereArgs: [
-        start.toIso8601String().substring(0, 10),
-        end.toIso8601String().substring(0, 10),
-      ],
-    );
-    return _attachBooks(rows);
-  }
-
-  Future<List<Map<Book, int>>> selectBookReadingTimeOfYear(
-      DateTime date) async {
-    final start = DateTime(date.year, 1, 1);
-    final end = DateTime(date.year, 12, 31);
-    final rows = await _aggregateByBook(
-      where: 'DATE(date) BETWEEN DATE(?) AND DATE(?)',
-      whereArgs: [
-        start.toIso8601String().substring(0, 10),
-        end.toIso8601String().substring(0, 10),
-      ],
-    );
-    return _attachBooks(rows);
-  }
-
+  Future<List<Map<Book, int>>> selectBookReadingTimeOfDay(DateTime date) =>
+      forPeriod(TimePeriod.forView(date, ChartMode.week, true));
+  Future<List<Map<Book, int>>> selectBookReadingTimeOfWeek(DateTime date) =>
+      forPeriod(TimePeriod.forView(date, ChartMode.week, false));
+  Future<List<Map<Book, int>>> selectBookReadingTimeOfMonth(DateTime date) =>
+      forPeriod(TimePeriod.forView(date, ChartMode.month, false));
+  Future<List<Map<Book, int>>> selectBookReadingTimeOfYear(DateTime date) =>
+      forPeriod(TimePeriod.forView(date, ChartMode.year, false));
   Future<Map<DateTime, int>> selectAllReadingTimeGroupByDay() async {
-    final rows = await rawQueryList(
-      '''
+    final rows = await rawQueryList('''
       SELECT DATE(date) AS day, SUM(reading_time) AS total_time 
       FROM $table 
       GROUP BY day 
       ORDER BY day ASC
-      ''',
-      mapper: (row) => row,
-    );
+      ''', mapper: (row) => row);
 
     final result = <DateTime, int>{};
     for (final row in rows) {
@@ -368,28 +330,12 @@ class ReadingTimeDao extends BaseDao {
   }
 
   Future<Map<String, dynamic>?> selectLatestReadingRecord() async {
-    return await rawQuerySingle(
-      '''
+    return await rawQuerySingle('''
       SELECT book_id, date, reading_time 
       FROM $table 
       ORDER BY datetime(date) DESC, id DESC 
       LIMIT 1
-      ''',
-      mapper: (row) => row,
-    );
-  }
-
-  Future<void> deleteReadingTimeByBookId(List<int> bookIds) async {
-    if (bookIds.isEmpty) return;
-
-    final placeholders = List.filled(bookIds.length, '?').join(',');
-    await delete(
-      table,
-      where: 'book_id IN ($placeholders)',
-      whereArgs: bookIds,
-    );
-
-    Sync().syncData(SyncDirection.both, null, trigger: SyncTrigger.auto);
+      ''', mapper: (row) => row);
   }
 
   Future<List<Map<String, dynamic>>> _aggregateByBook({
@@ -397,20 +343,18 @@ class ReadingTimeDao extends BaseDao {
     List<Object?>? whereArgs,
   }) async {
     final db = await database;
-    return db.rawQuery(
-      '''
+    return db.rawQuery('''
       SELECT book_id, SUM(reading_time) AS total_time 
       FROM $table 
       ${where != null ? 'WHERE $where' : ''} 
       GROUP BY book_id 
       ORDER BY total_time DESC
-      ''',
-      whereArgs,
-    );
+      ''', whereArgs);
   }
 
   Future<List<Map<Book, int>>> _attachBooks(
-      List<Map<String, dynamic>> rows) async {
+    List<Map<String, dynamic>> rows,
+  ) async {
     final ids = rows
         .map((row) => row['book_id'] as int?)
         .whereType<int>()
@@ -448,10 +392,7 @@ class ReadingTimeDao extends BaseDao {
       GROUP BY day
       ORDER BY day ASC
       ''',
-      arguments: [
-        bookId,
-        startDate.toIso8601String().substring(0, 10),
-      ],
+      arguments: [bookId, startDate.toIso8601String().substring(0, 10)],
       mapper: (row) => {
         'day': row['day'] as String,
         'total_time': row['total_time'] as int? ?? 0,
@@ -460,7 +401,8 @@ class ReadingTimeDao extends BaseDao {
   }
 
   Future<Map<DateTime, int>> selectDailyReadingTimeSince(
-      DateTime startDate) async {
+    DateTime startDate,
+  ) async {
     final rows = await rawQueryList(
       '''
       SELECT DATE(date) as day, SUM(reading_time) as total_time

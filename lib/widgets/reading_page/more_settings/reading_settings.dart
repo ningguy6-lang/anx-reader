@@ -7,7 +7,7 @@ import 'package:anx_reader/enums/writing_mode.dart';
 import 'package:anx_reader/enums/code_highlight_theme.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/reading_info.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/page/settings_page/subpage/font_manager.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:flutter/material.dart';
@@ -21,8 +21,7 @@ class ReadingMoreSettings extends StatefulWidget {
 }
 
 class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
-  final isReading =
-      epubPlayerKey.currentState != null && epubPlayerKey.currentState!.mounted;
+  bool get isReading => ReaderScope.of(context)?.player != null;
 
   @override
   Widget build(BuildContext context) {
@@ -67,9 +66,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                           Prefs().readingRules = Prefs().readingRules.copyWith(
                             convertChineseMode: value.first,
                           );
-                          epubPlayerKey.currentState?.changeReadingRules(
-                            Prefs().readingRules,
-                          );
+                          ReaderScope.of(context)?.player
+                              ?.changeReadingRules(Prefs().readingRules);
                         });
                       },
                     ),
@@ -132,7 +130,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                           maxColumnCount: value.first,
                         );
                         Prefs().saveBookStyleToPrefs(newBookStyle);
-                        epubPlayerKey.currentState?.changeStyle(newBookStyle);
+                        ReaderScope.of(context)?.player
+                            ?.changeStyle(newBookStyle);
                       });
                     },
                   ),
@@ -182,7 +181,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                           columnThreshold: value,
                         );
                         Prefs().saveBookStyleToPrefs(newBookStyle);
-                        epubPlayerKey.currentState?.changeStyle(newBookStyle);
+                        ReaderScope.of(context)?.player
+                            ?.changeStyle(newBookStyle);
                       });
                     }
                   : null,
@@ -233,7 +233,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                         );
                         Prefs().saveBookStyleToPrefs(newBookStyle);
                         Prefs().writingMode = value.first;
-                        epubPlayerKey.currentState?.changeStyle(newBookStyle);
+                        ReaderScope.of(context)?.player
+                            ?.changeStyle(newBookStyle);
                       });
                     },
                   ),
@@ -246,7 +247,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
     }
 
     Widget translationMode() {
-      final player = epubPlayerKey.currentState;
+      final player = ReaderScope.of(context)?.player;
       final l = L10n.of(context);
       if (!isReading || player == null) {
         return ListTile(
@@ -284,7 +285,6 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
         children: [
           Text(label, style: Theme.of(context).textTheme.bodySmall),
           DropdownButton<ReadingInfoEnum>(
-            isDense: true,
             isExpanded: true,
             value: currentValue,
             onChanged: (value) {
@@ -314,7 +314,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
         builder: (context, setState) {
           void updateReadingInfo(ReadingInfoModel info) {
             Prefs().readingInfo = info;
-            epubPlayerKey.currentState?.changeReadingInfo();
+            ReaderScope.of(context)?.player?.changeReadingInfo();
           }
 
           Widget buildSettingSlider({
@@ -338,7 +338,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                     onChanged: (newValue) {
                       setState(() {
                         onChanged(newValue);
-                        epubPlayerKey.currentState?.changeReadingInfo();
+                        ReaderScope.of(context)?.player?.changeReadingInfo();
                       });
                     },
                   ),
@@ -350,12 +350,51 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           Widget buildSectionSettings({
             required String title,
             required ReadingInfoSectionModel section,
+            required ReadingInfoSectionModel defaults,
             required ValueChanged<ReadingInfoSectionModel> onChanged,
           }) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            return ExpansionTile(
+              key: PageStorageKey(title),
+              initiallyExpanded: SettingFocus.of(context) == title,
+              title: Text(title),
+              subtitle: Text(
+                '${section.fontSize.round()} px · ↕ ${section.verticalMargin.round()} px',
+              ),
+              tilePadding: EdgeInsets.zero,
               children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    vertical: section.verticalMargin.clamp(4.0, 24.0),
+                  ),
+                  child: Row(
+                    children: [
+                      for (final item in [
+                        section.left,
+                        section.center,
+                        section.right,
+                      ])
+                        Expanded(
+                          child: Text(
+                            item == ReadingInfoEnum.none
+                                ? '—'
+                                : item.getL10n(context),
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: section.fontSize),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton.icon(
+                    onPressed: () => setState(() => onChanged(defaults)),
+                    icon: const Icon(Icons.restore),
+                    label: Text(L10n.of(context).commonReset),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -451,6 +490,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                 buildSectionSettings(
                   title: L10n.of(context).readingPageHeaderSettings,
                   section: readingInfo.header,
+                  defaults: const ReadingInfoModel().header,
                   onChanged: (section) {
                     updateReadingInfo(readingInfo.copyWith(header: section));
                   },
@@ -463,6 +503,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                 buildSectionSettings(
                   title: L10n.of(context).readingPageFooterSettings,
                   section: readingInfo.footer,
+                  defaults: const ReadingInfoModel().footer,
                   onChanged: (section) {
                     updateReadingInfo(readingInfo.copyWith(footer: section));
                   },
@@ -477,7 +518,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
     Widget manageFonts() {
       return ListTile(
         contentPadding: EdgeInsets.zero,
-        title: const Text('字体管理'),
+        title: Text(L10n.of(context).manageReaderFonts),
         leading: const Icon(Icons.font_download_outlined),
         trailing: const Icon(Icons.arrow_forward_ios),
         onTap: () {
@@ -485,7 +526,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
             context,
             MaterialPageRoute(
               builder: (context) => FontManagerPage(
-                book: epubPlayerKey.currentState?.widget.book,
+                book: ReaderScope.of(context)?.player?.widget.book,
               ),
             ),
           );
@@ -564,7 +605,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                             Prefs().codeHighlightTheme =
                                 CodeHighlightThemeEnum.vsDark;
                           }
-                          epubPlayerKey.currentState?.changeStyle(null);
+                          ReaderScope.of(context)?.player?.changeStyle(null);
                         });
                       },
                     ),
@@ -593,7 +634,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                           if (selected) {
                             setState(() {
                               Prefs().codeHighlightTheme = theme;
-                              epubPlayerKey.currentState?.changeStyle(null);
+                              ReaderScope.of(context)?.player
+                                  ?.changeStyle(null);
                             });
                           }
                         },
@@ -620,7 +662,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                           if (selected) {
                             setState(() {
                               Prefs().codeHighlightTheme = theme;
-                              epubPlayerKey.currentState?.changeStyle(null);
+                              ReaderScope.of(context)?.player
+                                  ?.changeStyle(null);
                             });
                           }
                         },

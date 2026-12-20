@@ -4,11 +4,27 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
 import 'package:anx_reader/service/ai/web_answer.dart';
+import 'package:anx_reader/service/ai/model_reasoning.dart';
+import 'package:anx_reader/widgets/ai/thinking.dart';
+import 'package:anx_reader/widgets/ai/request_error.dart';
+import 'package:anx_reader/service/ai/ai_request_failure.dart';
 import 'package:anx_reader/widgets/markdown/styled_markdown.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:html/parser.dart' as html;
 import 'package:url_launcher/url_launcher.dart';
+
+String webSearchError(L10n l, SearchFailure error) {
+  final failure = error.failure;
+  if (failure == null) return l.aiWebFailed;
+  if (failure.problem == AiProblem.parameters) {
+    final reason = l.chinese
+        ? '服务拒绝了联网请求，请检查模型和接口是否支持联网搜索。'
+        : 'Search request rejected. Check whether the model and endpoint support web search.';
+    return [reason, if (failure.details.isNotEmpty) failure.details].join('\n');
+  }
+  return '${l.aiWebSearch} · ${aiRequestError(l, failure)}';
+}
 
 /// Consent is confined to this conversation, provider, endpoint and model.
 typedef SearchChoice = ({
@@ -36,18 +52,22 @@ class WebSearchButton extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
     this.switchModel,
+    this.useModelEffort = false,
   });
   final AiProvider provider;
   final SearchChoice? choice;
   final ValueChanged<SearchChoice?> onChanged;
   final ValueChanged<String>? switchModel;
-  final bool enabled;
+  final bool enabled, useModelEffort;
 
   @override
   Widget build(BuildContext context) {
-    final api = SearchApi.identify(provider.url, provider.protocol);
+    final custom = isCustomAiProfile(provider.id);
+    final api = custom
+        ? SearchApi.forProvider(provider)
+        : SearchApi.identify(provider.url, provider.protocol);
     if (api == null) return const SizedBox.shrink();
-    final model = api.supports(provider.model.trim())
+    final model = custom || api.supports(provider.model.trim())
         ? provider.model.trim()
         : api.suggestion;
     if (model == null) return const SizedBox.shrink();
@@ -56,78 +76,187 @@ class WebSearchButton extends StatelessWidget {
     final mode = provider.searchMode(choice);
     final l = L10n.of(context);
     final on = mode != SearchMode.off;
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(end: 8),
-      child: FilterChip(
-        key: const ValueKey('web-search'),
-        selected: on,
-        showCheckmark: false,
-        avatar: Icon(on ? Icons.travel_explore : Icons.public, size: 17),
-        label: Text(mode == SearchMode.deep ? l.aiWebDeep : l.aiWebSearch),
-        onSelected: !enabled
-            ? null
-            : (_) async {
-                final result = await showDialog<SearchMode>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    scrollable: true,
-                    title: Text(l.aiWebSearch),
-                    content: SizedBox(
-                      width: 370,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${provider.title} · ${provider.model}',
-                            style: Theme.of(ctx).textTheme.titleSmall,
-                          ),
-                          if (change)
-                            Text(
-                              '${l.aiWebSwitch} → $model',
-                              style: TextStyle(
-                                color: Theme.of(ctx).colorScheme.primary,
-                              ),
-                            ),
-                          const SizedBox(height: 12),
-                          Text(l.aiWebConsent),
-                        ],
+    final target = change ? provider.chooseModel(model) : provider;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return ChatControl(
+      key: const ValueKey('web-search'),
+      icon: on ? Icons.travel_explore_rounded : Icons.public_rounded,
+      label: mode == SearchMode.deep
+          ? l.aiWebDeep
+          : on && l.chinese
+          ? '联网已开启'
+          : l.aiWebSearch,
+      selected: on,
+      onPressed: !enabled
+          ? null
+          : () async {
+              final result = await showDialog<SearchMode>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  scrollable: true,
+                  insetPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 24,
+                  ),
+                  title: Row(
+                    children: [
+                      CircleAvatar(
+                        backgroundColor: colors.primaryContainer,
+                        foregroundColor: colors.onPrimaryContainer,
+                        child: const Icon(Icons.travel_explore_rounded),
                       ),
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: Text(l.commonCancel),
-                      ),
-                      if (on)
-                        TextButton(
-                          key: const ValueKey('web-off'),
-                          onPressed: () => Navigator.pop(ctx, SearchMode.off),
-                          child: Text(l.aiWebOff),
-                        ),
-                      if (api.canThink(model))
-                        FilledButton.tonal(
-                          key: const ValueKey('web-deep'),
-                          onPressed: () => Navigator.pop(ctx, SearchMode.deep),
-                          child: Text(l.aiWebDeep),
-                        ),
-                      FilledButton(
-                        key: const ValueKey('web-standard'),
-                        onPressed: () =>
-                            Navigator.pop(ctx, SearchMode.standard),
-                        child: Text(l.aiWebSearch),
-                      ),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(l.aiWebSearch)),
                     ],
                   ),
-                );
-                if (!context.mounted || result == null) return;
-                if (change && result != SearchMode.off) switchModel!(model);
-                onChanged(
-                  result == SearchMode.off
-                      ? null
-                      : provider.copyWith(model: model).searchChoice(result),
-                );
-              },
+                  content: SizedBox(
+                    width: 390,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerHighest.withValues(
+                              alpha: 0.6,
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${provider.title} · ${Uri.parse(provider.url.trim()).authority}',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                change ? '${l.aiWebSwitch} → $model' : model,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  color: colors.primary,
+                                ),
+                              ),
+                              if (useModelEffort && target.levels.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    '${l.thinkingTitle} · ${l.effortName(target.effort)}',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        if (custom)
+                          _SearchNote(
+                            Icons.dns_outlined,
+                            l.chinese
+                                ? '使用当前接口和模型'
+                                : 'Use the current gateway and model',
+                            l.chinese ? '由服务端决定是否支持。失败时显示错误，不自动换模型或重试。' : 'Support depends on the service. Errors are shown without switching models or retrying.',
+                          ),
+                        if (l.chinese) ...[
+                          const _SearchNote(
+                            Icons.chat_bubble_outline_rounded,
+                            '仅限这次对话',
+                            '模型可根据本次输入生成查询，发给搜索服务。切换服务或模型后需要重新开启。',
+                          ),
+                          const _SearchNote(
+                            Icons.shield_outlined,
+                            '不调用本地工具',
+                            '不会自动读取书库、笔记或过往消息。输入框里的选文会随问题发送。',
+                          ),
+                          const _SearchNote(
+                            Icons.toll_outlined,
+                            '用量提示',
+                            '搜索和模型思考可能额外计费。',
+                          ),
+                        ] else
+                          Text(l.aiWebConsent),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(l.commonCancel),
+                    ),
+                    if (on)
+                      FilledButton.tonal(
+                        key: const ValueKey('web-off'),
+                        onPressed: () => Navigator.pop(ctx, SearchMode.off),
+                        child: Text(l.aiWebOff),
+                      ),
+                    if (!useModelEffort && api.canThink(model))
+                      FilledButton.tonal(
+                        key: const ValueKey('web-deep'),
+                        onPressed: () => Navigator.pop(ctx, SearchMode.deep),
+                        child: Text(l.aiWebDeep),
+                      ),
+                    if (!on || !useModelEffort)
+                      FilledButton(
+                        key: const ValueKey('web-standard'),
+                        onPressed: () => Navigator.pop(
+                          ctx,
+                          useModelEffort
+                              ? SearchMode.configured
+                              : SearchMode.standard,
+                        ),
+                        child: Text(
+                          l.chinese
+                              ? (change ? '切换并开启' : '开启联网')
+                              : l.aiWebSearch,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+              if (!context.mounted || result == null) return;
+              if (change && result != SearchMode.off) switchModel!(model);
+              onChanged(
+                result == SearchMode.off ? null : target.searchChoice(result),
+              );
+            },
+    );
+  }
+}
+
+class _SearchNote extends StatelessWidget {
+  const _SearchNote(this.icon, this.title, this.text);
+  final IconData icon;
+  final String title, text;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: theme.colorScheme.primary, size: 19),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: theme.textTheme.titleSmall),
+                const SizedBox(height: 3),
+                Text(
+                  text,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    height: 1.45,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

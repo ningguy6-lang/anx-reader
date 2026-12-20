@@ -256,29 +256,40 @@ void main() {
     await db.execute(createReadingTimeSQL);
     final dir = await Directory('${tmp.path}/file').create();
     final file = await File('${dir.path}/local.epub').writeAsString('original');
-    await db.insert('tb_books',{'file_path':'file/local.epub','title':'book','is_deleted':0,'last_read_position':'original-position'});
-    await db.insert('tb_notes',{'book_id':1,'reader_note':'private','cfi':'p1','create_time':'t'});
-    Future<Result> sync() async => device('A').run(snapshot:await captureLibrary(db,dir));
+    await db.insert('tb_books', {
+      'file_path': 'file/local.epub',
+      'title': 'book',
+      'is_deleted': 0,
+      'last_read_position': 'original-position',
+    });
+    await db.insert('tb_notes', {
+      'book_id': 1,
+      'reader_note': 'private',
+      'cfi': 'p1',
+      'create_time': 't',
+    });
+    Future<Result> sync() async =>
+        device('A').run(snapshot: await captureLibrary(db, dir));
     await sync();
     await file.writeAsString('new edition');
     final next = await sync();
-    expect((await sync()).digest,next.digest);
-    final rows = await db.query('tb_books',orderBy:'id');
-    expect(rows,hasLength(2));
-    expect(rows.first['last_read_position'],'original-position');
-    expect(rows.last['last_read_position'],'');
-    expect((await db.query('tb_notes')).single['book_id'],rows.first['id']);
+    expect((await sync()).digest, next.digest);
+    final rows = await db.query('tb_books', orderBy: 'id');
+    expect(rows, hasLength(2));
+    expect(rows.first['last_read_position'], 'original-position');
+    expect(rows.last['last_read_position'], '');
+    expect((await db.query('tb_notes')).single['book_id'], rows.first['id']);
     final old = rows.first['file_path'] as String;
-    await device('A').downloadBook(dir,old);
-    expect(await bookFile(dir,old).readAsString(),'original');
-    expect(await file.readAsString(),'new edition');
-    expect(remote.bookWrites,2);
+    await device('A').downloadBook(dir, old);
+    expect(await bookFile(dir, old).readAsString(), 'original');
+    expect(await file.readAsString(), 'new edition');
+    expect(remote.bookWrites, 2);
   });
 
   test('evidence survives encrypted transfer, cold restore and the wrong edition is kept separate', () async {
     sqfliteFfiInit();
     Future<Database> setup(String name) async {
-      final db=await databaseFactoryFfi.openDatabase('${tmp.path}/$name.db');
+      final db = await databaseFactoryFfi.openDatabase('${tmp.path}/$name.db');
       addTearDown(db.close);
       await db.execute(createBookSQL);
       await db.execute(createNoteSQL);
@@ -286,28 +297,61 @@ void main() {
       await db.execute(createReadingTimeSQL);
       return db;
     }
-    final a=await setup('alpha'),b=await setup('beta');
-    final dirA=await Directory('${tmp.path}/files-alpha').create();
-    final dirB=await Directory('${tmp.path}/files-beta').create();
+
+    final a = await setup('alpha'), b = await setup('beta');
+    final dirA = await Directory('${tmp.path}/files-alpha').create();
+    final dirB = await Directory('${tmp.path}/files-beta').create();
     await File('${dirA.path}/sample.epub').writeAsString('original');
-    await a.insert('tb_books',{'title':'Same title','file_path':'file/sample.epub','is_deleted':0});
-    final hash=sha256.convert(utf8.encode('original')).toString();
-    final quote=SourceRange(hash,0,'excerpt','cfi1',0,7,total:7);
-    final report=EvidenceReport(version:hash,scope:'book',order:[0,1],recipient:'model',
-        created:42,ledger:const [Coverage(0,0,7,7,null),Coverage(1,0,0,null,'noTextLayer',page:2)],
-        items:[Evidence(EvidenceKind.evidence,'private-evidence-sentinel',quote)]);
-    await EvidenceStore.save(a,report);
-    final first=await device('a').run(snapshot:await captureLibrary(a,dirA));
-    expect(remote.files.values.any((blob)=>latin1.decode(blob.bytes).contains('private-evidence-sentinel')),false);
-    final second=await device('b').run(snapshot:await captureLibrary(b,dirB));
-    expect(first.digest,second.digest);
-    expect(await dirB.list().toList(),isEmpty);
-    final received=(await EvidenceStore.list(b,hash)).single;
-    expect(received.complete,false);
-    expect(received.markdown,report.markdown);
-    expect(await EvidenceStore.list(b,sha256.convert(utf8.encode('other')).toString()),isEmpty);
-    expect((await device('b').run(snapshot:await captureLibrary(b,dirB))).digest,first.digest);
-    expect(remote.bookWrites,1);
+    await a.insert('tb_books', {
+      'title': 'Same title',
+      'file_path': 'file/sample.epub',
+      'is_deleted': 0,
+    });
+    final hash = sha256.convert(utf8.encode('original')).toString();
+    final quote = SourceRange(hash, 0, 'excerpt', 'cfi1', 0, 7, total: 7);
+    final report = EvidenceReport(
+      version: hash,
+      scope: 'book',
+      order: [0, 1],
+      recipient: 'model',
+      created: 42,
+      ledger: const [
+        Coverage(0, 0, 7, 7, null),
+        Coverage(1, 0, 0, null, 'noTextLayer', page: 2),
+      ],
+      items: [
+        Evidence(EvidenceKind.evidence, 'private-evidence-sentinel', quote),
+      ],
+    );
+    await EvidenceStore.save(a, report);
+    final first = await device('a')
+        .run(snapshot: await captureLibrary(a, dirA));
+    expect(
+      remote.files.values.any(
+        (blob) =>
+            latin1.decode(blob.bytes).contains('private-evidence-sentinel'),
+      ),
+      false,
+    );
+    final second = await device('b')
+        .run(snapshot: await captureLibrary(b, dirB));
+    expect(first.digest, second.digest);
+    expect(await dirB.list().toList(), isEmpty);
+    final received = (await EvidenceStore.list(b, hash)).single;
+    expect(received.complete, false);
+    expect(received.markdown, report.markdown);
+    expect(
+      await EvidenceStore.list(
+        b,
+        sha256.convert(utf8.encode('other')).toString(),
+      ),
+      isEmpty,
+    );
+    expect(
+      (await device('b').run(snapshot: await captureLibrary(b, dirB))).digest,
+      first.digest,
+    );
+    expect(remote.bookWrites, 1);
   });
 
   test('direct sync merges real books, notes, progress and reports in both directions', () async {
@@ -376,13 +420,24 @@ void main() {
     expect(await local.exists(), false);
     expect((await syncB()).count, 4);
     expect(remote.offsets, [0]);
-    final supplied = await File('${tmp.path}/different-name.epub').writeAsString('book data');
-    expect(await fillCloudBook(b, filesB, supplied), isTrue);
-    expect(await local.readAsString(),'book data');
-    expect((await syncB()).digest,first.digest);
-    expect((await b.query('tb_books',where:'is_deleted=0')).single['id'],book['id']);
-    expect(remote.bookWrites,1);
-    await device('b').removeLocalBook(filesB,path,verifyRemote:false);
+    final supplied = await File('${tmp.path}/different-name.epub')
+        .writeAsString('book data');
+    var restored = 0;
+    for (final _ in [0, 1]) {
+      expect(
+        await fillCloudBook(b, filesB, supplied, onRestored: (_) => restored++),
+        isTrue,
+      );
+    }
+    expect(restored, 1);
+    expect(await local.readAsString(), 'book data');
+    expect((await syncB()).digest, first.digest);
+    expect(
+      (await b.query('tb_books', where: 'is_deleted=0')).single['id'],
+      book['id'],
+    );
+    expect(remote.bookWrites, 1);
+    await device('b').removeLocalBook(filesB, path, verifyRemote: false);
     final block = remote.files.remove(blockName)!;
     await expectLater(
       device('b').downloadBook(filesB, path),

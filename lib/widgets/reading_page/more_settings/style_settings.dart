@@ -4,7 +4,7 @@ import 'package:anx_reader/enums/text_alignment.dart';
 import 'package:anx_reader/enums/writing_mode.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book_style.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/custom_css_editor.dart';
 import 'package:flutter/material.dart';
@@ -77,7 +77,7 @@ class _StyleSettingsState extends State<StyleSettings> {
         onChanged: (bool value) {
           setState(() {
             Prefs().useBookStyles = value;
-            epubPlayerKey.currentState?.changeStyle(Prefs().bookStyle);
+            ReaderScope.of(context)?.player?.changeStyle(Prefs().bookStyle);
           });
         },
       );
@@ -92,7 +92,7 @@ class _StyleSettingsState extends State<StyleSettings> {
         onChanged: (double value) {
           setState(() {
             bookStyle.indent = value;
-            epubPlayerKey.currentState?.changeStyle(bookStyle);
+            ReaderScope.of(context)?.player?.changeStyle(bookStyle);
             Prefs().saveBookStyleToPrefs(bookStyle);
           });
         },
@@ -118,7 +118,7 @@ class _StyleSettingsState extends State<StyleSettings> {
         onChanged: (double value) {
           setState(() {
             bookStyle.sideMargin = value;
-            epubPlayerKey.currentState?.changeStyle(bookStyle);
+            ReaderScope.of(context)?.player?.changeStyle(bookStyle);
             Prefs().saveBookStyleToPrefs(bookStyle);
           });
         },
@@ -139,7 +139,7 @@ class _StyleSettingsState extends State<StyleSettings> {
         onChanged: (double value) {
           setState(() {
             bookStyle.letterSpacing = value;
-            epubPlayerKey.currentState?.changeStyle(bookStyle);
+            ReaderScope.of(context)?.player?.changeStyle(bookStyle);
             Prefs().saveBookStyleToPrefs(bookStyle);
           });
         },
@@ -170,14 +170,14 @@ class _StyleSettingsState extends State<StyleSettings> {
               onChanged: (double value) {
                 setState(() {
                   bookStyle.topMargin = value;
-                  epubPlayerKey.currentState?.changeStyle(bookStyle);
+                  ReaderScope.of(context)?.player?.changeStyle(bookStyle);
                   Prefs().saveBookStyleToPrefs(bookStyle);
                 });
               },
               min: 0,
               max: 200,
               divisions: 10,
-              label: (bookStyle.topMargin / 20).toStringAsFixed(0),
+              label: '${bookStyle.topMargin.round()} px',
             ),
           ),
           Prefs().writingMode == WritingModeEnum.verticalRl
@@ -196,14 +196,14 @@ class _StyleSettingsState extends State<StyleSettings> {
               onChanged: (double value) {
                 setState(() {
                   bookStyle.bottomMargin = value;
-                  epubPlayerKey.currentState?.changeStyle(bookStyle);
+                  ReaderScope.of(context)?.player?.changeStyle(bookStyle);
                   Prefs().saveBookStyleToPrefs(bookStyle);
                 });
               },
               min: 0,
               max: 200,
               divisions: 10,
-              label: (bookStyle.bottomMargin / 20).toStringAsFixed(0),
+              label: '${bookStyle.bottomMargin.round()} px',
             ),
           ),
         ],
@@ -219,7 +219,7 @@ class _StyleSettingsState extends State<StyleSettings> {
         onChanged: (double value) {
           setState(() {
             bookStyle.fontWeight = value;
-            epubPlayerKey.currentState?.changeStyle(bookStyle);
+            ReaderScope.of(context)?.player?.changeStyle(bookStyle);
             Prefs().saveBookStyleToPrefs(bookStyle);
           });
         },
@@ -240,7 +240,7 @@ class _StyleSettingsState extends State<StyleSettings> {
         onChanged: (double value) {
           setState(() {
             bookStyle.headingFontSize = value;
-            epubPlayerKey.currentState?.changeStyle(bookStyle);
+            ReaderScope.of(context)?.player?.changeStyle(bookStyle);
             Prefs().saveBookStyleToPrefs(bookStyle);
           });
         },
@@ -309,7 +309,8 @@ class _StyleSettingsState extends State<StyleSettings> {
                 if (value != null) {
                   setState(() {
                     Prefs().textAlignment = value;
-                    epubPlayerKey.currentState?.changeStyle(Prefs().bookStyle);
+                    ReaderScope.of(context)?.player
+                        ?.changeStyle(Prefs().bookStyle);
                   });
                 }
               },

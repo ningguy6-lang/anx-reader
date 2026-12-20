@@ -1,3 +1,6 @@
+import 'package:flutter/gestures.dart';
+import 'package:anx_reader/service/library_files.dart';
+
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -7,7 +10,6 @@ import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/tag.dart';
 import 'package:anx_reader/page/home_page/bookshelf_page.dart';
 import 'package:anx_reader/providers/book_list.dart';
-import 'package:anx_reader/providers/sync.dart';
 import 'package:anx_reader/providers/tags.dart';
 import 'package:anx_reader/providers/tb_groups.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart' as paths;
@@ -68,10 +70,12 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          libraryFilesProvider.overrideWithValue(
+            LibraryFiles(exists: (_) async => false),
+          ),
           shelfFoldersProvider.overrideWithValue(dao),
           bookListProvider.overrideWith(() => _Books(db)),
           tagListProvider.overrideWith(_Tags.new),
-          syncProvider.overrideWithValue(Sync().build()),
         ],
         child: MaterialApp(
           locale: const Locale('zh'),
@@ -117,7 +121,14 @@ void main() {
       );
       expect(frame.color!.a, inExclusiveRange(0, 1));
       final image =
-          boxes.singleWhere((box) => box.image != null).image!.image
+          tester
+                  .widget<Image>(
+                    find.descendant(
+                      of: thumbnail,
+                      matching: find.byType(Image),
+                    ),
+                  )
+                  .image
               as ResizeImage;
       expect(
         (image.imageProvider as FileImage).file.path,
@@ -275,6 +286,28 @@ void main() {
     },
   );
 
+  testWidgets(
+    'secondary click opens anchored book and folder actions, Esc cancels',
+    (tester) async {
+      final id = await dao.create(0, '分类');
+      await show(tester, width: 640);
+      for (final target in ['book-1', 'folder-$id']) {
+        final position = tester.getCenter(key(target));
+        final gesture = await tester.startGesture(
+          position,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(find.text('移动到'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.text('移动到'), findsNothing);
+      }
+    },
+  );
   testWidgets('move one cloud-only book from its long press menu', (
     tester,
   ) async {

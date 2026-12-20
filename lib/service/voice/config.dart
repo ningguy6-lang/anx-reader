@@ -71,10 +71,8 @@ class VoiceConfig {
     DeviceStore store, {
     bool edit = false,
   }) async {
-    if (!edit) {
-      final presence = await SystemDeviceStore.settingsPresence(store);
-      if (presence == true) return _overviews[store];
-      if (presence == false) return const VoiceConfig().overview;
+    if (!edit && SystemDeviceStore.deferSettingsRead(store)) {
+      return _overviews[store];
     }
     return (await load(store)).overview;
   }
@@ -82,7 +80,7 @@ class VoiceConfig {
   static Future<VoiceConfig> load([DeviceStore store = device]) async {
     final raw = await store.read();
     if (raw == null) {
-      _overviews[store] = null;
+      _overviews[store] = const VoiceConfig().overview;
       return const VoiceConfig();
     }
     final data = jsonDecode(raw) as Map<String, dynamic>;
@@ -115,7 +113,7 @@ class VoiceConfig {
   Future<void> save([DeviceStore store = device]) async {
     if (keys.isEmpty) {
       await store.delete();
-      _overviews[store] = null;
+      _overviews[store] = const VoiceConfig().overview;
       return;
     }
     if (!keys.values.every(validKey)) throw const FormatException();

@@ -2,6 +2,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_detail_page.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
+import 'package:anx_reader/service/ai/ai_services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -39,6 +40,22 @@ class AiProviderListPage extends ConsumerWidget {
                 spacing: 12,
                 runSpacing: 10,
                 children: [
+                  if (!providers.any((p) => p.id == zhipuPreset.id))
+                    FilledButton.tonalIcon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => AiProviderDetailPage(
+                            providerId: null,
+                            preset: zhipuPreset.copyWith(
+                              title: l10n.aiZhipuProvider,
+                            ),
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.add),
+                      label: Text(l10n.aiZhipuProvider),
+                    ),
                   for (final protocol in [AiProtocol.openai, AiProtocol.claude])
                     FilledButton.tonalIcon(
                       onPressed: () => _addProvider(context, protocol),
@@ -64,7 +81,9 @@ class AiProviderListPage extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isCustomAiProfile(provider.id)
+                  provider.id == zhipuPreset.id
+                      ? provider.model
+                      : isCustomAiProfile(provider.id)
                       ? '${provider.protocol == AiProtocol.claude ? 'Claude' : 'OpenAI'} · ${provider.model}'
                       : provider.url.split('?').first,
                   style: Theme.of(context).textTheme.bodySmall,

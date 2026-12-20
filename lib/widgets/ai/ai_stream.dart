@@ -1,3 +1,5 @@
+import 'package:anx_reader/enums/ai_prompts.dart';
+import 'package:anx_reader/widgets/ai/request_error.dart';
 import 'package:anx_reader/service/ai/langchain_runner.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -73,7 +75,9 @@ class AiStreamState extends ConsumerState<AiStream> {
       stream: stream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Text(snapshot.error.toString());
+          return SingleChildScrollView(
+            child: Text(aiRequestError(L10n.of(context), snapshot.error!)),
+          );
         }
 
         if (!snapshot.hasData) {
@@ -98,6 +102,14 @@ class AiStreamState extends ConsumerState<AiStream> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (widget.prompt.identifier == AiPrompts.test && isCompleted)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    l10n.connectionSuccessful,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
               if (reasoningWidgets.isNotEmpty)
                 _buildThinkingPanel(reasoningWidgets),
               if (reasoningWidgets.isNotEmpty && answerWidgets.isNotEmpty)

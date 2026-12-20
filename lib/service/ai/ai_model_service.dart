@@ -4,11 +4,13 @@ import 'package:anx_reader/models/ai_provider.dart';
 import 'package:http/http.dart' as http;
 
 import 'ai_endpoint.dart';
+import 'ai_request_failure.dart';
 
 /// Discovery is optional. No chat prompt or local data is sent.
 Future<List<String>> fetchAiModels({
   required String url,
   required String apiKey,
+  String? providerId,
   AiProtocol protocol = AiProtocol.openai,
   bool exact = false,
   Duration timeout = const Duration(seconds: 10),
@@ -32,15 +34,20 @@ Future<List<String>> fetchAiModels({
       });
     final response = await client.send(request).timeout(timeout);
     if (response.statusCode != 200) {
-      await response.stream.listen(null).cancel();
-      throw _DiscoveryError('HTTP ${response.statusCode}，可手动填写模型名');
+      throw await AiRequestFailure.fromResponse(
+        response,
+        providerId: providerId,
+        discovery: true,
+      );
     }
     var size = 0;
     final raw = await utf8.decoder
         .bind(
           response.stream.map((chunk) {
             size += chunk.length;
-            if (size > 4 * 1024 * 1024) throw const _DiscoveryError('模型列表过大');
+            if (size > 4 * 1024 * 1024) {
+              throw const AiRequestFailure(AiProblem.discovery);
+            }
             return chunk;
           }),
         )
@@ -54,19 +61,14 @@ Future<List<String>> fetchAiModels({
       if (id is String && id.trim().isNotEmpty) ids.add(id.trim());
     }
     return ids.toList()..sort();
-  } on _DiscoveryError {
-    rethrow;
-  } catch (_) {
-    // Network errors and provider responses can contain credentials.
-    throw const _DiscoveryError('请检查接口地址和密钥，或手动填写模型名');
+  } catch (e) {
+    final failure = AiRequestFailure.classify(e);
+    if (failure.problem == AiProblem.reply ||
+        failure.problem == AiProblem.unavailable) {
+      throw const AiRequestFailure(AiProblem.discovery);
+    }
+    throw failure;
   } finally {
     client.close();
   }
-}
-
-class _DiscoveryError implements Exception {
-  const _DiscoveryError(this.message);
-  final String message;
-  @override
-  String toString() => message;
 }

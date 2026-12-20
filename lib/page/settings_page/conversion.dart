@@ -130,12 +130,15 @@ class _ConversionSettingsState extends State<ConversionSettings> {
   @override
   Widget build(BuildContext context) {
     if (_busy) return const Center(child: CircularProgressIndicator());
+    if ((_needsAccess || _failed) && SystemDeviceStore.locked) {
+      return const Center(child: Text(SystemDeviceStore.lockedMessage));
+    }
     if (_failed || _needsAccess) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!_failed) const Text('本机已保存 PDF 转换配置'),
+            if (!_failed) const Text('查看或配置 PDF 转换服务时，macOS 可能会请求钥匙串授权。'),
             SettingFocus.mark(
               context,
               SettingFocus.of(context),

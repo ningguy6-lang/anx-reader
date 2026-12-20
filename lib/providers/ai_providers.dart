@@ -8,6 +8,8 @@ import 'package:uuid/uuid.dart';
 
 part 'ai_providers.g.dart';
 
+typedef ImageModelSelection = ({AiProvider account, String model});
+
 @Riverpod(keepAlive: true)
 class AiProviders extends _$AiProviders {
   @override
@@ -89,6 +91,32 @@ class AiProviders extends _$AiProviders {
     return ModelGateway.resolve(providers: state);
   }
 
+  ImageModelSelection? getDefaultImageModel() {
+    final value = Prefs().defaultImageModel;
+    if (value == null) return null;
+    final account = ModelGateway.resolve(
+      providers: state,
+      id: value.providerId,
+    );
+    return account == null ? null : (account: account, model: value.model);
+  }
+
+  Future<bool> setDefaultImageModel(ImageModelSelection? choice) async {
+    if (choice != null &&
+        (choice.model.trim().isEmpty ||
+            ModelGateway.resolve(providers: state, id: choice.account.id) !=
+                choice.account)) {
+      return false;
+    }
+    final saved = await Prefs().saveDefaultImageModel(
+      choice == null
+          ? null
+          : (providerId: choice.account.id, model: choice.model.trim()),
+    );
+    if (ref.mounted) ref.notifyListeners();
+    return saved;
+  }
+
   /// Get a provider by its id, returns null if not found
   AiProvider? getProviderById(String id) {
     try {
@@ -105,7 +133,7 @@ class AiProviders extends _$AiProviders {
   }
 
   /// Add a new custom provider
-  void addProvider(AiProvider provider) {
+  String addProvider(AiProvider provider) {
     final now = DateTime.now();
     final newProvider = provider.copyWith(
       id: const Uuid().v4(),
@@ -115,6 +143,7 @@ class AiProviders extends _$AiProviders {
 
     state = [...state, newProvider];
     Prefs().saveAiProviders(state);
+    return newProvider.id;
   }
 
   /// Update an existing provider
@@ -152,6 +181,14 @@ class AiProviders extends _$AiProviders {
       throw Exception('Cannot delete built-in provider');
     }
 
+    if (Prefs().defaultImageModel?.providerId == providerId &&
+        !await setDefaultImageModel(null)) {
+      throw StateError('无法清除默认生图模型');
+    }
+    if (Prefs().hasToolApprovals &&
+        !await Prefs().clearChatTools(providerId: providerId)) {
+      throw StateError('无法清除工具授权');
+    }
     if (isCustomAiProfile(providerId)) {
       await CustomAiKeys.device.remove(providerId);
     }

@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/enums/ai_reasoning_effort.dart';
+import 'package:anx_reader/service/ai/model_reasoning.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:langchain_core/chat_models.dart';
 import 'package:http/http.dart' as http;
 
 import 'langchain_ai_config.dart';
 import 'ai_endpoint.dart';
+import 'ai_request_failure.dart';
 import 'custom_ai_keys.dart';
 
 /// The timestamp is reserved synchronously. Every waiter must check the
@@ -90,7 +93,7 @@ class ModelGateway {
       model: p.model,
       apiKey: p.currentApiKey!,
       url: p.url,
-      reasoningEffort: p.reasoningEffort,
+      reasoningEffort: p.effort,
     );
   }
 
@@ -197,6 +200,13 @@ class ModelHttpClient extends http.BaseClient {
       throw StateError('模型接收方不一致');
     }
     request.followRedirects = false;
+    if (job.provider.effort != AiReasoningEffort.auto) {
+      if (request is! http.Request) throw StateError('无法为此请求设置思考强度');
+      final body =
+          jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, dynamic>;
+      job.provider.applyReasoning(body);
+      request.bodyBytes = utf8.encode(jsonEncode(body));
+    }
     await job._dispatch();
     if (_closed || !job.current) throw StateError('请求已取消');
     // SDKs append fixed paths. Pin custom proxies to the exact URL shown
@@ -210,9 +220,17 @@ class ModelHttpClient extends http.BaseClient {
         ..followRedirects = false
         ..headers.addAll(request.headers)
         ..bodyBytes = request.bodyBytes;
-      return _inner.send(pinned);
+      request = pinned;
     }
-    return _inner.send(request);
+    final response = await _inner.send(request);
+    if ((endpoint != null || job.provider.protocol == AiProtocol.gemini) &&
+        (response.statusCode < 200 || response.statusCode >= 300)) {
+      throw await AiRequestFailure.fromResponse(
+        response,
+        providerId: job.provider.id,
+      );
+    }
+    return response;
   }
 
   @override

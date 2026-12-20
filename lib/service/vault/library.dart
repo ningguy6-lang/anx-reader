@@ -1,3 +1,5 @@
+import '../../dao/reading_time_edits.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,7 +14,7 @@ import 'transport.dart';
 typedef Json = Map<String, dynamic>;
 typedef Library = Map<String, ({Json value, File? file})>;
 
-const _formats = {
+const bookFormats = {
   '.epub',
   '.pdf',
   '.txt',
@@ -31,7 +33,35 @@ const _noteFields = [
   'create_time',
   'reader_note',
 ];
-typedef _Rows = (List<Json>, List<Json>, List<Json>, List<Json>);
+typedef _Rows = (
+  List<Json>,
+  List<Json>,
+  List<Json>,
+  List<Json>,
+  String?,
+  List<TimeRow>,
+);
+
+// This local-only marker is committed with an offline replacement. Each
+// linked vault sees it once, even across restarts or account switches.
+Future<void> markLocalRestore(DatabaseExecutor tx) async {
+  await ReadingTrash.clear(tx);
+  await tx.execute(
+    'CREATE TABLE IF NOT EXISTS local_restore (id INTEGER PRIMARY KEY, generation TEXT NOT NULL)',
+  );
+  await tx.rawInsert('INSERT OR REPLACE INTO local_restore VALUES(1, ?)', [
+    token(),
+  ]);
+}
+
+Future<String?> _generation(DatabaseExecutor tx) async {
+  final table = await tx.rawQuery(
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_restore'",
+  );
+  if (table.isEmpty) return null;
+  return (await tx.query('local_restore', where: 'id=1')).single['generation']
+      as String;
+}
 
 Future<List<Json>> _reports(DatabaseExecutor tx) async {
   final table = await tx.rawQuery(
@@ -76,9 +106,15 @@ Future<_Rows> _rows(DatabaseExecutor tx) async => (
     columns: ['id', 'book_id', 'date', 'reading_time'],
   ),
   await _reports(tx),
+  await _generation(tx),
+  await ReadingTrash.pending(tx),
 );
 String _stamp(_Rows rows) => sha256
-    .convert(utf8.encode(jsonEncode([rows.$1, rows.$2, rows.$3, rows.$4])))
+    .convert(
+      utf8.encode(
+        jsonEncode([rows.$1, rows.$2, rows.$3, rows.$4, rows.$5, rows.$6]),
+      ),
+    )
     .toString();
 
 Future<Library> readLibrary(Database db, Directory books) async =>
@@ -103,7 +139,7 @@ File bookFile(Directory books, String path) {
     path == 'file/$name' &&
         p.basename(name) == name &&
         !name.contains('\\') &&
-        _formats.contains(p.extension(name).toLowerCase()),
+        bookFormats.contains(p.extension(name).toLowerCase()),
     '书库包含不支持的路径或格式',
   );
   return File(p.join(books.path, name));
@@ -124,6 +160,7 @@ Future<bool> fillCloudBook(
   Directory books,
   File source, {
   bool Function()? active,
+  void Function(String)? onRestored,
 }) async {
   final rows = await db.query(
     'tb_books',
@@ -144,7 +181,7 @@ Future<bool> fillCloudBook(
         (await sha256.bind(stage.openRead()).first).toString() == digest,
         '导入文件已变更',
       );
-      return await db.transaction((tx) async {
+      final restored = await db.transaction((tx) async {
         final current = await tx.query(
           'tb_books',
           columns: ['id'],
@@ -159,6 +196,7 @@ Future<bool> fillCloudBook(
         if (type == FileSystemEntityType.notFound) {
           if (active?.call() == false) throw StateError('导入已停止');
           await stage.rename(target.path);
+          return true;
         } else {
           checkStable(
             type == FileSystemEntityType.file &&
@@ -167,8 +205,10 @@ Future<bool> fillCloudBook(
             '本地已有不同版本，请先同步',
           );
         }
-        return true;
+        return false;
       });
+      if (restored) onRestored?.call(target.path);
+      return true;
     } finally {
       if (await stage.exists()) await stage.delete();
     }
@@ -177,10 +217,12 @@ Future<bool> fillCloudBook(
 }
 
 class LibrarySnapshot {
+  final removedTimes = <String, String>{};
   LibrarySnapshot._(this.db, this.books, this.covers, this._snapshot);
   final Database db;
   final Directory books, covers;
   final _Rows _snapshot;
+  String? get localRestore => _snapshot.$5;
   final _ids = <String, int>{};
   final paths = <String, dynamic>{};
   late Library library;
@@ -365,15 +407,22 @@ class LibrarySnapshot {
     for (final row in rows.$2) {
       if (deleted.contains(row['book_id'])) continue;
       final hash = ids[row['book_id']];
-      check(hash != null);
+      check(hash != null, '发现没有对应书籍的笔记，请检查本机书库');
       final key = 'note/$hash/${row['create_time']}/${row['cfi']}';
       _ids[key] = row['id'] as int;
       add(key, {for (final field in _noteFields) field: row[field]});
     }
+    removedTimes.clear();
+    for (final r in rows.$6) {
+      final hash = ids[r['book_id']];
+      if (hash != null && !deleted.contains(r['book_id'])) {
+        removedTimes["report/$hash/${r['date']}"] = r['fingerprint'] as String;
+      }
+    }
     for (final row in rows.$3) {
       if (deleted.contains(row['book_id'])) continue;
       final hash = ids[row['book_id']];
-      check(hash != null);
+      check(hash != null, '发现没有对应书籍的阅读时长，请检查本机书库');
       final key = 'report/$hash/${row['date']}';
       _ids[key] = row['id'] as int;
       add(key, {'date': row['date'], 'seconds': row['reading_time']});
@@ -397,8 +446,9 @@ class LibrarySnapshot {
   Future<void> apply(
     Map<String, Json> changes,
     Map<String, File> receivedCovers,
-    Future<void> Function() persistPaths,
-  ) async {
+    Future<void> Function() persistPaths, {
+    Map<String, File> receivedBooks = const {},
+  }) async {
     if (changes.isEmpty) return ensureCurrent();
     final created = <String, String>{};
     final now = DateTime.now().toIso8601String();
@@ -407,7 +457,7 @@ class LibrarySnapshot {
       if (!key.startsWith('book/') || _ids.containsKey(key)) continue;
       final value = entry.value['value'];
       final format = value['format'] as String;
-      check(_formats.contains(format.toLowerCase()), '不支持的原书格式');
+      check(bookFormats.contains(format.toLowerCase()), '不支持的原书格式');
       final name = _placeholder(key.substring(5), format);
       created[key] = name;
       paths['file/$name'] = {'hash': key.substring(5), 'size': value['size']};
@@ -417,6 +467,25 @@ class LibrarySnapshot {
     final installed = <String, File>{};
     final replaced = <String?>{};
     try {
+      if (receivedBooks.isNotEmpty) {
+        await books.create(recursive: true);
+        check(
+          await FileSystemEntity.type(books.path, followLinks: false) ==
+              FileSystemEntityType.directory,
+          '原书目录无效',
+        );
+        for (final entry in receivedBooks.entries) {
+          final name = created[entry.key];
+          check(name != null, '本机已有该书');
+          final target = bookFile(books, 'file/$name');
+          check(
+            await FileSystemEntity.type(target.path, followLinks: false) ==
+                FileSystemEntityType.notFound,
+            '原书已存在',
+          );
+          installed[entry.key] = await entry.value.rename(target.path);
+        }
+      }
       for (final entry in receivedCovers.entries) {
         final format = changes[entry.key]!['value']['format'] as String;
         final file = await newCoverFile(covers, format);
@@ -461,6 +530,16 @@ class LibrarySnapshot {
           if (parts.first == 'book') continue;
           final id = _ids['book/${parts[1]}'];
           check(id != null, '记录缺少对应的原书，已停止写入');
+          if (parts.first == 'report') {
+            if (entry.value['value'] == null) {
+              final row = _snapshot.$3.singleWhere(
+                (r) => r['id'] == _ids[key] && r['book_id'] == id,
+              );
+              await ReadingTrash.remove(tx, [row], local: false);
+              continue;
+            }
+            await ReadingTrash.replaced(tx, id, entry.value['value']['date']);
+          }
           final v = entry.value['value'] as Json;
           if (parts.first == 'evidence') {
             final report = EvidenceReport.fromJson(v);

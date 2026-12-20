@@ -1,4 +1,15 @@
+import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/utils/env_var.dart';
+
+/// Only a deliberate selection in the provider center creates this profile.
+/// Its credentials use the same device store as other user-added accounts.
+const zhipuPreset = AiProvider(
+  id: '${customAiPrefix}zhipu',
+  title: '智谱',
+  protocol: AiProtocol.openai,
+  url: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+  model: 'glm-4.7-flash',
+);
 
 class AiServiceOption {
   const AiServiceOption({

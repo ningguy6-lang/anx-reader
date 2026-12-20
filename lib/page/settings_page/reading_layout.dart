@@ -1,7 +1,7 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/theme.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/page/reading_page.dart' show epubPlayerKey;
+import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/widgets/reading_page/style_widget.dart';
 import 'package:anx_reader/widgets/reading_page/widgets/bgimg_selector.dart';
 import 'package:flutter/material.dart';
@@ -15,14 +15,11 @@ class ReadingLayoutPage extends StatefulWidget {
 }
 
 class _ReadingLayoutPageState extends State<ReadingLayoutPage> {
+  final epubPlayerKey = GlobalKey<EpubPlayerState>();
   var _themes = themeDao.selectThemes();
 
   Future<void> _open(Widget child) async {
     if (!mounted) return;
-    if (child is SizedBox) {
-      Navigator.of(context).pop();
-      return;
-    }
     await Navigator.push<void>(
       context,
       MaterialPageRoute(

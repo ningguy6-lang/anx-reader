@@ -35,11 +35,23 @@ dart run build_runner build
 
 目标为 `/Applications/Anx Reader Vault.app`。签名材料、凭据和本机环境文件均保留在仓库外。
 
+Mac 版先显示书架，再在后台尝试解锁独立的 `credentials.v3` 条目。每次启动只尝试一次，取消授权后仍可本地阅读。首次保存凭据时才创建条目。退出应用后会话结束，修改或删除凭据时只更新统一条目中的相应记录。
+
+本版不读取、迁移或删除旧钥匙串条目。升级后需重新配置先前保存到钥匙串的服务和同步账户。连接已有云端书库时请使用原来的加密密码。本机自动备份从新目录开始，旧的加密恢复点留在原处，新版不再列出。书架、原书、笔记和手动导出的备份不受影响。
+
 ## 自动化验证
 
 ```sh
 flutter test --no-pub
 node --test test/*.test.mjs
+```
+
+macOS 原生凭据测试使用模拟存储，可独立检查首次保存、拒绝授权、会话读取次数和分项清除。
+
+```sh
+mkdir -p build
+xcrun swiftc macos/Runner/CredentialSession.swift test/macos/CredentialSessionTests.swift -o build/credential-session-tests
+build/credential-session-tests
 ```
 
 需要一并验证打包后的阅读器和合成 EPUB 时，按顺序运行以下命令。

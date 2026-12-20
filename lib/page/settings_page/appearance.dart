@@ -91,7 +91,6 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
               initialValue: Prefs().eInkMode,
               onToggle: (bool value) {
                 setState(() {
-                  Prefs().saveThemeModeToPrefs('light');
                   Prefs().eInkMode = value;
                 });
               },
@@ -102,7 +101,7 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
           title: Text(L10n.of(context).settingsAppearanceDisplay),
           tiles: [
             SettingsTile.navigation(
-              title: const Text('字体管理'),
+              title: Text(L10n.of(context).manageReaderFonts),
               leading: const Icon(Icons.font_download_outlined),
               value: Text(
                 Prefs().appFont?.label ?? L10n.of(context).systemFont,

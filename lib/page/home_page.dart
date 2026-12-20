@@ -1,6 +1,5 @@
 import 'dart:ui';
 
-import 'package:anx_reader/dao/database.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/home_page/ai_page.dart';
 import 'package:anx_reader/service/initialization_check.dart';
@@ -17,6 +16,7 @@ import 'package:anx_reader/utils/load_default_font.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
 import 'package:anx_reader/service/vault/session.dart';
+import 'package:anx_reader/service/vault/device_store.dart';
 import 'package:anx_reader/providers/iap.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/utils/toast/common.dart';
@@ -65,9 +65,11 @@ class _HomePageState extends ConsumerState<HomePage> {
             TextButton(
               onPressed: () => {
                 launchUrl(
-                    Uri.parse(
-                        'https://developer.microsoft.com/en-us/microsoft-edge/webview2'),
-                    mode: LaunchMode.externalApplication)
+                  Uri.parse(
+                    'https://developer.microsoft.com/en-us/microsoft-edge/webview2',
+                  ),
+                  mode: LaunchMode.externalApplication,
+                ),
               },
               child: Text(L10n.of(context).webview2Install),
             ),
@@ -77,27 +79,10 @@ class _HomePageState extends ConsumerState<HomePage> {
     } else {
       webViewEnvironment = await WebViewEnvironment.create(
         settings: WebViewEnvironmentSettings(
-            userDataFolder: (await getAnxTempDir()).path),
+          userDataFolder: (await getAnxTempDir()).path,
+        ),
       );
     }
-  }
-
-  void _showDbUpdatedDialog() {
-    SmartDialog.show(
-      clickMaskDismiss: false,
-      builder: (context) => AlertDialog(
-        title: Text(L10n.of(context).commonAttention),
-        content: Text(L10n.of(context).dbUpdatedTip),
-        actions: [
-          TextButton(
-            onPressed: () {
-              SmartDialog.dismiss();
-            },
-            child: Text(L10n.of(context).commonOk),
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> initAnx() async {
@@ -109,8 +94,11 @@ class _HomePageState extends ConsumerState<HomePage> {
       checkUpdate(false);
     }
     InitializationCheck.check();
-    VaultSession.device.synchronize(automatic: true);
     loadDefaultFont();
+    if (!AnxPlatform.isMacOS || await SystemDeviceStore.openSession()) {
+      if (!mounted) return;
+      VaultSession.device.startAutomation();
+    }
 
     if (AnxPlatform.isWindows) {
       await _checkWindowsWebview();
@@ -118,10 +106,6 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     if (AnxPlatform.isAndroid || AnxPlatform.isIOS || AnxPlatform.isOhos) {
       receiveShareIntent(ref);
-    }
-
-    if (DBHelper.updatedDB) {
-      _showDbUpdatedDialog();
     }
   }
 
@@ -131,35 +115,36 @@ class _HomePageState extends ConsumerState<HomePage> {
       {
         'icon': EvaIcons.book_open,
         'label': L10n.of(context).navBarBookshelf,
-        'identifier': 'bookshelf'
+        'identifier': 'bookshelf',
       },
       if (Prefs().bottomNavigatorShowStatistics)
         {
           'icon': Icons.show_chart,
           'label': L10n.of(context).navBarStatistics,
-          'identifier': 'statistics'
+          'identifier': 'statistics',
         },
       if (Prefs().bottomNavigatorShowAI && EnvVar.enableAIFeature)
         {
           'icon': Icons.auto_awesome,
           'label': L10n.of(context).navBarAI,
-          'identifier': 'ai'
+          'identifier': 'ai',
         },
       if (Prefs().bottomNavigatorShowNote)
         {
           'icon': Icons.note,
           'label': L10n.of(context).navBarNotes,
-          'identifier': 'notes'
+          'identifier': 'notes',
         },
       {
         'icon': EvaIcons.settings_2,
         'label': L10n.of(context).navBarSettings,
-        'identifier': 'settings'
+        'identifier': 'settings',
       },
     ];
 
-    int currentIndex = navBarItems
-        .indexWhere((element) => element['identifier'] == _currentTab);
+    int currentIndex = navBarItems.indexWhere(
+      (element) => element['identifier'] == _currentTab,
+    );
     if (currentIndex == -1) {
       currentIndex = 0;
       _currentTab = 'bookshelf';
@@ -186,7 +171,9 @@ class _HomePageState extends ConsumerState<HomePage> {
       VibrationService.heavy();
       if (navBarItems[index]['identifier'] == 'ai' && !fromRail) {
         showCupertinoSheet(
-            context: context, builder: (context) => const AiPage());
+          context: context,
+          builder: (context) => const AiPage(),
+        );
         return;
       }
       setState(() {
@@ -203,7 +190,24 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     List<BottomNavigationBarItem> bottomBarItems = navBarItems.map((item) {
       return BottomNavigationBarItem(
-        icon: Icon(item['icon'] as IconData),
+        icon: item['identifier'] == 'ai'
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 2,
+                  ),
+                  child: Icon(
+                    item['icon'] as IconData,
+                    color: Theme.of(context).colorScheme.onSecondaryContainer,
+                  ),
+                ),
+              )
+            : Icon(item['icon'] as IconData),
         label: item['label'] as String,
       );
     }).toList();
@@ -284,9 +288,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   child: Container(
                     height: 64,
                     decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainer
+                      color: Theme.of(context).colorScheme.surfaceContainer
                           .withAlpha(123),
                       borderRadius: BorderRadius.circular(32),
                       border: Border.all(

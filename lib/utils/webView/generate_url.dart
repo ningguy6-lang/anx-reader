@@ -1,0 +1,135 @@
+import 'package:anx_reader/models/reading_info.dart';
+
+import 'dart:convert';
+
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/models/book_style.dart';
+import 'package:anx_reader/models/read_theme.dart';
+import 'package:anx_reader/service/book_player/book_player_server.dart';
+import 'package:anx_reader/utils/js/convert_dart_color_to_js.dart';
+
+String generateUrl(
+  String url,
+  String cfi, {
+  BookStyle? bookStyle,
+  int? bookId,
+  int? textIndent,
+  String? textColor,
+  String? fontName,
+  String? fontPath,
+  String? backgroundColor,
+  bool? importing,
+  bool isDarkMode = false,
+}) {
+  String indexHtmlPath =
+      "http://127.0.0.1:${Server().port}/foliate-js/index.html";
+
+  ReadTheme readTheme = Prefs().readTheme;
+  bookStyle ??= Prefs().bookStyle;
+  textColor ??= readTheme.textColor;
+  final face = Prefs().readingFontFor(bookId);
+  fontName ??= face.name;
+  fontPath ??= face.readerPath;
+  backgroundColor ??= readTheme.backgroundColor;
+  importing ??= false;
+
+  textColor = convertDartColorToJs(textColor);
+  backgroundColor = convertDartColorToJs(backgroundColor);
+
+  // Get effective background image URL using the new method
+  String bgimgUrl = Prefs().bgimg.getEffectiveUrl(
+    isDarkMode: isDarkMode,
+    autoAdjust: Prefs().autoAdjustReadingTheme,
+  );
+  // const importing = $importing
+  // const url = '${replaceSingleQuote(url)}'
+  // let initialCfi = '${replaceSingleQuote(cfi)}'
+  // let style = {
+  //     fontSize: ${bookStyle.fontSize},
+  //     fontName: '${replaceSingleQuote(fontName)}',
+  //     fontPath: '${replaceSingleQuote(fontPath)}',
+  //     fontWeight: ${bookStyle.fontWeight},
+  //     letterSpacing: ${bookStyle.letterSpacing},
+  //     spacing: ${bookStyle.lineHeight},
+  //     paragraphSpacing: ${bookStyle.paragraphSpacing},
+  //     textIndent: ${bookStyle.indent},
+  //     fontColor: '#$textColor',
+  //     backgroundColor: '#$backgroundColor',
+  //     topMargin: ${Prefs().readingInfo.header.reserve(bookStyle.topMargin)},
+  //     bottomMargin: ${Prefs().readingInfo.footer.reserve(bookStyle.bottomMargin)},
+  //     sideMargin: ${bookStyle.sideMargin},
+  //     justify: true,
+  //     hyphenate: true,
+  //     pageTurnStyle: '${Prefs().pageTurnStyle.name}',
+  //     maxColumnCount: ${bookStyle.maxColumnCount},
+  // }
+
+  // let readingRules = {
+  //   convertChineseMode: '${Prefs().readingRules.convertChineseMode.name}',
+  // }
+
+  Map<String, dynamic> style = {
+    'fontSize': bookStyle.fontSize,
+    'fontName': fontName,
+    'fontPath': fontPath,
+    'fontWeight': bookStyle.fontWeight,
+    'letterSpacing': bookStyle.letterSpacing,
+    'spacing': bookStyle.lineHeight,
+    'paragraphSpacing': bookStyle.paragraphSpacing,
+    'textIndent': bookStyle.indent,
+    'fontColor': '#$textColor',
+    'backgroundColor': '#$backgroundColor',
+    'topMargin': Prefs().readingInfo.header.reserve(bookStyle.topMargin),
+    'bottomMargin': Prefs().readingInfo.footer.reserve(bookStyle.bottomMargin),
+    'sideMargin': bookStyle.sideMargin,
+    'justify': true,
+    'hyphenate': false,
+    'pageTurnStyle': Prefs().pageTurnStyle.name,
+    'maxColumnCount': bookStyle.maxColumnCount,
+    'columnThreshold': bookStyle.columnThreshold,
+    'writingMode': Prefs().writingMode.code,
+    'textAlign': Prefs().textAlignment.code,
+    'backgroundImage': bgimgUrl,
+    'bgimgBlur': Prefs().bgimg.blur,
+    'bgimgOpacity': Prefs().bgimg.opacity,
+    'bgimgFit': Prefs().bgimgFit.code,
+    'allowScript': Prefs().enableJsForEpub,
+    'customCSS': Prefs().customCSS,
+    'customCSSEnabled': Prefs().customCSSEnabled,
+    'useBookStyles': Prefs().useBookStyles,
+    'headingFontSize': bookStyle.headingFontSize,
+    'codeHighlightTheme': Prefs().codeHighlightTheme.code,
+  };
+
+  Map<String, dynamic> readingRules = {
+    'convertChineseMode': Prefs().readingRules.convertChineseMode.name,
+  };
+
+  Map<String, dynamic> params = {
+    'importing': importing,
+    'url': url,
+    'initialCfi': cfi,
+    'style': style,
+    'readingRules': readingRules,
+  };
+
+  String query = '';
+
+  for (var key in params.keys) {
+    query += '$key=${Uri.encodeComponent(jsonEncode(params[key]))}&';
+  }
+  //remove last &
+  query = query.substring(0, query.length - 1);
+
+  // query += 'importing=$importing';
+  // query += '&url=$url';
+  // query += '&initialCfi=$cfi';
+  // query += '&style=$style';
+  // query += '&readingRules=$readingRules';
+  // query += '&style=$style';
+  // query += '&readingRules=$readingRules';
+
+  final uri = '$indexHtmlPath?$query';
+
+  return uri;
+}

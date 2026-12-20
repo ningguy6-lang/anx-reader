@@ -24,10 +24,18 @@ class CloudTts extends TtsServiceProvider {
   String? _key;
   int _revision = 0;
 
-  Future<bool> hasKey() async =>
-      _key != null ||
-      (await SystemDeviceStore.settingsPresence(_store) ??
-          (await _store.read())?.isNotEmpty == true);
+  bool? _keyPresent;
+
+  Future<bool?> keyStatus({bool check = false}) async {
+    if (_key != null) return true;
+    if (!check && SystemDeviceStore.deferSettingsRead(_store)) {
+      return _keyPresent;
+    }
+    final revision = _revision;
+    final present = (await _store.read())?.isNotEmpty == true;
+    if (_revision == revision) _keyPresent = present;
+    return _key != null ? true : _keyPresent;
+  }
 
   Future<void> saveKey(String value) async {
     final key = value.trim();
@@ -40,7 +48,9 @@ class CloudTts extends TtsServiceProvider {
   Future<void> clearKey() async {
     _revision++;
     _key = null;
+    _keyPresent = null;
     await _store.delete();
+    _keyPresent = false;
   }
 
   static const _voices = {

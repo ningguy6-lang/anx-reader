@@ -1,13 +1,9 @@
-import 'dart:async';
-
-import 'package:anx_reader/service/ai/model_gateway.dart';
-
-import 'dart:io';
-
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/langchain_registry.dart';
+import 'package:anx_reader/service/ai/ai_request_failure.dart';
 import 'package:anx_reader/service/ai/langchain_runner.dart';
+import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:anx_reader/utils/ai_reasoning_parser.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:langchain_core/chat_models.dart';
@@ -91,56 +87,12 @@ Stream<String> aiGenerateStream(
       output = chunk;
       yield chunk;
     }
-    if (output.trim().isEmpty) throw StateError('模型未返回内容');
+    if (output.trim().isEmpty) throw const AiRequestFailure(AiProblem.reply);
   } catch (error) {
-    throw StateError(_mapError(error));
+    throw AiRequestFailure.classify(error);
   } finally {
     run.cancel();
   }
-}
-
-String _mapError(Object error) {
-  final base = 'Error: ';
-
-  if (error is TimeoutException) {
-    return '${base}Request timed out';
-  }
-
-  if (error is SocketException) {
-    return '${base}Network error: ${error.message}';
-  }
-
-  final message = error.toString().toLowerCase();
-
-  if (message.contains('401') ||
-      message.contains('unauthorized') ||
-      message.contains('invalid api key')) {
-    return '${base}Authentication failed. Please verify API key.';
-  }
-
-  if (message.contains('429') || message.contains('rate limit')) {
-    return '${base}Rate limit reached. Try again later.';
-  }
-
-  if (message.contains('timeout')) {
-    return '${base}Request timed out';
-  }
-
-  if (message.contains('network') ||
-      message.contains('socket') ||
-      message.contains('failed host lookup')) {
-    return '${base}Network error';
-  }
-
-  if (error is TypeError ||
-      message.contains("is not a subtype of type 'string'") ||
-      (message.contains('null') && message.contains('string'))) {
-    return '${base}Provider returned an unexpected response. '
-        'Check that the URL, protocol, and model match the API '
-        '(Claude-compatible endpoints must return Anthropic-shaped messages).';
-  }
-
-  return '模型请求未完成，请检查预算和服务设置。';
 }
 
 List<ChatMessage> _sanitizeMessagesForPrompt(List<ChatMessage> messages) {

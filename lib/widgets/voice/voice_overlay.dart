@@ -1,3 +1,6 @@
+import '../../service/tts/tts_handler.dart';
+import '../../service/tts/base_tts.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -106,7 +109,17 @@ class _VoiceOverlayState extends State<VoiceOverlay> {
                 ValueListenableBuilder(
                   valueListenable: widget.observer.onPage,
                   builder: (_, visible, _) => visible
-                      ? SafeArea(child: LayoutBuilder(builder: _buildButton))
+                      ? SafeArea(
+                          child: ValueListenableBuilder<TtsStateEnum>(
+                            valueListenable: TtsHandler().ttsStateNotifier,
+                            builder: (_, state, child) => Padding(
+                              padding: EdgeInsets.only(
+                                bottom: state == TtsStateEnum.stopped ? 0 : 108,
+                              ),
+                              child: LayoutBuilder(builder: _buildButton),
+                            ),
+                          ),
+                        )
                       : const SizedBox.shrink(),
                 ),
             ],
@@ -118,7 +131,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> {
   }
 
   Widget _buildButton(BuildContext context, BoxConstraints bounds) {
-    const size = 46.0;
+    const size = 48.0;
     final lastX = math.max(0.0, bounds.maxWidth - size);
     final lastY = math.max(0.0, bounds.maxHeight - size);
     Offset constrain(Offset p) =>

@@ -1,3 +1,4 @@
+import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
@@ -84,60 +85,68 @@ class _TtsFabState extends State<TtsFab> with SingleTickerProviderStateMixin {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   // Expanded action buttons (slide in from right, appear to left of main FAB)
-                  AnimatedBuilder(
-                    animation: _expandAnimation,
-                    builder: (context, child) {
-                      return ClipRect(
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          widthFactor: _expandAnimation.value,
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 8.0),
-                      child: FilledContainer(
-                        color:
-                            Theme.of(context).colorScheme.surfaceContainerHigh,
+                  Flexible(
+                    child: AnimatedBuilder(
+                      animation: _expandAnimation,
+                      builder: (context, child) {
+                        return ClipRect(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            widthFactor: _expandAnimation.value,
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6.0, vertical: 4.0),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _ActionButton(
-                                icon: EvaIcons.chevron_left,
-                                onPressed: () {
-                                  TtsHandler().playPrevious();
-                                },
+                          padding: const EdgeInsets.only(right: 8.0),
+                          child: FilledContainer(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHigh,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6.0,
+                                vertical: 4.0,
                               ),
-                              _ActionButton(
-                                icon: isPlaying
-                                    ? EvaIcons.pause_circle_outline
-                                    : EvaIcons.play_circle_outline,
-                                onPressed: () {
-                                  if (isPlaying) {
-                                    audioHandler.pause();
-                                  } else {
-                                    audioHandler.play();
-                                  }
-                                },
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _ActionButton(
+                                    icon: EvaIcons.chevron_left,
+                                    onPressed: () {
+                                      TtsHandler().playPrevious();
+                                    },
+                                  ),
+                                  _ActionButton(
+                                    icon: isPlaying
+                                        ? EvaIcons.pause_circle_outline
+                                        : EvaIcons.play_circle_outline,
+                                    onPressed: () {
+                                      if (isPlaying) {
+                                        audioHandler.pause();
+                                      } else {
+                                        audioHandler.play();
+                                      }
+                                    },
+                                  ),
+                                  _ActionButton(
+                                    icon: EvaIcons.chevron_right,
+                                    onPressed: () {
+                                      TtsHandler().playNext();
+                                    },
+                                  ),
+                                  _ActionButton(
+                                    icon: EvaIcons.stop_circle_outline,
+                                    onPressed: () {
+                                      audioHandler.stop();
+                                      _collapse();
+                                    },
+                                  ),
+                                ],
                               ),
-                              _ActionButton(
-                                icon: EvaIcons.chevron_right,
-                                onPressed: () {
-                                  TtsHandler().playNext();
-                                },
-                              ),
-                              _ActionButton(
-                                icon: EvaIcons.stop_circle_outline,
-                                onPressed: () {
-                                  audioHandler.stop();
-                                  _collapse();
-                                },
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -146,6 +155,9 @@ class _TtsFabState extends State<TtsFab> with SingleTickerProviderStateMixin {
                   // Main FAB — heroTag: null disables the built-in Hero to avoid
                   // nesting inside the reading page's own Hero animation.
                   FloatingActionButton(
+                    tooltip: _isExpanded
+                        ? MaterialLocalizations.of(context).closeButtonTooltip
+                        : L10n.of(context).menuExtra,
                     heroTag: null,
                     mini: true,
                     onPressed: _toggleExpanded,
@@ -178,10 +190,7 @@ class _TtsFabState extends State<TtsFab> with SingleTickerProviderStateMixin {
 }
 
 class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    required this.icon,
-    required this.onPressed,
-  });
+  const _ActionButton({required this.icon, required this.onPressed});
 
   final IconData icon;
   final VoidCallback onPressed;
@@ -191,8 +200,14 @@ class _ActionButton extends StatelessWidget {
     return IconButton(
       icon: Icon(icon, size: 22),
       onPressed: onPressed,
-      splashRadius: 20,
-      visualDensity: VisualDensity.compact,
+      tooltip: switch (icon) {
+        EvaIcons.chevron_left => L10n.of(context).pageTurnActionPrev,
+        EvaIcons.chevron_right => L10n.of(context).pageTurnActionNext,
+        EvaIcons.pause_circle_outline => L10n.of(context).commonPause,
+        EvaIcons.play_circle_outline => L10n.of(context).commonResume,
+        _ => L10n.of(context).readerStop,
+      },
+      constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
       color: Theme.of(context).colorScheme.onSurface,
     );
   }

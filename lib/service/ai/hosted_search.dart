@@ -1,12 +1,17 @@
 import 'package:anx_reader/models/ai_provider.dart';
+import 'package:anx_reader/service/ai/ai_endpoint.dart';
+import 'package:anx_reader/service/ai/ai_request_failure.dart';
 import 'package:anx_reader/service/ai/model_gateway.dart';
+import 'package:anx_reader/service/ai/model_reasoning.dart';
 import 'package:anx_reader/utils/ai_reasoning_parser.dart';
 import 'package:dio/dio.dart';
 import 'package:langchain_core/chat_models.dart';
 
 import 'web_answer.dart';
 
-enum SearchMode { off, standard, deep }
+// Voice and translation keep their one-shot presets. Chat uses the model's
+// saved effort independently of whether the user allows web access.
+enum SearchMode { off, standard, deep, configured }
 
 /// Detect the actual API, not the editable display name or provider ID.
 /// A compatible chat API alone does not imply a hosted search service.
@@ -69,6 +74,17 @@ enum SearchApi {
   static SearchApi? forProvider(AiProvider? p) {
     if (p == null || !p.enabled) return null;
     final api = identify(p.url, p.protocol);
+    if (isCustomAiProfile(p.id)) {
+      if (p.model.trim().isEmpty) return null;
+      try {
+        AiEndpoint.parse(p.url, p.protocol, exact: true);
+      } on FormatException {
+        return null;
+      }
+      // Custom profiles pin an exact POST URL. Allow the user to try search
+      // even with a private gateway, a nonstandard port or a model alias.
+      return api ?? (p.protocol == AiProtocol.claude ? claude : openAI);
+    }
     return api != null && api.supports(p.model.trim()) ? api : null;
   }
 
@@ -126,8 +142,24 @@ enum SearchApi {
 }
 
 class SearchFailure implements Exception {
-  const SearchFailure([this.status]);
-  final int? status;
+  const SearchFailure([this.failure]);
+  final AiRequestFailure? failure;
+  int? get status => failure?.status;
+
+  // Never expose arbitrary server messages, which can echo inputs or keys.
+  factory SearchFailure.rejected(
+    AiProvider provider,
+    int? status,
+    Object? data,
+  ) {
+    final error = data is Map ? data['error'] : null;
+    final code = error is Map
+        ? (error['code'] ?? error['type'])?.toString()
+        : null;
+    return SearchFailure(
+      AiRequestFailure.fromStatus(status, code: code, providerId: provider.id),
+    );
+  }
 }
 
 /// One user-authorized request. Deliberately has no agent, local tools,
@@ -152,6 +184,7 @@ class HostedSearch {
     final model = provider.model.trim();
     final key = provider.currentApiKey?.trim() ?? '';
     final deep = mode == SearchMode.deep;
+    final preset = mode != SearchMode.configured;
     if (api == null ||
         mode == SearchMode.off ||
         cancelled ||
@@ -184,6 +217,10 @@ class HostedSearch {
       ...turns,
     ];
     final url = Uri.parse(provider.url.trim());
+    final custom = isCustomAiProfile(provider.id);
+    final responses =
+        custom &&
+        url.path.replaceFirst(RegExp(r'/+$'), '').endsWith('/responses');
     final headers = <String, String>{'Authorization': 'Bearer $key'};
     final body = <String, dynamic>{'model': model, 'messages': input};
     var path = url.path
@@ -195,11 +232,13 @@ class HostedSearch {
         body['tools'] = [
           {'type': 'deepseek_web_search'},
         ];
-        body['thinking'] = {'type': deep ? 'enabled' : 'disabled'};
+        if (preset) body['thinking'] = {'type': deep ? 'enabled' : 'disabled'};
         if (deep) body['reasoning_effort'] = 'high';
-      case SearchApi.openAI when model.contains('search'):
+      case SearchApi.openAI when custom ? !responses : model.contains('search'):
+      case SearchApi.ark when custom && !responses:
         path = '/v1/chat/completions';
         body['web_search_options'] = {};
+        if (deep) body['reasoning_effort'] = 'high';
       case SearchApi.openAI || SearchApi.ark:
         path = api == SearchApi.ark ? '/api/v3/responses' : '/v1/responses';
         body.remove('messages');
@@ -208,14 +247,14 @@ class HostedSearch {
           {'type': 'web_search'},
         ];
         body['store'] = false;
-        if (api == SearchApi.ark && api.canThink(model)) {
+        if (preset && api == SearchApi.ark && api.canThink(model)) {
           body['thinking'] = {'type': deep ? 'enabled' : 'disabled'};
-        } else if (api.canThink(model)) {
+        } else if (preset && api.canThink(model)) {
           body['reasoning'] = {'effort': deep ? 'high' : 'low'};
         }
       case SearchApi.dashScope:
         body['enable_search'] = true;
-        if (api.canThink(model)) body['enable_thinking'] = deep;
+        if (preset && api.canThink(model)) body['enable_thinking'] = deep;
         body['search_options'] = {'enable_source': true};
       case SearchApi.openRouter:
         body['tools'] = [
@@ -268,13 +307,16 @@ class HostedSearch {
         body['tools'] = [
           {'google_search': {}},
         ];
-        if (api.canThink(model)) {
+        if (preset && api.canThink(model)) {
           body['generationConfig'] = {
             'thinkingConfig': {'thinkingLevel': deep ? 'high' : 'low'},
           };
         }
     }
 
+    if (!preset) {
+      provider.applyReasoning(body, hosted: body.containsKey('input'));
+    }
     final job =
         request ??
         ReadingJob(
@@ -289,7 +331,7 @@ class HostedSearch {
         Dio(BaseOptions(connectTimeout: const Duration(seconds: 20)));
     try {
       final response = await dio.postUri<Object?>(
-        url.replace(path: path),
+        custom ? url : url.replace(path: path),
         data: body,
         cancelToken: _cancel,
         options: Options(
@@ -303,12 +345,36 @@ class HostedSearch {
       if (!job.current || cancelled || response.data is! Map) {
         throw const SearchFailure();
       }
+      final data = response.data as Map;
+      if (data['error'] != null || data['status'] == 'failed') {
+        throw SearchFailure.rejected(provider, response.statusCode, data);
+      }
+      if (api == SearchApi.claude && data['content'] is List) {
+        for (final item in (data['content'] as List).whereType<Map>()) {
+          if (item['type'] == 'web_search_tool_result' &&
+              item['content'] is Map) {
+            final code = item['content']['error_code'];
+            throw SearchFailure.rejected(provider, response.statusCode, {
+              'error': {'code': code},
+            });
+          }
+        }
+      }
       return WebAnswer.parse(
-        response.data as Map,
+        data,
         allowGoogleSuggestions: api == SearchApi.gemini,
       );
+    } on SearchFailure {
+      rethrow;
     } on DioException catch (e) {
-      throw SearchFailure(e.response?.statusCode);
+      if (e.response != null) {
+        throw SearchFailure.rejected(
+          provider,
+          e.response?.statusCode,
+          e.response?.data,
+        );
+      }
+      throw const SearchFailure();
     } catch (_) {
       throw const SearchFailure();
     } finally {

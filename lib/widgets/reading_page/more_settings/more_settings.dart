@@ -1,6 +1,5 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/main.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/other_settings.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/reading_settings.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/style_settings.dart';
@@ -10,10 +9,8 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 enum ReadingSettings { theme, style }
 
-void showMoreSettings(ReadingSettings settings) {
-  BuildContext context = navigatorKey.currentContext!;
-  // Navigator.of(context).pop();
-  readingPageKey.currentState!.showOrHideAppBarAndBottomBar(false);
+void showMoreSettings(BuildContext context, ReadingSettings settings) {
+  ReaderScope.of(context)?.page?.showOrHideAppBarAndBottomBar(false);
 
   List<Tab> tabs = [
     Tab(text: L10n.of(context).readingPageReading),
@@ -33,7 +30,7 @@ void showMoreSettings(ReadingSettings settings) {
     initialIndex: settings == ReadingSettings.theme ? 0 : 1,
   );
 
-  showDialog(
+  showDialog<void>(
     context: context,
     builder: (context) {
       return Dialog(
@@ -44,20 +41,24 @@ void showMoreSettings(ReadingSettings settings) {
               mainAxisSize: MainAxisSize.min,
               children: [
                 TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
                   controller: tabController,
                   tabs: tabs,
                 ),
                 const Divider(height: 0),
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(context).size.height * 0.5,
-                    maxWidth: MediaQuery.of(context).size.width * 0.8,
-                  ),
-                  child: SingleChildScrollView(
-                    child: ContentSizeTabBarView(
-                      animationDuration: const Duration(milliseconds: 600),
-                      controller: tabController,
-                      children: children,
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+                      maxWidth: MediaQuery.sizeOf(context).width * 0.94,
+                    ),
+                    child: SingleChildScrollView(
+                      child: ContentSizeTabBarView(
+                        animationDuration: const Duration(milliseconds: 600),
+                        controller: tabController,
+                        children: children,
+                      ),
                     ),
                   ),
                 ),
@@ -67,5 +68,5 @@ void showMoreSettings(ReadingSettings settings) {
         ),
       );
     },
-  );
+  ).whenComplete(tabController.dispose);
 }

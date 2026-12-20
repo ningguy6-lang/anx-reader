@@ -9,7 +9,6 @@ import 'package:anx_reader/page/changelog_screen.dart';
 import 'package:anx_reader/page/onboarding_screen.dart';
 import 'package:anx_reader/service/md5_service.dart';
 import 'package:anx_reader/service/network/http_proxy_overrides.dart';
-import 'package:anx_reader/service/sync/sync_client_factory.dart';
 import 'package:anx_reader/utils/app_version.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
@@ -79,9 +78,10 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
               },
             ),
             SettingsTile.navigation(
-                leading: const Icon(Icons.bug_report),
-                title: Text(L10n.of(context).settingsAdvancedLog),
-                onPressed: onLogPressed),
+              leading: const Icon(Icons.bug_report),
+              title: Text(L10n.of(context).settingsAdvancedLog),
+              onPressed: onLogPressed,
+            ),
           ],
         ),
         SettingsSection(
@@ -120,7 +120,8 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
                         ),
                         Text(
                           L10n.of(context).md5LocalFilesWithoutMd5(
-                              _md5Stats!.localFilesWithoutMd5),
+                            _md5Stats!.localFilesWithoutMd5,
+                          ),
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -159,7 +160,8 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
           tiles: [
             SettingsTile.switchTile(
               title: Text(
-                  L10n.of(context).settingsAdvancedEnableJavascriptForEpub),
+                L10n.of(context).settingsAdvancedEnableJavascriptForEpub,
+              ),
               leading: const Icon(Icons.code),
               initialValue: Prefs().enableJsForEpub,
               onToggle: (value) {
@@ -182,25 +184,29 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
               },
             ),
             SettingsTile.switchTile(
-              title: Text(L10n.of(context).settingsAdvancedTrustUserCertificates),
+              title: Text(
+                L10n.of(context).settingsAdvancedTrustUserCertificates,
+              ),
               description: Text(
-                  L10n.of(context).settingsAdvancedTrustUserCertificatesDesc),
+                L10n.of(context).settingsAdvancedTrustUserCertificatesDesc,
+              ),
               leading: const Icon(Icons.security),
               initialValue: Prefs().trustUserCertificates,
               onToggle: (value) {
                 Prefs().trustUserCertificates = value;
-                SyncClientFactory.initializeCurrentClient();
                 setState(() {});
               },
             ),
             SettingsTile.navigation(
               title: Text(L10n.of(context).settingsAdvancedHttpProxyConfig),
               leading: const Icon(Icons.http),
-              value: Text(Prefs().httpProxyHost.isEmpty
-                  ? L10n.of(context).settingsAdvancedHttpProxyNotConfigured
-                  : Prefs().httpProxyEnabled
-                      ? '${Prefs().httpProxyHost}:${Prefs().httpProxyPort} (Test: ${Prefs().httpProxyTestUrl})'
-                      : '${Prefs().httpProxyHost}:${Prefs().httpProxyPort}'),
+              value: Text(
+                Prefs().httpProxyHost.isEmpty
+                    ? L10n.of(context).settingsAdvancedHttpProxyNotConfigured
+                    : Prefs().httpProxyEnabled
+                    ? '${Prefs().httpProxyHost}:${Prefs().httpProxyPort} (Test: ${Prefs().httpProxyTestUrl})'
+                    : '${Prefs().httpProxyHost}:${Prefs().httpProxyPort}',
+              ),
               onPressed: _showHttpProxyDialog,
             ),
           ],
@@ -275,8 +281,11 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.info_outline,
-                        color: Theme.of(context).colorScheme.primary, size: 16),
+                    Icon(
+                      Icons.info_outline,
+                      color: Theme.of(context).colorScheme.primary,
+                      size: 16,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -340,12 +349,16 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(L10n.of(context)
-                    .md5CalculationResultCalculated(result.calculated)),
-                Text(L10n.of(context)
-                    .md5CalculationResultSkipped(result.skipped)),
                 Text(
-                    L10n.of(context).md5CalculationResultFailed(result.failed)),
+                  L10n.of(context)
+                      .md5CalculationResultCalculated(result.calculated),
+                ),
+                Text(
+                  L10n.of(context).md5CalculationResultSkipped(result.skipped),
+                ),
+                Text(
+                  L10n.of(context).md5CalculationResultFailed(result.failed),
+                ),
                 if (result.missingFiles.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
@@ -354,8 +367,10 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
                   ),
                   ...result.missingFiles.take(5).map((file) => Text('• $file')),
                   if (result.missingFiles.length > 5)
-                    Text(L10n.of(context)
-                        .md5AndMore(result.missingFiles.length - 5)),
+                    Text(
+                      L10n.of(context)
+                          .md5AndMore(result.missingFiles.length - 5),
+                    ),
                 ],
               ],
             ),
@@ -413,8 +428,9 @@ class _HttpProxyDialogState extends State<_HttpProxyDialog> {
   void initState() {
     super.initState();
     hostController = TextEditingController(text: Prefs().httpProxyHost);
-    portController =
-        TextEditingController(text: Prefs().httpProxyPort.toString());
+    portController = TextEditingController(
+      text: Prefs().httpProxyPort.toString(),
+    );
     testUrlController = TextEditingController(text: Prefs().httpProxyTestUrl);
   }
 
@@ -519,7 +535,8 @@ class _HttpProxyDialogState extends State<_HttpProxyDialog> {
             final testUrl = testUrlController.text.trim();
             if (host.isEmpty || port == null || port <= 0 || port > 65535) {
               AnxToast.show(
-                  L10n.of(context).settingsAdvancedHttpProxyInvalidInput);
+                L10n.of(context).settingsAdvancedHttpProxyInvalidInput,
+              );
               return;
             }
 
@@ -529,7 +546,8 @@ class _HttpProxyDialogState extends State<_HttpProxyDialog> {
                 hostLower.startsWith('socks4://') ||
                 hostLower.startsWith('socks://')) {
               AnxToast.show(
-                  L10n.of(context).settingsAdvancedHttpProxyInvalidInput);
+                L10n.of(context).settingsAdvancedHttpProxyInvalidInput,
+              );
               return;
             }
 
@@ -539,8 +557,9 @@ class _HttpProxyDialogState extends State<_HttpProxyDialog> {
 
             Prefs().httpProxyHost = host;
             Prefs().httpProxyPort = port;
-            Prefs().httpProxyTestUrl =
-                testUrl.isEmpty ? 'https://google.com' : testUrl;
+            Prefs().httpProxyTestUrl = testUrl.isEmpty
+                ? 'https://google.com'
+                : testUrl;
             widget.onSaved();
             Navigator.of(context).pop();
           },
@@ -587,8 +606,6 @@ Future<void> _showOnboarding(BuildContext context) async {
 void onLogPressed(BuildContext context) {
   Navigator.push(
     context,
-    CupertinoPageRoute(
-      builder: (context) => const LogPage(),
-    ),
+    CupertinoPageRoute(builder: (context) => const LogPage()),
   );
 }

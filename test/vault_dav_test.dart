@@ -116,7 +116,7 @@ void main() {
             }
             break;
           case 'DELETE':
-            expect(path, startsWith('/dav/anx-probe-'));
+            expect(path, startsWith('/dav/${vaultRoot}anx-probe-'));
             files.remove(path);
             response.statusCode = 204;
             break;

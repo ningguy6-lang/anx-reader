@@ -4,13 +4,13 @@ import 'dart:io';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/service/book_player/book_search.dart';
 import 'package:anx_reader/page/home_page.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/providers/current_reading.dart';
 import 'package:anx_reader/service/ai/tools/input/book_content_search_input.dart';
 import 'package:anx_reader/service/ai/tools/repository/books_repository.dart'
     show BooksRepository;
 import 'package:anx_reader/service/book_player/book_player_server.dart';
-import 'package:anx_reader/utils/webView/gererate_url.dart';
+import 'package:anx_reader/utils/webView/generate_url.dart';
 import 'package:anx_reader/utils/webView/anx_headless_webview.dart';
 import 'package:anx_reader/utils/webView/epub_webview_controller.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -31,6 +31,9 @@ class BookContentSearchRepository {
   final Duration _searchTimeout;
 
   Future<Map<String, dynamic>> search(BookContentSearchInput input) async {
+    final handle =
+        ReaderScope.of(ref.context) ?? ref.read(readerRoutesProvider).current;
+    final valid = handle?.capture();
     final keyword = input.keyword.trim();
     if (keyword.isEmpty) throw ArgumentError('keyword must not be empty');
     final watch = Stopwatch()..start();
@@ -53,11 +56,12 @@ class BookContentSearchRepository {
     );
     final BookSearchResult response;
     if (Platform.isWindows) {
-      final player = epubPlayerKey.currentState;
+      final player = handle?.player;
       bool current() =>
           player != null &&
           player.mounted &&
-          identical(player, epubPlayerKey.currentState) &&
+          valid?.call() == true &&
+          identical(player, handle?.player) &&
           ref.read(currentReadingProvider).book?.id == book.id &&
           player.widget.book.id == book.id;
       if (player == null || !current()) {

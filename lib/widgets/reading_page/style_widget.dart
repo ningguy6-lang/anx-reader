@@ -7,12 +7,13 @@ import 'package:anx_reader/widgets/icon_and_text.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart';
 import 'package:anx_reader/widgets/reading_page/widget_title.dart';
 import 'package:anx_reader/dao/theme.dart';
-import 'package:anx_reader/main.dart';
+
 import 'package:anx_reader/models/read_theme.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/widgets/reading_page/widgets/bgimg_selector.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_colorpicker/flutter_colorpicker.dart';
+
+import 'theme_editor.dart';
 
 enum PageTurn {
   noAnimation,
@@ -59,7 +60,7 @@ class StyleWidget extends StatefulWidget {
 
 class StyleWidgetState extends State<StyleWidget> {
   BookStyle bookStyle = Prefs().bookStyle;
-  int? currentThemeId = Prefs().readTheme.id;
+  int? get currentThemeId => Prefs().resolveTheme(themes).id;
 
   @override
   Widget build(BuildContext context) {
@@ -237,10 +238,10 @@ class StyleWidgetState extends State<StyleWidget> {
                     });
                   }
                 : null,
-            min: 0,
-            max: 3,
-            divisions: 10,
-            label: (bookStyle.lineHeight / 3 * 10).round().toString(),
+            min: BookStyle.minLine,
+            max: BookStyle.maxScale,
+            divisions: 37,
+            label: '${bookStyle.lineHeight.toStringAsFixed(2)}×',
           ),
         ),
         IconAndText(
@@ -263,7 +264,7 @@ class StyleWidgetState extends State<StyleWidget> {
             min: 0,
             max: 5,
             divisions: 10,
-            label: (bookStyle.paragraphSpacing / 5 * 10).round().toString(),
+            label: '${bookStyle.paragraphSpacing} em',
           ),
         ),
       ],
@@ -290,125 +291,131 @@ class StyleWidgetState extends State<StyleWidget> {
                     });
                   }
                 : null,
-            min: 0.5,
-            max: 3.0,
-            divisions: 25,
-            label: bookStyle.fontSize.toStringAsFixed(2),
+            min: BookStyle.minFont,
+            max: BookStyle.maxScale,
+            divisions: 22,
+            label: '${(bookStyle.fontSize * 100).round()}%',
           ),
         ),
       ],
     );
   }
 
-  SizedBox themeSelector() {
-    const size = 40.0;
-    const paddingSize = 5.0;
-    EdgeInsetsGeometry padding = const EdgeInsets.all(paddingSize);
+  late List<ReadTheme> themes = widget.themes;
+  bool _saving = false;
+  @override
+  void didUpdateWidget(covariant StyleWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.themes != widget.themes) themes = widget.themes;
+  }
+
+  Future<void> _select(ReadTheme theme, {bool manual = true}) async {
+    if (_saving) return;
+    _saving = true;
+    final ok = await Prefs().saveReadThemeToPrefs(theme);
+    _saving = false;
+    if (!mounted) return;
+    if (!ok) {
+      _error();
+      return;
+    }
+    if (manual && Prefs().autoAdjustReadingTheme) {
+      Prefs().autoAdjustReadingTheme = false;
+    }
+    setState(() {});
+    widget.epubPlayerKey.currentState?.changeTheme(
+      Prefs().resolveTheme(themes),
+    );
+  }
+
+  void _error() =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(L10n.of(context).commonError)));
+  Future<void> _edit(ReadTheme? value) async {
+    final result = await showDialog<ThemeResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ThemeEditor(value),
+    );
+    if (!mounted || result == null) return;
+    try {
+      final fresh = await themeDao.selectThemes();
+      if (!mounted) return;
+      final selectedId = currentThemeId;
+      setState(() => themes = fresh);
+      if (result.deleted) {
+        if (selectedId == result.theme.id ||
+            Prefs().readTheme.id == result.theme.id) {
+          await _select(fresh.firstWhere((t) => t.id == 1), manual: false);
+        }
+      } else if (value == null || selectedId == result.theme.id) {
+        if (value != null && Prefs().autoAdjustReadingTheme) {
+          widget.epubPlayerKey.currentState?.changeTheme(result.theme);
+        } else {
+          await _select(result.theme);
+        }
+      }
+    } catch (_) {
+      if (mounted) _error();
+    }
+  }
+
+  Widget themeSelector() {
+    final l = L10n.of(context);
     return SizedBox(
-      height: size + paddingSize * 2,
+      height: 56,
       child: ListView.builder(
-        itemCount: widget.themes.length + 1,
         scrollDirection: Axis.horizontal,
+        itemCount: themes.length + 1,
         itemBuilder: (context, index) {
-          if (index == widget.themes.length) {
-            // add a new theme
-            return Padding(
-              padding: padding,
-              child: Container(
-                padding: padding,
-                width: size,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(50),
-                  border: Border.all(color: Colors.black45, width: 1),
-                ),
-                child: InkWell(
-                  onTap: () async {
-                    int currId = await themeDao.insertTheme(
-                      ReadTheme(
-                        backgroundColor: 'ff121212',
-                        textColor: 'ffcccccc',
-                        backgroundImagePath: '',
-                      ),
-                    );
-                    widget.setCurrentPage(
-                      ThemeChangeWidget(
-                        readTheme: ReadTheme(
-                          id: currId,
-                          backgroundColor: 'ff121212',
-                          textColor: 'ffcccccc',
-                          backgroundImagePath: '',
-                        ),
-                        setCurrentPage: widget.setCurrentPage,
-                      ),
-                    );
-                  },
-                  child: Icon(
-                    Icons.add,
-                    size: size / 2,
-                    color: Color(int.parse('0x${'ffcccccc'}')),
-                  ),
-                ),
-              ),
+          if (index == themes.length) {
+            return IconButton(
+              tooltip: l.themeNew,
+              onPressed: () => _edit(null),
+              icon: const Icon(Icons.add),
             );
           }
-          // theme list
-          return Padding(
-            padding: padding,
-            child: Container(
-              padding: padding,
-              decoration: BoxDecoration(
-                color: Color(
-                  int.parse('0x${widget.themes[index].backgroundColor}'),
-                ),
-                borderRadius: BorderRadius.circular(50),
-                border: Border.all(
-                  color: index + 1 == currentThemeId
-                      ? Theme.of(context).primaryColor
-                      : Colors.black45,
-                  width: index + 1 == currentThemeId ? 3 : 1,
-                ),
-              ),
-              height: size,
-              width: size,
-              child: InkWell(
-                onTap: () {
-                  Prefs().saveReadThemeToPrefs(widget.themes[index]);
-                  widget.epubPlayerKey.currentState?.changeTheme(
-                    widget.themes[index],
-                  );
-                  setState(() {
-                    currentThemeId = widget.themes[index].id;
-                  });
-                },
-                onSecondaryTap: () {
-                  setState(() {
-                    widget.setCurrentPage(
-                      ThemeChangeWidget(
-                        readTheme: widget.themes[index],
-                        setCurrentPage: widget.setCurrentPage,
+          final theme = themes[index];
+          final selected = theme.id == (currentThemeId ?? 1);
+          final name = switch (theme.id) {
+            1 => l.themeDay,
+            2 => l.themeNight,
+            _ => '${l.themeCustom} ${theme.id}',
+          };
+          return Semantics(
+            label: name,
+            selected: selected,
+            button: true,
+            onTap: () => _select(theme),
+            onLongPress: () => _edit(theme),
+            child: ExcludeSemantics(
+              child: Tooltip(
+                message: '$name · ${l.commonEdit}',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(28),
+                  onTap: () => _select(theme),
+                  onLongPress: () => _edit(theme),
+                  onSecondaryTap: () => _edit(theme),
+                  child: Container(
+                    width: 48,
+                    alignment: Alignment.center,
+                    margin: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Color(int.parse(theme.backgroundColor, radix: 16)),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: selected
+                            ? Theme.of(context).colorScheme.primary
+                            : Colors.black38,
+                        width: selected ? 3 : 1,
                       ),
-                    );
-                  });
-                },
-                onLongPress: () {
-                  setState(() {
-                    widget.setCurrentPage(
-                      ThemeChangeWidget(
-                        readTheme: widget.themes[index],
-                        setCurrentPage: widget.setCurrentPage,
+                    ),
+                    child: Text(
+                      'A',
+                      style: TextStyle(
+                        fontSize: 18,
+                        color: Color(int.parse(theme.textColor, radix: 16)),
                       ),
-                    );
-                  });
-                },
-                child: Center(
-                  child: Text(
-                    "A",
-                    style: TextStyle(
-                      color: Color(
-                        int.parse('0x${widget.themes[index].textColor}'),
-                      ),
-                      fontSize: size / 3,
-                      fontWeight: FontWeight.bold,
                     ),
                   ),
                 ),
@@ -418,120 +425,5 @@ class StyleWidgetState extends State<StyleWidget> {
         },
       ),
     );
-  }
-}
-
-class ThemeChangeWidget extends StatefulWidget {
-  const ThemeChangeWidget({
-    super.key,
-    required this.readTheme,
-    required this.setCurrentPage,
-  });
-
-  final ReadTheme readTheme;
-  final Function setCurrentPage;
-
-  @override
-  State<ThemeChangeWidget> createState() => _ThemeChangeWidgetState();
-}
-
-class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
-  late ReadTheme readTheme;
-
-  @override
-  void initState() {
-    super.initState();
-    readTheme = widget.readTheme;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        IconButton(
-          onPressed: () async {
-            String? pickingColor = await showColorPickerDialog(
-              readTheme.backgroundColor,
-            );
-            if (pickingColor != '') {
-              setState(() {
-                readTheme.backgroundColor = pickingColor!;
-              });
-              themeDao.updateTheme(readTheme);
-            }
-          },
-          icon: Icon(
-            Icons.circle,
-            size: 80,
-            color: Color(int.parse('0x${readTheme.backgroundColor}')),
-          ),
-        ),
-        IconButton(
-          onPressed: () async {
-            String? pickingColor = await showColorPickerDialog(
-              readTheme.textColor,
-            );
-            if (pickingColor != '') {
-              setState(() {
-                readTheme.textColor = pickingColor!;
-              });
-              themeDao.updateTheme(readTheme);
-            }
-          },
-          icon: Icon(
-            Icons.text_fields,
-            size: 60,
-            color: Color(int.parse('0x${readTheme.textColor}')),
-          ),
-        ),
-        const Expanded(child: SizedBox()),
-        IconButton(
-          onPressed: () {
-            themeDao.deleteTheme(readTheme.id!);
-            widget.setCurrentPage(const SizedBox(height: 1));
-            // setState(() {});
-          },
-          icon: const Icon(Icons.delete, size: 40),
-        ),
-      ],
-    );
-  }
-
-  Future<String?> showColorPickerDialog(String currColor) async {
-    Color pickedColor = Color(int.parse('0x$currColor'));
-
-    await showDialog<void>(
-      context: navigatorKey.currentState!.overlay!.context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          content: SingleChildScrollView(
-            child: ColorPicker(
-              hexInputBar: true,
-              pickerColor: pickedColor,
-              onColorChanged: (Color color) {
-                pickedColor = color;
-              },
-              pickerAreaHeightPercent: 0.8,
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              child: const Text('Cancel'),
-              onPressed: () {
-                Navigator.of(context).pop();
-              },
-            ),
-            TextButton(
-              child: const Text('OK'),
-              onPressed: () {
-                Navigator.of(context).pop(pickedColor.value.toRadixString(16));
-              },
-            ),
-          ],
-        );
-      },
-    );
-
-    return pickedColor.value.toRadixString(16);
   }
 }

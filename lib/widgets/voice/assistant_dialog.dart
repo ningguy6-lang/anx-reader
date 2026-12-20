@@ -4,7 +4,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
 import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/widgets/ai/web_search.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
 import 'package:anx_reader/page/settings_page/voice.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
@@ -18,15 +18,26 @@ import 'file_recognition.dart';
 import 'recording.dart';
 
 Future<void> openVoiceAssistant(BuildContext context, {String? excerpt}) {
-  final selection = excerpt ?? epubPlayerKey.currentState?.selectedExcerpt;
-  readingPageKey.currentState?.releaseReaderFocusForChrome();
+  final handle =
+      ReaderScope.of(context) ??
+      ProviderScope.containerOf(
+        context,
+        listen: false,
+      ).read(readerRoutesProvider).current;
+  final selection = excerpt ?? handle?.player?.selectedExcerpt;
+  handle?.page?.releaseReaderFocusForChrome();
   return showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => VoiceAssistantDialog(
-      excerpt: selection,
-      includeExcerpt: excerpt != null,
-    ),
+    builder: (_) {
+      final dialog = VoiceAssistantDialog(
+        excerpt: selection,
+        includeExcerpt: excerpt != null,
+      );
+      return handle == null
+          ? dialog
+          : ReaderScope(handle: handle, child: dialog);
+    },
   );
 }
 
@@ -185,8 +196,8 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
             ? '暂不支持这项调整或数值超出范围，未更改设置。'
             : result;
       }
-    } on SearchFailure {
-      if (mounted) _error = L10n.of(context).aiWebFailed;
+    } on SearchFailure catch (error) {
+      if (mounted) _error = webSearchError(L10n.of(context), error);
     } catch (_) {
       _error = 'AI 没有返回结果，请检查网络、模型和 API Key 后重试。';
     } finally {
@@ -203,7 +214,8 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
     });
     try {
       _answer = await proposal.apply(
-        onStyleChanged: () => epubPlayerKey.currentState?.changeStyle(null),
+        onStyleChanged: () =>
+            ReaderScope.of(context)?.player?.changeStyle(null),
       );
     } catch (_) {
       _error = '未能完成调整，请检查设置。';

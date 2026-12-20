@@ -1,15 +1,21 @@
+import 'package:anx_reader/widgets/ai/request_error.dart';
+
 import 'dart:async';
 
 import 'package:anx_reader/service/reading/evidence_report.dart';
 import 'package:anx_reader/widgets/reading_page/evidence_sheet.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/service/reading/reading_session.dart';
 import 'package:anx_reader/service/ai/model_gateway.dart';
+import 'package:anx_reader/widgets/ai/provider_picker.dart';
+import 'package:anx_reader/service/ai/model_reasoning.dart';
+import 'package:anx_reader/widgets/ai/thinking.dart';
+import 'package:anx_reader/widgets/ai/tool_approval.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/hint_key.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/widgets/voice/recording.dart';
 import 'package:anx_reader/providers/ai_chat.dart';
@@ -39,6 +45,8 @@ import 'package:skeletonizer/skeletonizer.dart';
 import 'package:langchain_core/chat_models.dart';
 
 import 'package:anx_reader/models/ai_quick_prompt_chip.dart';
+
+part 'chat_messages.dart';
 
 class AiChatStream extends ConsumerStatefulWidget {
   const AiChatStream({
@@ -118,26 +126,36 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
   @override
   void initState() {
     super.initState();
-    _starterPrompts = [
-      L10n.of(navigatorKey.currentContext!).quickPrompt1,
-      L10n.of(navigatorKey.currentContext!).quickPrompt2,
-      L10n.of(navigatorKey.currentContext!).quickPrompt3,
-      L10n.of(navigatorKey.currentContext!).quickPrompt4,
-      L10n.of(navigatorKey.currentContext!).quickPrompt5,
-      L10n.of(navigatorKey.currentContext!).quickPrompt6,
-      L10n.of(navigatorKey.currentContext!).quickPrompt7,
-      L10n.of(navigatorKey.currentContext!).quickPrompt8,
-      L10n.of(navigatorKey.currentContext!).quickPrompt9,
-      L10n.of(navigatorKey.currentContext!).quickPrompt10,
-      L10n.of(navigatorKey.currentContext!).quickPrompt11,
-      L10n.of(navigatorKey.currentContext!).quickPrompt12,
-    ];
     _fontSize = Prefs().aiChatFontSize;
     if (widget.initialQuote case final q?) _quotes.add(q);
     inputController.text = widget.initialMessage ?? '';
-    _suggestedPrompts = _pickSuggestedPrompts();
     _selection = inputController.text.isNotEmpty;
     _scrollToBottom();
+  }
+
+  Locale? _promptLocale;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final locale = Localizations.localeOf(context);
+    if (_promptLocale == locale) return;
+    _promptLocale = locale;
+    final l = L10n.of(context);
+    _starterPrompts = [
+      l.quickPrompt1,
+      l.quickPrompt2,
+      l.quickPrompt3,
+      l.quickPrompt4,
+      l.quickPrompt5,
+      l.quickPrompt6,
+      l.quickPrompt7,
+      l.quickPrompt8,
+      l.quickPrompt9,
+      l.quickPrompt10,
+      l.quickPrompt11,
+      l.quickPrompt12,
+    ];
+    _suggestedPrompts = _pickSuggestedPrompts();
   }
 
   @override
@@ -151,8 +169,6 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
   AiProvider? _currentProvider(List<AiProvider> enabledProviders) {
     return ModelGateway.resolve(providers: enabledProviders);
   }
-
-  String _modelLabel(AiProvider provider) => provider.model.trim();
 
   void _onProviderSelected(String providerId) {
     if (_isStreaming) return;
@@ -283,17 +299,6 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     return '$serviceLabel · ${entry.model}';
   }
 
-  Widget? _providerLogo(AiProvider? provider) {
-    final logo = provider?.logoAsset;
-    if (logo == null || logo.isEmpty) return null;
-    return Image.asset(
-      logo,
-      width: 20,
-      height: 20,
-      errorBuilder: (_, __, ___) => const SizedBox(),
-    );
-  }
-
   String _deriveTitle(AiChatHistoryEntry entry) {
     for (final message in entry.messages) {
       if (message is HumanChatMessage) {
@@ -351,59 +356,32 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     await ref.read(aiHistoryProvider.notifier).clear();
   }
 
+  List<String> _chatTools(AiProvider provider) =>
+      _authorizedTools?.provider == provider
+      ? _authorizedTools!.tools
+      : Prefs().approvedChatTools(provider);
+
   Future<void> _selectTools(AiProvider provider) async {
-    final choices = <String>{};
-    final l10n = L10n.of(context);
-    final allowed = Prefs().enabledAiToolIds;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          title: const Text('仅授权下一次提问'),
-          content: SizedBox(
-            width: 420,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '${ChatDelivery(provider).recipient}\n选中的工具可以访问其说明范围内的本机数据，可能跨书读取正文、笔记或阅读记录，并把结果发送给该服务。',
-                  ),
-                  for (final def in AiToolRegistry.definitions.where(
-                    (d) => allowed.contains(d.id),
-                  ))
-                    CheckboxListTile(
-                      title: Text(def.displayName(l10n)),
-                      subtitle: Text(def.description(l10n)),
-                      value: choices.contains(def.id),
-                      onChanged: (v) => update(() {
-                        if (v == true) {
-                          choices.add(def.id);
-                        } else {
-                          choices.remove(def.id);
-                        }
-                      }),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(l10n.commonCancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(choices.isEmpty ? '不使用工具' : '允许所选工具'),
-            ),
-          ],
-        ),
-      ),
+    bool current() =>
+        mounted &&
+        !_selection &&
+        !_isStreaming &&
+        ref.read(aiProvidersProvider.notifier).getSelectedProvider() ==
+            provider &&
+        provider.searchMode(_searchChoice) == SearchMode.off;
+    final result = await showToolApproval(
+      context,
+      provider: provider,
+      isCurrent: current,
+      once: _authorizedTools?.provider == provider
+          ? _authorizedTools!.tools
+          : null,
     );
-    if (!mounted || confirmed != true || _selection || _isStreaming) return;
+    if (result == null || !current()) return;
     setState(
-      () => _authorizedTools = ChatDelivery(provider, tools: choices.toList()),
+      () => _authorizedTools = result.once
+          ? ChatDelivery(provider, tools: result.ids)
+          : null,
     );
   }
 
@@ -417,6 +395,9 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
         current != plan.provider ||
         plan.selection != _selection ||
         plan.mode != current!.searchMode(_searchChoice) ||
+        (!plan.selection &&
+            plan.mode == SearchMode.off &&
+            !listEquals(plan.tools, _chatTools(current))) ||
         !plan.tools.every(Prefs().enabledAiToolIds.contains)) {
       AnxToast.show(L10n.of(context).aiServiceNotConfigured);
       setState(() {});
@@ -461,8 +442,8 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
           }
           AnxToast.show(
             error is SearchFailure
-                ? L10n.of(context).aiWebFailed
-                : '发送失败，已停止本次请求',
+                ? webSearchError(L10n.of(context), error)
+                : aiRequestError(L10n.of(context), error),
           );
         }
         done();
@@ -585,31 +566,13 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     );
   }
 
-  ChatMessage? _getLastAssistantMessage() {
-    final messages = ref.watch(aiChatProvider).asData?.value;
-    if (messages == null || messages.isEmpty) {
-      return null;
-    }
-
-    for (int i = messages.length - 1; i >= 0; i--) {
-      if (messages[i] is AIChatMessage) {
-        return messages[i];
-      }
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildComposer(BuildContext context, List<AiProvider> allProviders) {
     final quickPrompts = _getQuickPrompts(context);
-    final allProviders = ref.watch(aiProvidersProvider);
-    final enabledProviders = allProviders.where((p) => p.enabled).toList();
     final currentProvider = _currentProvider(allProviders);
-    final selectedId = currentProvider?.id;
 
     final mode = currentProvider?.searchMode(_searchChoice) ?? SearchMode.off;
     final canUseTools = mode == SearchMode.off && !_selection;
-    final reader = epubPlayerKey.currentState?.source;
+    final reader = ReaderScope.of(context)?.player?.source;
     final plan = _preview =
         currentProvider?.canSend == true &&
             (!_selection || _quotes.isEmpty || reader != null)
@@ -619,206 +582,316 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
             selection: _selection,
             reader: reader,
             quotes: _selection ? _quotes : const [],
-            tools: canUseTools && _authorizedTools?.provider == currentProvider
-                ? _authorizedTools!.tools
-                : const [],
+            tools: canUseTools ? _chatTools(currentProvider) : const [],
           )
         : null;
-    var aiService = PopupMenuButton<String>(
-      enabled: !_isStreaming,
-      onSelected: _onProviderSelected,
-      itemBuilder: (context) {
-        return enabledProviders
-            .map((provider) {
-              final isSelected = provider.id == selectedId;
-              final label = _modelLabel(provider);
-              final logo = _providerLogo(provider);
-              return PopupMenuItem<String>(
-                value: provider.id,
-                child: Row(
-                  children: [
-                    if (logo != null) logo else const SizedBox(width: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        label.isNotEmpty
-                            ? '${provider.title} · $label'
-                            : provider.title,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (isSelected) const Icon(Icons.check, size: 16),
-                  ],
-                ),
-              );
-            })
-            .toList(growable: false);
-      },
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_providerLogo(currentProvider) != null)
-            _providerLogo(currentProvider)!,
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              currentProvider != null
-                  ? () {
-                      final label = _modelLabel(currentProvider);
-                      return label.isNotEmpty
-                          ? '${currentProvider.title} · $label'
-                          : currentProvider.title;
-                    }()
-                  : '',
-              style: Theme.of(context).textTheme.bodySmall,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 4),
-          const Icon(Icons.expand_more, size: 16),
-        ],
-      ),
+    final aiService = AiProviderPicker(
+      providers: allProviders,
+      selected: currentProvider,
+      onSelected: _isStreaming ? null : _onProviderSelected,
     );
-    Widget inputBox = FilledContainer(
-      padding: const EdgeInsets.all(4),
-      radius: 15,
-      child: SafeArea(
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    plan == null
-                        ? '请先选择并配置 AI 服务和模型'
-                        : '${plan.preview}${plan.tools.isEmpty ? '' : ' · ${plan.tools.map((id) => AiToolRegistry.displayNameForId(id, l10n: L10n.of(context))).join('、')}'}',
-                    key: const ValueKey('chat-recipient'),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-                if (canUseTools && plan != null)
-                  IconButton(
-                    tooltip: '选择本次工具',
-                    icon: Icon(
-                      plan.tools.isEmpty ? Icons.build_outlined : Icons.build,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final l = L10n.of(context);
+
+    void updateCurrent(AiProvider next) {
+      if (!mounted || _isStreaming) return;
+      final registry = ref.read(aiProvidersProvider.notifier);
+      if (registry.getSelectedProvider() != currentProvider) return;
+      final once = _authorizedTools;
+      final sameModel = next.model == currentProvider?.model;
+      if (!sameModel) _searchChoice = null;
+      registry.updateProvider(next);
+      // Changing effort must not undo an explicit "skip once".
+      _authorizedTools =
+          sameModel && once != null && once.provider == currentProvider
+          ? ChatDelivery(registry.getSelectedProvider()!, tools: once.tools)
+          : null;
+    }
+
+    Future<void> pickModel() async {
+      if (currentProvider == null) return;
+      final selected = await showModelPickerDialog(
+        context: context,
+        provider: currentProvider,
+        currentModel: currentProvider.model,
+        isCurrent: () =>
+            mounted &&
+            ref.read(aiProvidersProvider.notifier).getSelectedProvider() ==
+                currentProvider,
+      );
+      if (selected != null && selected != currentProvider.model) {
+        updateCurrent(currentProvider.chooseModel(selected));
+      }
+    }
+
+    void configure() {
+      openAiProviderSettings(
+        context,
+        providerId: currentProvider?.id,
+        showApiKeys: currentProvider?.hasValidKey == false,
+      );
+    }
+
+    String status() {
+      if (plan != null) {
+        final tools = plan.tools.map(
+          (id) => AiToolRegistry.displayNameForId(id, l10n: l),
+        );
+        final duration = _authorizedTools?.provider == plan.provider
+            ? (l.chinese ? '仅本次' : 'Once')
+            : (l.chinese ? '默认批准' : 'Default');
+        final origin = Uri.parse(plan.provider.url.trim()).origin;
+        if (tools.isEmpty) return '$origin · ${plan.scopeDescription}';
+        final summary = tools.length <= 3
+            ? tools.join('、')
+            : (l.chinese ? '${tools.length} 项工具' : '${tools.length} tools');
+        return '$origin · ${plan.scopeDescription} · $duration · $summary';
+      }
+      if (currentProvider == null) {
+        return l.chinese ? '还没有启用 AI 服务' : 'Enable an AI provider to begin';
+      }
+      if (currentProvider.model.trim().isEmpty) {
+        return l.settingsAiProviderSelectModel;
+      }
+      if (!currentProvider.hasValidKey) {
+        return l.chinese
+            ? '请为 ${currentProvider.title} 添加 API Key'
+            : 'Add an API key for ${currentProvider.title}';
+      }
+      if (!currentProvider.canSend) {
+        return l.chinese ? '请检查服务地址和密钥' : 'Check the endpoint and API key';
+      }
+      return l.chinese
+          ? '选文来源已关闭，请重新选取原文'
+          : 'Reopen the book and select the passage again';
+    }
+
+    final setup = currentProvider?.canSend != true;
+    final statusColor = plan == null ? colors.error : colors.onSurfaceVariant;
+    final controls = Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (currentProvider != null) ...[
+          WebSearchButton(
+            provider: currentProvider,
+            useModelEffort: true,
+            enabled: !_isStreaming,
+            choice: _searchChoice,
+            onChanged: (choice) => setState(() {
+              _searchChoice = choice;
+              _authorizedTools = null;
+            }),
+            switchModel: (model) =>
+                updateCurrent(currentProvider.chooseModel(model)),
+          ),
+          if (currentProvider.levels.isNotEmpty)
+            ThinkingControl(
+              custom: isCustomAiProfile(currentProvider.id),
+              model: currentProvider.model,
+              levels: currentProvider.levels,
+              selected: currentProvider.effort,
+              onChanged: _isStreaming
+                  ? null
+                  : (level) =>
+                        updateCurrent(currentProvider.chooseEffort(level)),
+            ),
+        ],
+      ],
+    );
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (canUseTools && plan != null)
+          IconButton(
+            key: const ValueKey('chat-tools'),
+            tooltip: l.chinese ? '工具授权' : 'Tool permissions',
+            icon: Icon(
+              plan.tools.isEmpty ? Icons.build_outlined : Icons.build,
+              size: 19,
+            ),
+            isSelected: plan.tools.isNotEmpty,
+            onPressed: _isStreaming ? null : () => _selectTools(plan.provider),
+          ),
+        if (plan != null && !_isStreaming)
+          DictationButton(controller: inputController),
+        IconButton.filled(
+          tooltip: _isStreaming
+              ? (l.chinese ? '停止生成' : 'Stop')
+              : (l.chinese ? '发送' : 'Send'),
+          icon: Icon(_isStreaming ? Icons.stop : Icons.send, size: 19),
+          onPressed: _isStreaming
+              ? _cancelStreaming
+              : plan == null
+              ? null
+              : _sendMessage,
+        ),
+      ],
+    );
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+      child: Material(
+        color: colors.surfaceContainerLowest,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: colors.outlineVariant),
+        ),
+        elevation: 2,
+        shadowColor: colors.shadow.withValues(alpha: .14),
+        clipBehavior: Clip.antiAlias,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: aiService),
+                  if (currentProvider != null)
+                    IconButton(
+                      tooltip: l.settingsAiProviderSelectModel,
+                      onPressed: _isStreaming ? null : pickModel,
+                      icon: const Icon(Icons.tune_rounded, size: 19),
                     ),
-                    onPressed: _isStreaming
-                        ? null
-                        : () => _selectTools(plan.provider),
-                  ),
-              ],
-            ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                if (currentProvider != null)
-                  WebSearchButton(
-                    provider: currentProvider,
-                    enabled: !_isStreaming,
-                    choice: _searchChoice,
-                    onChanged: (choice) => setState(() {
-                      _searchChoice = choice;
-                      _authorizedTools = null;
-                    }),
-                    switchModel: (model) => ref
-                        .read(aiProvidersProvider.notifier)
-                        .updateProvider(currentProvider.copyWith(model: model)),
-                  ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    reverse: true,
-                    child: Row(
-                      spacing: 8,
-                      children: quickPrompts.map((prompt) {
-                        return ActionChip(
-                          // labelPadding: EdgeInsets.all(0),
-                          label: Text(prompt['label']!),
-                          onPressed: () => _useQuickPrompt(prompt['prompt']!),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: 4),
-            TextField(
-              controller: inputController,
-              onChanged: (text) {
-                if (text.isEmpty && _selection) {
-                  setState(() {
-                    _selection = false;
-                    _quotes.clear();
-                  });
-                }
-              },
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: L10n.of(context).aiHintInputPlaceholder,
-                border: InputBorder.none,
-              ),
-              maxLines: 5,
-              minLines: 1,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _sendMessage(),
-            ),
-            SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Flexible(child: aiService),
-                      if (currentProvider != null)
-                        IconButton(
-                          icon: const Icon(Icons.tune, size: 16),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: _isStreaming
-                              ? null
-                              : () async {
-                                  final selected = await showModelPickerDialog(
-                                    context: context,
-                                    provider: currentProvider,
-                                    currentModel: currentProvider.model,
-                                  );
-                                  if (mounted &&
-                                      selected != null &&
-                                      selected != currentProvider.model) {
-                                    _searchChoice = null;
-                                    ref
-                                        .read(aiProvidersProvider.notifier)
-                                        .updateProvider(
-                                          currentProvider.copyWith(
-                                            model: selected,
-                                          ),
-                                        );
-                                  }
-                                },
+                  PopupMenuButton<String>(
+                    tooltip: l.tryAQuickPrompt,
+                    icon: const Icon(Icons.bolt_rounded, size: 21),
+                    onSelected: _useQuickPrompt,
+                    itemBuilder: (_) => [
+                      for (final prompt in quickPrompts)
+                        PopupMenuItem(
+                          value: prompt['prompt'],
+                          child: Text(prompt['label']!),
                         ),
                     ],
                   ),
-                ),
-                if (plan != null && !_isStreaming)
-                  DictationButton(controller: inputController),
-                IconButton(
-                  icon: Icon(_isStreaming ? Icons.stop : Icons.send, size: 18),
-                  onPressed: _isStreaming
-                      ? _cancelStreaming
-                      : plan == null
+                ],
+              ),
+              Material(
+                color: plan == null
+                    ? colors.errorContainer.withValues(alpha: .35)
+                    : colors.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: _isStreaming
                       ? null
-                      : _sendMessage,
+                      : setup
+                      ? configure
+                      : canUseTools && plan != null
+                      ? () => _selectTools(plan.provider)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          plan == null
+                              ? Icons.info_outline_rounded
+                              : Icons.shield_outlined,
+                          size: 16,
+                          color: statusColor,
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            status(),
+                            key: const ValueKey('chat-recipient'),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: statusColor,
+                            ),
+                          ),
+                        ),
+                        if (setup) ...[
+                          const SizedBox(width: 6),
+                          Text(
+                            l.chinese ? '去配置' : 'Set up',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: colors.primary,
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: colors.primary,
+                            size: 18,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-              ],
-            ),
-          ],
+              ),
+              TextField(
+                controller: inputController,
+                onChanged: (text) {
+                  if (text.isEmpty && _selection) {
+                    setState(() {
+                      _selection = false;
+                      _quotes.clear();
+                    });
+                  }
+                },
+                decoration: InputDecoration(
+                  contentPadding: const EdgeInsets.symmetric(
+                    vertical: 14,
+                    horizontal: 4,
+                  ),
+                  filled: false,
+                  hintText: l.aiHintInputPlaceholder,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                ),
+                maxLines: 5,
+                minLines: 1,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _sendMessage(),
+              ),
+              LayoutBuilder(
+                builder: (context, box) {
+                  if (box.maxWidth < 420 && currentProvider != null) {
+                    return Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      runSpacing: 4,
+                      children: [
+                        controls,
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: actions,
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: controls),
+                      actions,
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
+  }
 
+  @override
+  Widget build(BuildContext context) {
+    final providers = ref.watch(aiProvidersProvider);
+    final inputBox = ListenableBuilder(
+      listenable: Prefs(),
+      builder: (context, _) => _buildComposer(context, providers),
+    );
     Widget buildEmptyState() {
       final theme = Theme.of(context);
 
@@ -862,31 +935,33 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
         children: [
           if (widget.quickPromptChips.isEmpty)
             Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    L10n.of(context).tryAQuickPrompt,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _suggestedPrompts
-                        .map(
-                          (prompt) => GestureDetector(
-                            onLongPress: () => _useQuickPrompt(prompt),
-                            child: ActionChip(
-                              label: Text(prompt),
-                              onPressed: () => _useQuickPrompt(prompt),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      L10n.of(context).tryAQuickPrompt,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _suggestedPrompts
+                          .map(
+                            (prompt) => GestureDetector(
+                              onLongPress: () => _useQuickPrompt(prompt),
+                              child: ActionChip(
+                                label: Text(prompt),
+                                onPressed: () => _useQuickPrompt(prompt),
+                              ),
                             ),
-                          ),
-                        )
-                        .toList(growable: false),
-                  ),
-                ],
+                          )
+                          .toList(growable: false),
+                    ),
+                  ],
+                ),
               ),
             ),
           buildQuickChipColumn(),
@@ -923,27 +998,25 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
           EnvVar.isAppStore &&
               Prefs().shouldShowHint(HintKey.aiDataSharingConsent)
           ? _buildDataSharingConsent(context)
-          : Column(
-              children: [
-                Expanded(
-                  child: ref
-                      .watch(aiChatProvider)
-                      .when(
-                        data: (messages) {
-                          if (messages.isEmpty) {
-                            return buildEmptyState();
-                          }
-
-                          return _buildMessageList(messages);
-                        },
-                        loading: () =>
-                            Skeletonizer.zone(child: Bone.multiText()),
-                        error: (error, stack) =>
-                            Center(child: Text('error: $error')),
-                      ),
-                ),
-                inputBox,
-              ],
+          : LayoutBuilder(
+              builder: (context, constraints) => Column(
+                children: [
+                  Expanded(
+                    child: _ChatMessages(
+                      controller: _scrollController,
+                      streaming: _isStreaming,
+                      empty: buildEmptyState,
+                      item: _buildMessageItem,
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: constraints.maxHeight * .8,
+                    ),
+                    child: inputBox,
+                  ),
+                ],
+              ),
             ),
     );
   }
@@ -1002,19 +1075,12 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     );
   }
 
-  Widget _buildMessageList(List<ChatMessage> messages) {
-    return ListView.builder(
-      controller: _scrollController,
-      itemCount: messages.length,
-      itemBuilder: (context, index) {
-        final message = messages[index];
-        final isStreaming = _isStreaming && index == messages.length - 1;
-        return _buildMessageItem(message, index, isStreaming);
-      },
-    );
-  }
-
-  Widget _buildMessageItem(ChatMessage message, int index, bool isStreaming) {
+  Widget _buildMessageItem(
+    ChatMessage message,
+    int index,
+    bool isStreaming,
+    ChatMessage? lastAssistantMessage,
+  ) {
     final isUser = message is HumanChatMessage;
     final id = ref.read(aiChatProvider.notifier).currentSessionId();
     final origin = id == null || isUser || isStreaming
@@ -1030,7 +1096,6 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
         ? null
         : parseReasoningContent(content);
     final isLongMessage = content.length > 300;
-    final lastAssistantMessage = _getLastAssistantMessage();
 
     return Padding(
       padding: EdgeInsets.only(
@@ -1078,7 +1143,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                         ),
                         subtitle: Text('${quote.label} · 回到原文'),
                         onTap: () async {
-                          final ok = await epubPlayerKey.currentState
+                          final ok = await ReaderScope.of(context)?.player
                               ?.returnToSource(quote);
                           if (ok != true) {
                             AnxToast.show('请先打开对应版本的原书，未跳转');

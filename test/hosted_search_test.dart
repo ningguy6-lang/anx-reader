@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/lang_list.dart';
+import 'package:anx_reader/enums/ai_reasoning_effort.dart';
+import 'package:anx_reader/service/ai/model_reasoning.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/providers/ai_chat.dart';
@@ -143,6 +145,188 @@ void main() {
       );
   });
   tearDown(() => dio.close(force: true));
+  final custom = ds.copyWith(
+    id: '${customAiPrefix}proxy',
+    url: 'https://example.invalid:8080/team/chat/completions?api-version=v3',
+    model: 'private-alias',
+  );
+
+  test(
+    'custom search pins URL and model, keeps chat effort and returns citations',
+    () async {
+      for (final url in [
+        custom.url,
+        'https://example.invalid/gateway/run?tenant=one',
+        'https://api.openai.com/v1/chat/completions',
+      ]) {
+        final p = custom
+            .copyWith(url: url)
+            .chooseEffort(AiReasoningEffort.xhigh);
+        final answer = await search(p, SearchMode.configured).ask(turns);
+        final request = sent.last;
+        expect(request.uri.toString(), url);
+        expect(request.followRedirects, isFalse);
+        expect(request.headers['Authorization'], 'Bearer fake-key');
+        expect(request.data['model'], 'private-alias');
+        expect(request.data['web_search_options'], {});
+        expect(request.data['reasoning_effort'], 'xhigh');
+        expect(request.data['reasoning'], isNull);
+        expect(request.data['tools'], isNull);
+        expect(request.data['messages'].last['content'], 'question');
+        expect(answer.sources.single.title, 'Example');
+      }
+      expect(sent, hasLength(3));
+    },
+  );
+
+  test(
+    'custom Responses and Claude use their own formats without rerouting',
+    () async {
+      final p = custom
+          .copyWith(
+            url: 'https://gateway.invalid:8080/dev/responses?version=beta',
+          )
+          .chooseEffort(AiReasoningEffort.high);
+      reply = responses;
+      await search(p, SearchMode.configured).ask(turns);
+      expect(sent.single.uri.toString(), p.url);
+      expect(sent.single.data['reasoning'], {'effort': 'high'});
+      expect(sent.single.data['input'].last['content'], 'question');
+      expect(sent.single.data['tools'], [
+        {'type': 'web_search'},
+      ]);
+      expect(sent.single.data['web_search_options'], isNull);
+      final claude = custom
+          .copyWith(
+            protocol: AiProtocol.claude,
+            url: 'https://gateway.invalid:8080/run?version=beta',
+          )
+          .chooseEffort(AiReasoningEffort.medium);
+      reply = {
+        'content': [
+          {
+            'type': 'text',
+            'text': 'ok',
+            'citations': [link],
+          },
+        ],
+      };
+      final answer = await search(claude, SearchMode.configured).ask(turns);
+      expect(answer.sources.single.title, 'Example');
+      final request = sent.last;
+      expect(request.uri.toString(), claude.url);
+      expect(request.headers['Authorization'], isNull);
+      expect(request.headers['x-api-key'], 'fake-key');
+      expect(request.data['tools'].single['type'], 'web_search_20250305');
+      expect(request.data['system'], 'format');
+      expect(request.data['output_config'], {'effort': 'medium'});
+      expect(request.data['model'], claude.model);
+      expect(sent, hasLength(2));
+    },
+  );
+
+  test(
+    'custom search does not forward malformed addresses or disabled search',
+    () async {
+      for (final p in [
+        custom.copyWith(model: ''),
+        custom.copyWith(enabled: false),
+        custom.copyWith(url: 'https://proxy.invalid/chat?token=secret'),
+        custom.copyWith(url: 'https://user@proxy.invalid/chat'),
+        custom.copyWith(url: 'file:///invalid'),
+      ]) {
+        await expectLater(
+          search(p, SearchMode.configured).ask(turns),
+          throwsA(isA<SearchFailure>()),
+        );
+      }
+      await expectLater(
+        search(custom, SearchMode.off).ask(turns),
+        throwsA(isA<SearchFailure>()),
+      );
+      expect(sent, isEmpty);
+    },
+  );
+
+  test(
+    'rejected search surfaces status and safe codes without resending',
+    () async {
+      final labels = await L10n.delegate.load(const Locale('zh'));
+      for (final code in [400, 200, 403, 429]) {
+        status = code;
+        reply = {
+          'error': {
+            'code': 'unsupported_parameter',
+            'message': 'fake-key PRIVATE NOTES',
+          },
+        };
+        try {
+          await search(custom, SearchMode.configured).ask(turns);
+          fail('Expected a rejection');
+        } on SearchFailure catch (error) {
+          final message = webSearchError(labels, error);
+          expect(message, contains('HTTP $code'));
+          expect(message, contains('unsupported_parameter'));
+          expect(message, isNot(contains('fake-key')));
+          expect(message, isNot(contains('PRIVATE')));
+        }
+      }
+      status = 200;
+      reply = {
+        'content': [
+          {
+            'type': 'web_search_tool_result',
+            'content': {
+              'type': 'web_search_tool_result_error',
+              'error_code': 'max_uses_exceeded',
+            },
+          },
+          {'type': 'text', 'text': 'unverified'},
+        ],
+      };
+      await expectLater(
+        search(
+          custom.copyWith(protocol: AiProtocol.claude),
+          SearchMode.configured,
+        ).ask(turns),
+        throwsA(
+          isA<SearchFailure>().having(
+            (e) => e.failure?.code,
+            'tool error',
+            'max_uses_exceeded',
+          ),
+        ),
+      );
+      expect(sent, hasLength(5));
+    },
+  );
+
+  test(
+    'configured web chat preserves model effort and provider wire format',
+    () async {
+      await search(ds, SearchMode.configured).ask(turns);
+      expect(sent.last.data, isNot(contains('thinking')));
+      await search(
+        ds.chooseEffort(AiReasoningEffort.none),
+        SearchMode.configured,
+      ).ask(turns);
+      expect(sent.last.data['thinking'], {'type': 'disabled'});
+      expect(sent.last.data, isNot(contains('reasoning_effort')));
+      await search(
+        ds.chooseEffort(AiReasoningEffort.low),
+        SearchMode.configured,
+      ).ask(turns);
+      expect(sent.last.data['reasoning_effort'], 'low');
+      expect(sent.last.data['tools'].single['type'], 'deepseek_web_search');
+      reply = responses;
+      await search(
+        gpt.chooseEffort(AiReasoningEffort.xhigh),
+        SearchMode.configured,
+      ).ask(turns);
+      expect(sent.last.data['reasoning'], {'effort': 'xhigh'});
+      expect(sent.last.data, isNot(contains('reasoning_effort')));
+    },
+  );
 
   test('DeepSeek ordinary vs deep use server search only, code point citations and clean history', () async {
     for (final mode in [SearchMode.standard, SearchMode.deep]) {

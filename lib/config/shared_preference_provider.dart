@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:core';
 
 import 'package:anx_reader/enums/ai_prompts.dart';
-import 'package:anx_reader/models/ai_provider.dart' show isCustomAiProfile;
+import 'package:anx_reader/models/ai_provider.dart'
+    show AiProvider, isCustomAiProfile;
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:anx_reader/enums/bgimg_alignment.dart';
 import 'package:anx_reader/enums/bgimg_type.dart';
 import 'package:anx_reader/enums/convert_chinese_mode.dart';
@@ -12,7 +14,6 @@ import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/enums/reading_info.dart';
 import 'package:anx_reader/enums/sort_field.dart';
 import 'package:anx_reader/enums/sort_order.dart';
-import 'package:anx_reader/enums/sync_protocol.dart';
 import 'package:anx_reader/enums/translation_mode.dart';
 import 'package:anx_reader/enums/writing_mode.dart';
 import 'package:anx_reader/enums/text_alignment.dart';
@@ -22,8 +23,7 @@ import 'package:anx_reader/enums/search_display_mode.dart';
 import 'package:anx_reader/service/search/search_engine.dart';
 import 'package:anx_reader/enums/bgimg_fit.dart';
 import 'package:anx_reader/enums/code_highlight_theme.dart';
-import 'package:anx_reader/main.dart';
-import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+
 import 'package:flutter/material.dart';
 import 'package:anx_reader/models/bgimg.dart';
 import 'package:anx_reader/models/book_style.dart';
@@ -48,244 +48,70 @@ import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/widgets/reading_page/style_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+part 'appearance_preferences.dart';
+part 'voice_preferences.dart';
+part 'ai_preferences.dart';
+part 'backup_preferences.dart';
+
 const String prefsBackupVersionKey = '__prefsBackupVersion';
 const int prefsBackupSchemaVersion = 1;
 const String _prefsBackupEntryTypeKey = 'type';
 const String _prefsBackupEntryValueKey = 'value';
 
 const _analysisReminderKey = 'readingAnalysisApprovedScope';
+const _toolApprovalsKey = 'chatToolApprovals';
 const Set<String> _prefsImportSkipKeys = {
+  _toolApprovalsKey,
   _analysisReminderKey,
   'iapPurchaseStatus',
   'iapLastCheckTime',
 };
 
-class Prefs extends ChangeNotifier {
+abstract class _PreferencesBase extends ChangeNotifier {
   late SharedPreferences prefs;
+  Future<bool> _storeText(String key, String? text) async {
+    try {
+      if (await (text == null
+          ? prefs.remove(key)
+          : prefs.setString(key, text))) {
+        notifyListeners();
+        return true;
+      }
+    } catch (_) {}
+    try {
+      await prefs.reload();
+    } catch (_) {}
+    return false;
+  }
+}
+
+class Prefs extends _PreferencesBase
+    with
+        _AppearancePreferences,
+        _VoicePreferences,
+        _AiPreferences,
+        _BackupPreferences {
   static final Prefs _instance = Prefs._internal();
 
   factory Prefs() {
     return _instance;
   }
 
-  Prefs._internal() {
-    initPrefs();
-  }
+  Prefs._internal();
+  Future<void>? _initializing;
 
   static const String _chapterSplitSelectedRuleKey =
       'chapterSplitSelectedRuleId';
   static const String _chapterSplitCustomRulesKey = 'chapterSplitCustomRules';
   static const String _statisticsDashboardTilesKey = 'statisticsDashboardTiles';
-  static const String _enabledAiToolsKey = 'enabledAiTools';
-  static const String _userPromptsKey = 'userPrompts';
 
-  Future<void> initPrefs() async {
+  Future<void> initPrefs() => _initializing ??= _initialize().whenComplete(() {
+    _initializing = null;
+  });
+  Future<void> _initialize() async {
     prefs = await SharedPreferences.getInstance();
     saveBeginDate();
     notifyListeners();
-  }
-
-  Future<Map<String, dynamic>> buildPrefsBackupMap() async {
-    Map<String, Object?>? encodePrefsBackupEntry(Object? value) {
-      if (value is bool) {
-        return <String, Object?>{
-          _prefsBackupEntryTypeKey: 'bool',
-          _prefsBackupEntryValueKey: value,
-        };
-      }
-      if (value is int) {
-        return <String, Object?>{
-          _prefsBackupEntryTypeKey: 'int',
-          _prefsBackupEntryValueKey: value,
-        };
-      }
-      if (value is double) {
-        return <String, Object?>{
-          _prefsBackupEntryTypeKey: 'double',
-          _prefsBackupEntryValueKey: value,
-        };
-      }
-      if (value is String) {
-        return <String, Object?>{
-          _prefsBackupEntryTypeKey: 'string',
-          _prefsBackupEntryValueKey: value,
-        };
-      }
-      if (value is List) {
-        final bool allStrings =
-            value.every((dynamic element) => element is String);
-        if (allStrings) {
-          return <String, Object?>{
-            _prefsBackupEntryTypeKey: 'stringList',
-            _prefsBackupEntryValueKey:
-                List<String>.from(value, growable: false),
-          };
-        }
-      }
-      return null;
-    }
-
-    final Map<String, dynamic> backup = <String, dynamic>{
-      prefsBackupVersionKey: prefsBackupSchemaVersion,
-    };
-    for (final String key in prefs.getKeys()) {
-      if (key == _analysisReminderKey) continue;
-      final Object? value = prefs.get(key);
-      final Map<String, Object?>? encoded = encodePrefsBackupEntry(value);
-      if (encoded != null) {
-        backup[key] = encoded;
-      }
-    }
-    return backup;
-  }
-
-  Future<void> applyPrefsBackupMap(Map<String, dynamic> backup) async {
-    for (final MapEntry<String, dynamic> entry in backup.entries) {
-      final String key = entry.key;
-      if (key == prefsBackupVersionKey || _prefsImportSkipKeys.contains(key)) {
-        continue;
-      }
-      final dynamic entryValue = entry.value;
-      if (entryValue is! Map) continue;
-      final dynamic type = entryValue[_prefsBackupEntryTypeKey];
-      final dynamic value = entryValue[_prefsBackupEntryValueKey];
-      if (type is! String) continue;
-      switch (type) {
-        case 'bool':
-          if (value is bool) await prefs.setBool(key, value);
-          break;
-        case 'int':
-          if (value is int) await prefs.setInt(key, value);
-          break;
-        case 'double':
-          if (value is num) await prefs.setDouble(key, value.toDouble());
-          break;
-        case 'string':
-          if (value is String) await prefs.setString(key, value);
-          break;
-        case 'stringList':
-          if (value is List) {
-            final List<String> list =
-                value.map((dynamic v) => v as String).toList();
-            await prefs.setStringList(key, list);
-          }
-          break;
-        default:
-          continue;
-      }
-    }
-    notifyListeners();
-  }
-
-  Color get themeColor {
-    int colorValue = prefs.getInt('themeColor') ?? Colors.blue.value;
-    return Color(colorValue);
-  }
-
-  Future<void> saveThemeToPrefs(int colorValue) async {
-    await prefs.setInt('themeColor', colorValue);
-    notifyListeners();
-  }
-
-  Locale? get locale {
-    String? localeCode = prefs.getString('locale');
-    if (localeCode == null || localeCode == 'System') return null;
-    if (localeCode.contains('-')) {
-      List<String> codes = localeCode.split('-');
-      return Locale(codes[0], codes[1]);
-    }
-    return Locale(localeCode);
-  }
-
-  Future<void> saveLocaleToPrefs(String localeCode) async {
-    await prefs.setString('locale', localeCode);
-    notifyListeners();
-  }
-
-  bool get showVoiceAssistant =>
-      prefs.getBool('showVoiceAssistant') ??
-      switch (defaultTargetPlatform) {
-        TargetPlatform.macOS || TargetPlatform.windows || TargetPlatform.linux =>
-          false,
-        _ => true,
-      };
-
-  set showVoiceAssistant(bool visible) {
-    prefs.setBool('showVoiceAssistant', visible);
-    notifyListeners();
-  }
-
-  String get _voiceShortcutKey => 'voiceShortcut.${defaultTargetPlatform.name}';
-
-  VoiceShortcut? get voiceShortcut {
-    final saved = prefs.get(_voiceShortcutKey);
-    return VoiceShortcut.load(saved is String ? saved : null);
-  }
-
-  Future<void> saveVoiceShortcut(VoiceShortcut shortcut) async {
-    final previous = voiceShortcut;
-    if (previous == null || previous.code == shortcut.code) return;
-    await shortcut.applyToHost();
-    try {
-      final saved = shortcut.code == VoiceShortcut.standard?.code
-          ? await prefs.remove(_voiceShortcutKey)
-          : await prefs.setString(_voiceShortcutKey, shortcut.code);
-      if (!saved) throw StateError('Could not save voice shortcut');
-    } catch (_) {
-      await previous.applyToHost();
-      await prefs.reload();
-      rethrow;
-    }
-    notifyListeners();
-  }
-
-  ThemeMode get themeMode {
-    String themeMode = prefs.getString('themeMode') ?? 'system';
-    switch (themeMode) {
-      case 'dark':
-        return ThemeMode.dark;
-      case 'light':
-        return ThemeMode.light;
-      default:
-        return ThemeMode.system;
-    }
-  }
-
-  Future<void> saveThemeModeToPrefs(String themeMode) async {
-    await prefs.setString('themeMode', themeMode);
-    notifyListeners();
-  }
-
-  Future<void> saveBookStyleToPrefs(BookStyle bookStyle) async {
-    await prefs.setString('readStyle', bookStyle.toJson());
-    notifyListeners();
-  }
-
-  BookStyle get bookStyle {
-    String? bookStyleJson = prefs.getString('readStyle');
-    if (bookStyleJson == null) return BookStyle();
-    return BookStyle.fromJson(bookStyleJson);
-  }
-
-  void removeBookStyle() {
-    prefs.remove('readStyle');
-    notifyListeners();
-  }
-
-  void saveReadThemeToPrefs(ReadTheme readTheme) {
-    prefs.setString('readTheme', readTheme.toJson());
-    notifyListeners();
-  }
-
-  ReadTheme get readTheme {
-    String? readThemeJson = prefs.getString('readTheme');
-    if (readThemeJson == null) {
-      return ReadTheme(
-          backgroundColor: 'FFFBFBF3',
-          textColor: 'FF343434',
-          backgroundImagePath: '');
-    }
-    return ReadTheme.fromJson(readThemeJson);
   }
 
   void saveBeginDate() {
@@ -302,38 +128,12 @@ class Prefs extends ChangeNotifier {
   }
 
   // Sync protocol selection
-  String? get syncProtocol {
-    return prefs.getString('syncProtocol');
-  }
-
-  set syncProtocol(String? protocol) {
-    if (protocol != null) {
-      prefs.setString('syncProtocol', protocol);
-    } else {
-      prefs.remove('syncProtocol');
-    }
-    notifyListeners();
-  }
-
-  // Retired clients must not rehydrate old WebDAV credentials from prefs.
-  Map<String, dynamic> getSyncInfo(SyncProtocol protocol) => const {};
-
-  void saveWebdavStatus(bool status) {
-    prefs.setBool('webdavStatus', status);
-    notifyListeners();
-  }
-
   bool get askBeforeRemovingLocalBook =>
       prefs.getBool('askBeforeRemovingLocalBook') ?? true;
 
   Future<void> setAskBeforeRemovingLocalBook(bool value) async {
     await prefs.setBool('askBeforeRemovingLocalBook', value);
     notifyListeners();
-  }
-
-  bool get webdavStatus {
-    // Legacy plaintext transport is retired. Do not mutate saved preferences.
-    return false;
   }
 
   void saveClearLogWhenStart(bool status) {
@@ -388,8 +188,9 @@ class Prefs extends ChangeNotifier {
 
   StatisticsDashboardTileType? _statisticsDashboardTileFromName(String name) {
     try {
-      return StatisticsDashboardTileType.values
-          .firstWhere((element) => element.name == name);
+      return StatisticsDashboardTileType.values.firstWhere(
+        (element) => element.name == name,
+      );
     } catch (_) {
       return null;
     }
@@ -473,209 +274,6 @@ class Prefs extends ChangeNotifier {
     return prefs.getString('annotationColor') ?? '66CCFF';
   }
 
-  set ttsVolume(double volume) {
-    prefs.setDouble('ttsVolume', volume);
-    notifyListeners();
-  }
-
-  double get ttsVolume {
-    return prefs.getDouble('ttsVolume') ?? 1.0;
-  }
-
-  set ttsPitch(double pitch) {
-    prefs.setDouble('ttsPitch', pitch);
-    notifyListeners();
-  }
-
-  double get ttsPitch {
-    return prefs.getDouble('ttsPitch') ?? 1.0;
-  }
-
-  set ttsRate(double rate) {
-    prefs.setDouble('ttsRate', rate);
-    notifyListeners();
-  }
-
-  double get ttsRate {
-    return prefs.getDouble('ttsRate') ?? 0.6;
-  }
-
-  void setTtsVoiceModel(String serviceId, String shortName) {
-    prefs.setString('ttsVoiceModel_$serviceId', shortName);
-    notifyListeners();
-  }
-
-  void removeTtsVoiceModel(String serviceId) {
-    prefs.remove('ttsVoiceModel_$serviceId');
-    notifyListeners();
-  }
-
-  String getTtsVoiceModel(String serviceId) {
-    return prefs.getString('ttsVoiceModel_$serviceId') ?? '';
-  }
-
-  bool get ttsAutoNextChapter => prefs.getBool('ttsAutoNextChapter') ?? true;
-
-  set ttsAutoNextChapter(bool enabled) {
-    prefs.setBool('ttsAutoNextChapter', enabled);
-    notifyListeners();
-  }
-
-  set ttsService(String serviceId) {
-    prefs.setString('ttsService', serviceId);
-    notifyListeners();
-  }
-
-  String get ttsService {
-    String? service = prefs.getString('ttsService');
-    if (service != null) return service;
-
-    // Migration/Fallback
-    bool isSystem = prefs.getBool('isSystemTts') ??
-        true; // Default to system if nothing set
-    if (!isSystem) {
-      // Check if there was an online service set
-      String? online = prefs.getString('onlineTtsService');
-      if (online != null) return online;
-    }
-    return 'system';
-  }
-
-  Map<String, dynamic> getOnlineTtsConfig(String serviceId) {
-    String? json = prefs.getString('onlineTtsConfig_$serviceId');
-    if (json == null) return {};
-    try {
-      return jsonDecode(json) as Map<String, dynamic>;
-    } catch (e) {
-      return {};
-    }
-  }
-
-  Future<void> saveOnlineTtsConfig(
-      String serviceId, Map<String, dynamic> config) async {
-    await prefs.setString('onlineTtsConfig_$serviceId', jsonEncode(config));
-    notifyListeners();
-  }
-
-  set pageTurnStyle(PageTurn style) {
-    prefs.setString('pageTurnStyle', style.name);
-    notifyListeners();
-  }
-
-  PageTurn get pageTurnStyle {
-    String? style = prefs.getString('pageTurnStyle');
-    if (style == null) return PageTurn.slide;
-    return PageTurn.values.firstWhere((element) => element.name == style);
-  }
-
-  final readingFontRevision = ValueNotifier(0);
-  static const _bookFontPrefix = 'readingFont.book.';
-
-  FontModel? _storedFont(String key, {bool checkFile = true}) {
-    try {
-      final raw = prefs.getString(key);
-      if (raw == null) return null;
-      final face = FontModel.fromJson(raw);
-      return !checkFile || FontLibrary.available(face) ? face : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  FontModel get font => _storedFont('font') ?? FontModel.book;
-  FontModel? bookFont(int bookId) => _storedFont('$_bookFontPrefix$bookId');
-  FontModel readingFontFor(int? bookId) =>
-      (bookId == null ? null : bookFont(bookId)) ?? font;
-
-  FontModel? _appFont;
-  FontModel? get appFont => _appFont;
-  String get displayFont => _appFont?.name ?? 'SourceHanSerif';
-
-  Future<void> restoreAppFont() async {
-    final face = _storedFont('appFont');
-    _appFont = null;
-    if (face != null && face.isLocal) {
-      try {
-        await FontLibrary.load(face);
-        _appFont = face;
-      } catch (_) {
-        // A missing or unreadable font cannot prevent application startup.
-      }
-    }
-    notifyListeners();
-  }
-
-  Future<void> setFontFor(FontScope scope, FontModel? face, {int? bookId}) async {
-    final key = switch (scope) {
-      FontScope.reading => 'font',
-      FontScope.book when bookId != null && bookId > 0 => '$_bookFontPrefix$bookId',
-      FontScope.book => throw ArgumentError('请选择一本书'),
-      FontScope.app => 'appFont',
-    };
-    if (face != null && !FontLibrary.available(face)) {
-      throw StateError('找不到字体文件');
-    }
-    if (scope == FontScope.app) {
-      if (face != null && face.isLocal) {
-        await FontLibrary.load(face);
-      } else {
-        face = null;
-      }
-    }
-    final saved = face == null
-        ? await prefs.remove(key)
-        : await prefs.setString(key, face.toJson());
-    if (!saved) throw StateError('无法保存字体设置');
-    if (scope == FontScope.app) {
-      _appFont = face;
-    } else {
-      readingFontRevision.value++;
-    }
-    notifyListeners();
-  }
-
-  Future<void> forgetFont(String filename) async {
-    for (final key in prefs.getKeys()) {
-      if (key != 'font' && key != 'appFont' && key != 'excerptShareFont' &&
-          !key.startsWith(_bookFontPrefix)) {
-        continue;
-      }
-      if (_storedFont(key, checkFile: false)?.path == filename) {
-        await prefs.remove(key);
-      }
-    }
-    if (_appFont?.path == filename) _appFont = null;
-    readingFontRevision.value++;
-    notifyListeners();
-  }
-
-  set trueDarkMode(bool status) {
-    prefs.setBool('trueDarkMode', status);
-    notifyListeners();
-  }
-
-  bool get trueDarkMode {
-    return prefs.getBool('trueDarkMode') ?? false;
-  }
-
-  set eInkMode(bool status) {
-    prefs.setBool('eInkMode', status);
-    // E-ink refreshes poorly with motion; force open-book Hero off.
-    if (status) {
-      prefs.setBool('openBookAnimation', false);
-    }
-    SmartDialog.config.custom = SmartConfigCustom(
-      maskColor: Colors.black.withAlpha(35),
-      useAnimation: !status,
-      animationType: SmartAnimationType.centerFade_otherSlide,
-    );
-    notifyListeners();
-  }
-
-  bool get eInkMode {
-    return prefs.getBool('eInkMode') ?? false;
-  }
-
   set translateService(TranslateService service) {
     prefs.setString('translateService', service.name);
     notifyListeners();
@@ -683,8 +281,9 @@ class Prefs extends ChangeNotifier {
 
   TranslateService get translateService {
     final saved = prefs.getString('translateService');
-    final service =
-        saved == null ? TranslateService.ai : getTranslateService(saved);
+    final service = saved == null
+        ? TranslateService.ai
+        : getTranslateService(saved);
     return service == TranslateService.ai && !EnvVar.enableAIFeature
         ? TranslateService.bingWeb
         : service;
@@ -784,23 +383,6 @@ class Prefs extends ChangeNotifier {
         : getLang(saved);
   }
 
-  set aiRpm(int rpm) {
-    prefs.setInt('aiRpm', rpm);
-    notifyListeners();
-  }
-
-  /// Maximum AI requests per minute across all AI features. 0 means unlimited.
-  int get aiRpm {
-    // Migrate from old fullTextTranslateRpm key if present
-    final legacy = prefs.getInt('fullTextTranslateRpm');
-    if (legacy != null) {
-      prefs.setInt('aiRpm', legacy);
-      prefs.remove('fullTextTranslateRpm');
-      return legacy;
-    }
-    return prefs.getInt('aiRpm') ?? 0;
-  }
-
   // set convertChineseMode(ConvertChineseMode mode) {
   //   prefs.setString('convertChineseMode', mode.name);
   //   notifyListeners();
@@ -819,10 +401,7 @@ class Prefs extends ChangeNotifier {
   ReadingRules get readingRules {
     String? rulesJson = prefs.getString('readingRules');
     if (rulesJson == null) {
-      return ReadingRules(
-        convertChineseMode: ConvertChineseMode.none,
-        bionicReading: false,
-      );
+      return ReadingRules(convertChineseMode: ConvertChineseMode.none);
     }
     return ReadingRules.fromJson(rulesJson);
   }
@@ -858,10 +437,7 @@ class Prefs extends ChangeNotifier {
   }
 
   List<ChapterSplitRule> get allChapterSplitRules {
-    return [
-      ...builtinChapterSplitRules,
-      ...chapterSplitCustomRules,
-    ];
+    return [...builtinChapterSplitRules, ...chapterSplitCustomRules];
   }
 
   String? get _storedChapterSplitRuleId {
@@ -964,125 +540,6 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  void saveAiConfig(String identifier, Map<String, String> config) {
-    prefs.setString('aiConfig_$identifier', jsonEncode(config));
-    notifyListeners();
-  }
-
-  Map<String, String> getAiConfig(String identifier) {
-    String? aiConfigJson = prefs.getString('aiConfig_$identifier');
-    if (aiConfigJson == null) {
-      return {};
-    }
-    Map<String, dynamic> decoded = jsonDecode(aiConfigJson);
-    return decoded.map((key, value) => MapEntry(key, value.toString()));
-  }
-
-  set selectedAiService(String identifier) {
-    prefs.setString('selectedAiService', identifier);
-    notifyListeners();
-  }
-
-  String get selectedAiService {
-    return prefs.getString('selectedAiService') ?? 'openai';
-  }
-
-  void deleteAiConfig(String identifier) {
-    prefs.remove('aiConfig_$identifier');
-    notifyListeners();
-  }
-
-  void saveAiProviders(List<dynamic> providers) {
-    final jsonList = providers.map((p) {
-      final raw = p is Map<String, dynamic>
-          ? p
-          : p.toJson() as Map<String, dynamic>;
-      final id = raw['id'];
-      if (id is String && isCustomAiProfile(id)) {
-        return {...raw, 'apiKeys': <dynamic>[]};
-      }
-      return raw;
-    }).toList();
-    prefs.setString('aiProviders', jsonEncode(jsonList));
-    notifyListeners();
-  }
-
-  List<dynamic> getAiProviders() {
-    String? jsonString = prefs.getString('aiProviders');
-    if (jsonString == null) {
-      return [];
-    }
-    try {
-      final List<dynamic> decoded = jsonDecode(jsonString);
-      // Import will be handled in ai_providers.dart to avoid circular dependency
-      return decoded;
-    } catch (e) {
-      return [];
-    }
-  }
-
-  // Remember only the disclosure scope on this device, never the report.
-  String? get readingAnalysisApprovedScope => prefs.getString(_analysisReminderKey);
-
-  Future<void> setReadingAnalysisApprovedScope(String? scope) async {
-    if (scope == null) {
-      await prefs.remove(_analysisReminderKey);
-    } else {
-      await prefs.setString(_analysisReminderKey, scope);
-    }
-    notifyListeners();
-  }
-
-  void saveAiPrompt(AiPrompts identifier, String prompt) {
-    prefs.setString('aiPrompt_${identifier.name}', prompt);
-    notifyListeners();
-  }
-
-  String getAiPrompt(AiPrompts identifier) {
-    String? aiPrompt = prefs.getString('aiPrompt_${identifier.name}');
-    if (aiPrompt == null) {
-      return identifier.getPrompt();
-    }
-    return aiPrompt;
-  }
-
-  void deleteAiPrompt(AiPrompts identifier) {
-    prefs.remove('aiPrompt_${identifier.name}');
-    notifyListeners();
-  }
-
-  List<String> get enabledAiToolIds {
-    final stored = prefs.getStringList(_enabledAiToolsKey);
-    if (stored == null) {
-      return AiToolRegistry.defaultEnabledToolIds();
-    }
-    if (stored.isEmpty) {
-      return const [];
-    }
-    final sanitized = AiToolRegistry.sanitizeIds(stored);
-    if (sanitized.isEmpty && stored.isNotEmpty) {
-      return AiToolRegistry.defaultEnabledToolIds();
-    }
-    return sanitized;
-  }
-
-  set enabledAiToolIds(List<String> ids) {
-    prefs.setStringList(
-      _enabledAiToolsKey,
-      AiToolRegistry.sanitizeIds(ids),
-    );
-    notifyListeners();
-  }
-
-  bool isAiToolEnabled(String id) {
-    return enabledAiToolIds.contains(id);
-  }
-
-  void resetEnabledAiTools() {
-    prefs.remove(_enabledAiToolsKey);
-    notifyListeners();
-  }
-
   bool shouldShowHint(HintKey key) {
     return prefs.getBool('hint_${key.code}') ?? true;
   }
@@ -1097,83 +554,6 @@ class Prefs extends ChangeNotifier {
       prefs.remove('hint_${hint.code}');
     }
     notifyListeners();
-  }
-
-  set autoSummaryPreviousContent(bool status) {
-    prefs.setBool('autoSummaryPreviousContent', status);
-    notifyListeners();
-  }
-
-  bool get autoSummaryPreviousContent {
-    return prefs.getBool('autoSummaryPreviousContent') ?? false;
-  }
-
-  set autoSummaryDelayLevel(int level) {
-    prefs.setInt('autoSummaryDelayLevel', level.clamp(0, 5));
-    notifyListeners();
-  }
-
-  int get autoSummaryDelayLevel {
-    return prefs.getInt('autoSummaryDelayLevel') ?? 0;
-  }
-
-  DateTime? getLastAutoSummaryTimestamp(int bookId) {
-    final str = prefs.getString('lastAutoSummaryTimestamp_$bookId');
-    if (str == null) return null;
-    return DateTime.tryParse(str);
-  }
-
-  void setLastAutoSummaryTimestamp(int bookId, DateTime time) {
-    prefs.setString('lastAutoSummaryTimestamp_$bookId', time.toIso8601String());
-  }
-
-  set autoAdjustReadingTheme(bool status) {
-    prefs.setBool('autoAdjustReadingTheme', status);
-    notifyListeners();
-  }
-
-  bool get autoAdjustReadingTheme {
-    return prefs.getBool('autoAdjustReadingTheme') ?? false;
-  }
-
-  // User prompts - simple read/write methods
-  List<UserPrompt> get userPrompts {
-    final jsonString = prefs.getString(_userPromptsKey);
-    if (jsonString == null || jsonString.isEmpty) return [];
-
-    try {
-      final List<dynamic> jsonList = jsonDecode(jsonString);
-      return jsonList
-          .map((json) => UserPrompt.fromJson(json as Map<String, dynamic>))
-          .toList();
-    } catch (e) {
-      AnxLog.severe('Error loading user prompts');
-      return [];
-    }
-  }
-
-  set userPrompts(List<UserPrompt> prompts) {
-    final jsonList = prompts.map((p) => p.toJson()).toList();
-    prefs.setString(_userPromptsKey, jsonEncode(jsonList));
-    notifyListeners();
-  }
-
-  set maxAiCacheCount(int count) {
-    prefs.setInt('maxAiCacheCount', count);
-    notifyListeners();
-  }
-
-  int get maxAiCacheCount {
-    return prefs.getInt('maxAiCacheCount') ?? 300;
-  }
-
-  set aiChatFontSize(double size) {
-    prefs.setDouble('aiChatFontSize', size);
-    notifyListeners();
-  }
-
-  double get aiChatFontSize {
-    return prefs.getDouble('aiChatFontSize') ?? 14.0;
   }
 
   set volumeKeyTurnPage(bool status) {
@@ -1272,33 +652,6 @@ class Prefs extends ChangeNotifier {
     return prefs.getBool('showAuthorOnDefaultCover') ?? true;
   }
 
-  set openBookAnimation(bool status) {
-    prefs.setBool('openBookAnimation', status);
-    notifyListeners();
-  }
-
-  bool get openBookAnimation {
-    return prefs.getBool('openBookAnimation') ?? true;
-  }
-
-  set onlySyncWhenWifi(bool status) {
-    prefs.setBool('onlySyncWhenWifi', status);
-    notifyListeners();
-  }
-
-  bool get onlySyncWhenWifi {
-    return prefs.getBool('onlySyncWhenWifi') ?? false;
-  }
-
-  set useBookStyles(bool status) {
-    prefs.setBool('useBookStyles', status);
-    notifyListeners();
-  }
-
-  bool get useBookStyles {
-    return prefs.getBool('useBookStyles') ?? false;
-  }
-
   set bottomNavigatorShowNote(bool status) {
     prefs.setBool('bottomNavigatorShowNote', status);
     notifyListeners();
@@ -1326,108 +679,12 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  set syncCompletedToast(bool status) {
-    prefs.setBool('syncCompletedToast', status);
-    notifyListeners();
-  }
-
-  bool get syncCompletedToast {
-    return prefs.getBool('syncCompletedToast') ?? true;
-  }
-
-  set autoSync(bool status) {
-    prefs.setBool('autoSync', status);
-    notifyListeners();
-  }
-
-  bool get autoSync {
-    return prefs.getBool('autoSync') ?? true;
-  }
-
-  set readingInfo(ReadingInfoModel info) {
-    prefs.setString('readingInfo', jsonEncode(info.toJson()));
-    notifyListeners();
-  }
-
-  ReadingInfoModel get readingInfo {
-    String? readingInfoJson = prefs.getString('readingInfo');
-    if (readingInfoJson == null) {
-      return ReadingInfoModel();
-    }
-    final Map<String, dynamic> json =
-        Map<String, dynamic>.from(jsonDecode(readingInfoJson));
-    if (json.containsKey('header') || json.containsKey('footer')) {
-      return ReadingInfoModel.fromJson(json);
-    }
-
-    return ReadingInfoModel(
-      header: ReadingInfoSectionModel(
-        left: _decodeReadingInfoEnum(
-          json['headerLeft'],
-          ReadingInfoEnum.chapterTitle,
-        ),
-        center: _decodeReadingInfoEnum(
-          json['headerCenter'],
-          ReadingInfoEnum.none,
-        ),
-        right: _decodeReadingInfoEnum(
-          json['headerRight'],
-          ReadingInfoEnum.none,
-        ),
-        verticalMargin: prefs.getDouble('pageHeaderMargin') ??
-            MediaQuery.of(navigatorKey.currentContext!).padding.bottom,
-        leftMargin: prefs.getDouble('pageHeaderLeftMargin') ?? 20,
-        rightMargin: prefs.getDouble('pageHeaderRightMargin') ?? 20,
-        fontSize: prefs.getDouble('pageHeaderFontSize') ?? 10,
-      ),
-      footer: ReadingInfoSectionModel(
-        left: _decodeReadingInfoEnum(
-          json['footerLeft'],
-          ReadingInfoEnum.batteryAndTime,
-        ),
-        center: _decodeReadingInfoEnum(
-          json['footerCenter'],
-          ReadingInfoEnum.chapterProgress,
-        ),
-        right: _decodeReadingInfoEnum(
-          json['footerRight'],
-          ReadingInfoEnum.bookProgress,
-        ),
-        verticalMargin: prefs.getDouble('pageFooterMargin') ??
-            MediaQuery.of(navigatorKey.currentContext!).padding.bottom,
-        leftMargin: prefs.getDouble('pageFooterLeftMargin') ?? 20,
-        rightMargin: prefs.getDouble('pageFooterRightMargin') ?? 20,
-        fontSize: prefs.getDouble('pageFooterFontSize') ?? 10,
-      ),
-    );
-  }
-
-  set isSystemTts(bool status) {
-    prefs.setBool('isSystemTts', status);
-    notifyListeners();
-  }
-
   bool get showTextUnderIconButton {
     return prefs.getBool('showTextUnderIconButton') ?? true;
   }
 
   set showTextUnderIconButton(bool show) {
     prefs.setBool('showTextUnderIconButton', show);
-    notifyListeners();
-  }
-
-  DateTime? get lastUploadBookDate {
-    String? lastUploadBookDateStr = prefs.getString('lastUploadBookDate');
-    if (lastUploadBookDateStr == null) return null;
-    return DateTime.parse(lastUploadBookDateStr);
-  }
-
-  set lastUploadBookDate(DateTime? date) {
-    if (date == null) {
-      prefs.remove('lastUploadBookDate');
-    } else {
-      prefs.setString('lastUploadBookDate', date.toIso8601String());
-    }
     notifyListeners();
   }
 
@@ -1537,14 +794,6 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  FontModel get excerptShareFont => _storedFont('excerptShareFont') ??
-      FontModel.local('思源宋体', FontLibrary.bundled);
-
-  set excerptShareFont(FontModel font) {
-    prefs.setString('excerptShareFont', font.toJson());
-    notifyListeners();
-  }
-
   int get excerptShareColorIndex {
     return prefs.getInt('excerptShareColorIndex') ?? 0;
   }
@@ -1564,15 +813,20 @@ class Prefs extends ChangeNotifier {
   }
 
   void saveTranslateServiceConfig(
-      TranslateService service, Map<String, dynamic> config) {
+    TranslateService service,
+    Map<String, dynamic> config,
+  ) {
     prefs.setString(
-        'translateServiceConfig_${service.name}', jsonEncode(config));
+      'translateServiceConfig_${service.name}',
+      jsonEncode(config),
+    );
     notifyListeners();
   }
 
   Map<String, dynamic>? getTranslateServiceConfig(TranslateService service) {
-    String? configJson =
-        prefs.getString('translateServiceConfig_${service.name}');
+    String? configJson = prefs.getString(
+      'translateServiceConfig_${service.name}',
+    );
     if (configJson == null) {
       return null;
     }
@@ -1612,7 +866,8 @@ class Prefs extends ChangeNotifier {
 
   TranslationModeEnum get translationMode {
     return TranslationModeEnum.fromCode(
-        prefs.getString('translationMode') ?? 'off');
+      prefs.getString('translationMode') ?? 'off',
+    );
   }
 
   set translationMode(TranslationModeEnum mode) {
@@ -1624,7 +879,10 @@ class Prefs extends ChangeNotifier {
     String? bgimgJson = prefs.getString('bgimg');
     if (bgimgJson == null) {
       return BgimgModel(
-          type: BgimgType.none, path: 'none', alignment: BgimgAlignment.center);
+        type: BgimgType.none,
+        path: 'none',
+        alignment: BgimgAlignment.center,
+      );
     }
     return BgimgModel.fromJson(jsonDecode(bgimgJson));
   }
@@ -1727,13 +985,16 @@ class Prefs extends ChangeNotifier {
     if (modesJson == null) return {};
 
     Map<String, dynamic> decoded = jsonDecode(modesJson);
-    return decoded.map((key, value) =>
-        MapEntry(key, TranslationModeEnum.fromCode(value as String)));
+    return decoded.map(
+      (key, value) =>
+          MapEntry(key, TranslationModeEnum.fromCode(value as String)),
+    );
   }
 
   set bookTranslationModes(Map<String, TranslationModeEnum> modes) {
-    Map<String, String> encoded =
-        modes.map((key, value) => MapEntry(key, value.code));
+    Map<String, String> encoded = modes.map(
+      (key, value) => MapEntry(key, value.code),
+    );
     prefs.setString('bookTranslationModes', jsonEncode(encoded));
     notifyListeners();
   }
@@ -1765,7 +1026,8 @@ class Prefs extends ChangeNotifier {
 
   TextAlignmentEnum get textAlignment {
     return TextAlignmentEnum.fromCode(
-        prefs.getString('textAlignment') ?? 'auto');
+      prefs.getString('textAlignment') ?? 'auto',
+    );
   }
 
   set textAlignment(TextAlignmentEnum alignment) {
@@ -1782,64 +1044,14 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  AiPanelPositionEnum get aiPanelPosition {
-    return AiPanelPositionEnum.fromCode(
-        prefs.getString('aiPanelPosition') ?? 'right');
-  }
-
-  set aiPanelPosition(AiPanelPositionEnum position) {
-    prefs.setString('aiPanelPosition', position.code);
-    notifyListeners();
-  }
-
-  CodeHighlightThemeEnum get codeHighlightTheme {
-    return CodeHighlightThemeEnum.fromCode(
-        prefs.getString('codeHighlightTheme') ?? 'default');
-  }
-
-  set codeHighlightTheme(CodeHighlightThemeEnum theme) {
-    prefs.setString('codeHighlightTheme', theme.code);
-    notifyListeners();
-  }
-
-  // AI chat display mode configuration
-  AiChatDisplayMode get aiChatDisplayMode {
-    return AiChatDisplayMode.fromCode(
-        prefs.getString('aiChatDisplayMode') ?? 'adaptive');
-  }
-
-  set aiChatDisplayMode(AiChatDisplayMode mode) {
-    prefs.setString('aiChatDisplayMode', mode.code);
-    notifyListeners();
-  }
-
-  // AI panel width (for split mode)
-  double get aiPanelWidth {
-    return prefs.getDouble('aiPanelWidth') ?? 300;
-  }
-
-  set aiPanelWidth(double width) {
-    prefs.setDouble('aiPanelWidth', width);
-    notifyListeners();
-  }
-
-  // AI panel height (for split mode)
-  double get aiPanelHeight {
-    return prefs.getDouble('aiPanelHeight') ?? 300;
-  }
-
-  set aiPanelHeight(double height) {
-    prefs.setDouble('aiPanelHeight', height);
-    notifyListeners();
-  }
-
   // Search engine settings
   static const String _searchEnginesKey = 'searchEngines';
   static const String _selectedSearchEngineIdKey = 'selectedSearchEngineId';
 
   SearchDisplayMode get searchDisplayMode {
     return SearchDisplayMode.fromCode(
-        prefs.getString('searchDisplayMode') ?? 'popup');
+      prefs.getString('searchDisplayMode') ?? 'popup',
+    );
   }
 
   set searchDisplayMode(SearchDisplayMode mode) {
@@ -1890,8 +1102,9 @@ class Prefs extends ChangeNotifier {
   }
 
   void deleteCustomSearchEngine(String id) {
-    final engines =
-        customSearchEngines.where((e) => e.id != id).toList(growable: false);
+    final engines = customSearchEngines
+        .where((e) => e.id != id)
+        .toList(growable: false);
     customSearchEngines = engines;
     if (selectedSearchEngineId == id) {
       selectedSearchEngineId = SearchEngine.builtinEngines.first.id;

@@ -42,10 +42,15 @@ class ChatDelivery {
   final List<String> tools;
   String get recipient =>
       '${provider.title} · ${provider.model.trim()} · ${Uri.parse(provider.url.trim()).origin}';
-  String get preview =>
-      '$recipient\n仅发送本次输入，不附历史'
-      '${tools.isNotEmpty ? ' · 允许所选工具读取并回传书库数据' : ' · 不读取书库'}'
-      '${mode == SearchMode.off ? '' : ' · 联网搜索'}';
+  String get preview => '$recipient\n$scopeDescription';
+  String get scopeDescription {
+    if (tools.isNotEmpty) {
+      return '不附聊天历史 · 可回传所选工具的结果';
+    }
+    return '仅发送本次输入，不附历史 · 不读取书库'
+        '${mode == SearchMode.off ? '' : ' · 联网搜索'}';
+  }
+
   Object get scope => (
     provider.id,
     provider.url,

@@ -2,11 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/settings_page/conversion.dart';
+import 'package:anx_reader/page/settings_page/narrate.dart';
 import 'package:anx_reader/page/settings_page/voice.dart';
+import 'package:anx_reader/service/convert_to_epub/pdf/config.dart';
 import 'package:anx_reader/service/voice/config.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,20 +20,66 @@ void main() {
     await Prefs().initPrefs();
   });
 
+  testWidgets('macOS cloud TTS only checks the selected key on demand', (
+    tester,
+  ) async {
+    Prefs().ttsService = 'doubao';
+    const channel = MethodChannel('anx/tts-doubao-device');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return 'fixture-tts';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> open() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            locale: Locale('en'),
+            localizationsDelegates: L10n.localizationsDelegates,
+            supportedLocales: L10n.supportedLocales,
+            home: Scaffold(body: NarrateSettings()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    await open();
+    final check = find.text('Check saved key');
+    await tester.ensureVisible(check);
+    expect(calls, isEmpty);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(calls, ['read']);
+    await open();
+    expect(find.byIcon(Icons.verified_user_outlined), findsOneWidget);
+    expect(find.text('fixture-tts'), findsNothing);
+    expect(calls, ['read']);
+  }, skip: !Platform.isMacOS);
+
   for (final voice in [false, true]) {
     final kind = voice ? 'voice' : 'conversion';
     testWidgets(
-      'macOS $kind settings never read a password on entry or re-entry',
+      'macOS $kind settings never query Keychain on entry or re-entry',
       (tester) async {
         final channel = MethodChannel('anx/$kind-device');
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         final calls = <String>[];
-        bool exists = false;
+        bool exists = true;
         bool denied = true;
         messenger.setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
-          if (call.method == 'contains') return exists;
+          if (call.method == 'delete') {
+            exists = false;
+            return null;
+          }
+          if (!exists) return null;
           if (call.method != 'read') throw StateError('unexpected change');
           if (denied) throw PlatformException(code: 'denied');
           return jsonEncode(
@@ -63,12 +113,8 @@ void main() {
         }
 
         await open();
-        expect(calls, ['contains']);
-        expect(find.byType(TextField), findsWidgets);
-        exists = true;
         await open();
-        await open();
-        expect(calls, ['contains', 'contains', 'contains']);
+        expect(calls, isEmpty);
         expect(find.byType(TextField), findsNothing);
         if (voice) {
           await tester.tap(find.text('用豆包转写已有音频或链接'));
@@ -83,11 +129,11 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('取消'));
           await tester.pumpAndSettle();
-          expect(calls, everyElement('contains'));
+          expect(calls, isEmpty);
         }
         await tester.tap(find.text(voice ? '读取并编辑语音设置' : '读取并编辑转换设置'));
         await tester.pumpAndSettle();
-        expect(calls.last, 'read');
+        expect(calls, ['read']);
         expect(find.byType(TextField), findsNothing);
         denied = false;
         await tester.tap(find.textContaining('重试'));
@@ -129,7 +175,18 @@ void main() {
         checkFields();
         await open();
         checkFields();
-        expect(calls, ['contains', 'contains']);
+        expect(calls, isEmpty);
+        if (voice) {
+          await const VoiceConfig().save();
+        } else {
+          await ConversionConfig.clear(ConversionConfig.device);
+        }
+        expect(calls, ['delete', 'read']);
+        calls.clear();
+        await open();
+        expect(find.byType(TextField), findsWidgets);
+        expect(find.textContaining('留空保持原密钥'), findsNothing);
+        expect(calls, isEmpty);
       },
       skip: !Platform.isMacOS,
     );

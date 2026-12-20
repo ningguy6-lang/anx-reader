@@ -1,3 +1,7 @@
+import 'package:anx_reader/service/tts/tts_handler.dart';
+import 'package:anx_reader/service/library_files.dart';
+import 'package:anx_reader/page/reader_handle.dart';
+
 import 'dart:io';
 import 'dart:convert';
 
@@ -8,8 +12,6 @@ import 'package:uuid/uuid.dart';
 
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/theme.dart';
-import 'package:anx_reader/enums/sync_direction.dart';
-import 'package:anx_reader/enums/sync_trigger.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/book.dart';
@@ -19,7 +21,6 @@ import 'package:anx_reader/page/iap_page.dart';
 import 'package:anx_reader/providers/ai_chat.dart';
 import 'package:anx_reader/providers/chapter_content_bridge.dart';
 import 'package:anx_reader/providers/current_reading.dart';
-import 'package:anx_reader/providers/sync.dart';
 import 'package:anx_reader/providers/iap.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/toc_search.dart';
@@ -34,7 +35,7 @@ import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/toast/common.dart';
-import 'package:anx_reader/utils/webView/gererate_url.dart';
+import 'package:anx_reader/utils/webView/generate_url.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -412,13 +413,7 @@ void _showImportDialog(
                     setState(() {
                       finished = true;
                     });
-                    ref
-                        .read(syncProvider.notifier)
-                        .syncData(
-                          SyncDirection.upload,
-                          ref,
-                          trigger: SyncTrigger.auto,
-                        );
+                    // saveBook schedules only after the individual import commits.
                   },
                   child: Text(
                     finished
@@ -458,6 +453,10 @@ Future<void> importBook(
       getFileDir(),
       source,
       active: () => request.active,
+      onRestored: (path) {
+        LibraryFiles.instance.invalidate(path);
+        VaultSession.device.schedule(localOnly: true);
+      },
     )) {
       await getBookMetadata(
         source,
@@ -466,7 +465,6 @@ Future<void> importBook(
         session: request,
       );
     }
-    if (!request.cancelled) VaultSession.device.schedule();
   });
   if (ref.context.mounted) ref.invalidate(bookListProvider);
 }
@@ -496,12 +494,21 @@ Future<void> pushToReadingPage(
       return;
     }
   }
-  if (!File(book.fileFullPath).existsSync()) {
+  final onDisk = await File(book.fileFullPath).exists();
+  if (!context.mounted || !ref.context.mounted) return;
+  if (!onDisk) {
     final ready = await runBookTransfer(context, book, BookAction.download);
     if (!context.mounted || !ready) return;
   }
   ref.read(aiChatProvider.notifier).clear();
   final initialThemes = await themeDao.selectThemes();
+  if (!context.mounted || !ref.context.mounted) return;
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final routes = ref.read(readerRoutesProvider);
+  final previous = ref.read(currentReadingProvider);
+  final parentReader = routes.current;
+  if (parentReader != null) TtsHandler().detach(parentReader);
+  final handle = routes.push(book.id);
   ref
       .read(currentReadingProvider.notifier)
       .start(CurrentReadingState(book: book, cfi: cfi));
@@ -510,27 +517,36 @@ Future<void> pushToReadingPage(
   final chapterContentBridge = ref.read(chapterContentBridgeProvider.notifier);
   final tocSearch = ref.read(tocSearchProvider.notifier);
 
-  await Navigator.push(
-    navigatorKey.currentContext!,
-    CupertinoPageRoute(
-      builder: (c) => ReadingPage(
-        key: readingPageKey,
-        book: book,
-        cfi: cfi,
-        initialThemes: initialThemes,
-        heroTag: heroTag,
+  try {
+    await navigator.push(
+      CupertinoPageRoute<void>(
+        builder: (_) => ReaderScope(
+          handle: handle,
+          child: ReadingPage(
+            key: handle.pageKey,
+            handle: handle,
+            book: book,
+            cfi: cfi,
+            initialThemes: initialThemes,
+            heroTag: heroTag,
+          ),
+        ),
       ),
-    ),
-  ).then((_) {
-    currentReading.finish();
-    chapterContentBridge.attach(null);
-    tocSearch.clear();
-  });
-}
-
-void updateBookRating(Book book, double rating) {
-  book.rating = rating;
-  bookDao.updateBook(book);
+    );
+  } finally {
+    TtsHandler().detach(handle);
+    if (routes.pop(handle)) {
+      chapterContentBridge.attach(null);
+      tocSearch.clear();
+      final parent = routes.current;
+      if (parent != null && parent.bookId == previous.book?.id) {
+        currentReading.start(previous);
+        parent.player?.resumeReader();
+      } else {
+        currentReading.finish();
+      }
+    }
+  }
 }
 
 Future<void> resetBookCover(Book book) async {
@@ -587,6 +603,7 @@ Future<void> saveBook(
           ) ==
           1;
       if (saved) {
+        VaultSession.device.schedule();
         await removeUnusedCover(db, getCoverDir(), provideBook.coverPath);
       }
       return;
@@ -639,6 +656,10 @@ Future<void> saveBook(
       if (id <= 0) throw StateError('写入书架失败');
       return true;
     });
+    if (saved) {
+      LibraryFiles.instance.invalidate(target.path);
+      VaultSession.device.schedule();
+    }
     final ctx = navigatorKey.currentContext;
     if (ctx != null && ctx.mounted) {
       AnxToast.show(saved ? L10n.of(ctx).serviceImportSuccess : '该书已在书架中');

@@ -42,7 +42,7 @@ class LangchainAiConfig {
       temperature: temperature,
       topP: topP,
       maxTokens: maxTokens,
-      reasoningEffort: reasoningEffort.toOpenAiReasoningEffort(),
+      // ModelHttpClient applies the pinned model's native thinking fields.
     );
   }
 
@@ -231,17 +231,6 @@ LangchainAiConfig mergeConfigs(
         : base.reasoningEffort,
     additional: mergeMaps(base.additional, override.additional),
   );
-}
-
-extension on AiReasoningEffort {
-  ChatOpenAIReasoningEffort? toOpenAiReasoningEffort() {
-    return switch (this) {
-      AiReasoningEffort.auto => null,
-      AiReasoningEffort.low => ChatOpenAIReasoningEffort.low,
-      AiReasoningEffort.medium => ChatOpenAIReasoningEffort.medium,
-      AiReasoningEffort.high => ChatOpenAIReasoningEffort.high,
-    };
-  }
 }
 
 Map<String, dynamic>? mergeMaps(

@@ -505,32 +505,34 @@ const textLayer = async (page, viewport) => {
     return container
 }
 
-const renderPage = async (page, getImageBlob) => {
+// Bound both canvas area and its longest edge, including very tall scanned pages.
+const resolution = (page, zoom = 1) => {
+    const { width, height } = page.getViewport({ scale: 1 })
+    const fit = Math.max(innerWidth / width, innerHeight / height)
+    return Math.min(fit * devicePixelRatio * zoom,
+        Math.sqrt(4_000_000 / (width * height)), 4096 / Math.max(width, height))
+}
 
-    const naturalPdfSize = page.getViewport({ scale: 1 })
-    const naturalPdfRatio = naturalPdfSize.width / naturalPdfSize.height
-    const appRatio = innerWidth / innerHeight
-    const pdfToAppResolutionRatio = appRatio / naturalPdfRatio
-
-    const scale = devicePixelRatio * pdfToAppResolutionRatio
+const renderPage = async (page, getImageBlob, jobs, zoom = 1) => {
+    const scale = resolution(page, zoom)
     const viewport = page.getViewport({ scale })
-
     const canvas = document.createElement('canvas')
-    canvas.height = viewport.height
-    canvas.width = viewport.width
+    canvas.height = Math.max(1, Math.floor(viewport.height))
+    canvas.width = Math.max(1, Math.floor(viewport.width))
+    const pixels = canvas.width * canvas.height
     const canvasContext = canvas.getContext('2d')
-    await page.render({ canvasContext, viewport }).promise
-    const blob = await new Promise(resolve => canvas.toBlob(resolve))
+    const job = page.render({ canvasContext, viewport })
+    jobs.add(job)
+    let blob
+    try {
+        await job.promise
+        blob = await new Promise(resolve => canvas.toBlob(resolve))
+        if (!blob) throw Error('PDF page encoding failed')
+    } finally {
+        jobs.delete(job)
+        canvas.width = canvas.height = 0
+    }
     if (getImageBlob) return blob
-
-    /*
-    // with the SVG backend
-    const operatorList = await page.getOperatorList()
-    const svgGraphics = new pdfjsLib.SVGGraphics(page.commonObjs, page.objs)
-    const svg = await svgGraphics.getSVG(operatorList, viewport)
-    const str = new XMLSerializer().serializeToString(svg)
-    const blob = new Blob([str], { type: 'image/svg+xml' })
-    */
 
     const container = await textLayer(page, viewport)
     const div = document.createElement('div')
@@ -562,7 +564,11 @@ const renderPage = async (page, getImageBlob) => {
         ${container.outerHTML}
         ${div.outerHTML}
     `], { type: 'text/html' }))
-    return url
+    return { url, src, pixels, scale, release() {
+        URL.revokeObjectURL(url)
+        URL.revokeObjectURL(src)
+        page.cleanup()
+    } }
 }
 
 const makeTOCItem = item => ({
@@ -572,9 +578,12 @@ const makeTOCItem = item => ({
 })
 
 export const makePDF = async file => {
-    const data = new Uint8Array(await file.arrayBuffer())
+    const input = file.pdfUrl ? {
+        url: file.pdfUrl, disableStream: true, disableAutoFetch: true,
+        rangeChunkSize: 256 * 1024,
+    } : { data: new Uint8Array(await file.arrayBuffer()) }
     const pdf = await pdfjsLib.getDocument({
-        data, cMapPacked: true,
+        ...input, cMapPacked: true,
         cMapUrl: new URL('./src/vendor/pdfjs/cmaps/', document.baseURI).href,
     }).promise
 
@@ -589,7 +598,58 @@ export const makePDF = async file => {
     const outline = await pdf.getOutline()
     book.toc = outline?.map(makeTOCItem)
 
-    const cache = new Map()
+    const cache = new Map(), pending = new Map(), pinned = new Map(), jobs = new Set()
+    let closed = false, pixels = 0, tail = Promise.resolve()
+    // Serialise rasterisation. Scroll jumps must not allocate a canvas for
+    // every section concurrently. Search uses only the separate text layer.
+    const enqueue = work => {
+        const next = tail.then(() => closed ? null : work())
+        tail = next.catch(() => {})
+        return next
+    }
+    const trim = except => {
+        for (const [id, entry] of cache) {
+            if (cache.size <= 8 && pixels <= 12_000_000) break
+            if (id === except || pinned.has(id)) continue
+            pixels -= entry.pixels
+            cache.delete(id)
+            entry.release()
+        }
+    }
+    const load = i => {
+        if (closed) return null
+        const hit = cache.get(i)
+        if (hit) {
+            cache.delete(i)
+            cache.set(i, hit)
+            return hit.url
+        }
+        if (pending.has(i)) return pending.get(i)
+        const task = enqueue(async () => {
+            const page = await pdf.getPage(i + 1)
+            if (closed) return null
+            const entry = await renderPage(page, false, jobs)
+            if (closed) { entry.release(); return null }
+            cache.set(i, entry)
+            pixels += entry.pixels
+            trim(i)
+            return entry.url
+        }).catch(error => {
+            if (!closed) throw error
+            return null
+        }).finally(() => pending.delete(i))
+        pending.set(i, task)
+        return task
+    }
+    book.closePDF = () => {
+        if (closed) return
+        closed = true
+        for (const job of jobs) job.cancel()
+        for (const entry of cache.values()) entry.release()
+        cache.clear()
+        pinned.clear()
+        pdf.destroy().catch(() => {})
+    }
     book.sections = Array.from({ length: pdf.numPages }).map((_, i) => ({
         id: i,
         createDocument: async () => {
@@ -599,13 +659,33 @@ export const makePDF = async file => {
             doc.body.append(doc.createElement('img'), layer)
             return doc
         },
-        load: async () => {
-            const cached = cache.get(i)
-            if (cached) return cached
-            const url = await renderPage(await pdf.getPage(i + 1))
-            cache.set(i, url)
-            return url
+        load: () => load(i),
+        retain: () => pinned.set(i, (pinned.get(i) ?? 0) + 1),
+        release: () => {
+            const count = pinned.get(i) ?? 0
+            if (count <= 1) pinned.delete(i)
+            else pinned.set(i, count - 1)
+            trim()
         },
+        sharpen: (doc, zoom) => enqueue(async () => {
+            const entry = cache.get(i)
+            const img = doc.querySelector('img')
+            if (!entry || !img || !doc.defaultView?.frameElement?.isConnected) return
+            const page = await pdf.getPage(i + 1)
+            const scale = resolution(page, zoom)
+            if (closed || scale <= (img.renderedScale ?? entry.scale) * 1.08) return
+            const blob = await renderPage(page, true, jobs, zoom)
+            if (closed || !doc.defaultView?.frameElement?.isConnected) return
+            // Keep CSS pixels and the text layer stable while replacing the bitmap.
+            img.width = img.width
+            img.height = img.height
+            img.renderedScale = scale
+            const url = URL.createObjectURL(blob)
+            try {
+                img.src = url
+                await img.decode()
+            } finally { URL.revokeObjectURL(url) }
+        }).catch(() => {}),
         size: 1000,
     }))
     book.sections[0].pageSpread = 'right'
@@ -628,6 +708,6 @@ export const makePDF = async file => {
         return [(await book.resolveHref(href)).index, null]
     }
     book.getTOCFragment = doc => doc.documentElement
-    book.getCover = async () => renderPage(await pdf.getPage(1), true)
+    book.getCover = () => enqueue(async () => renderPage(await pdf.getPage(1), true, jobs))
     return book
 }

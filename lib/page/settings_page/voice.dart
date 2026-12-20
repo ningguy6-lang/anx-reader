@@ -199,6 +199,15 @@ class _VoiceSettingsState extends State<VoiceSettings> {
         label: const Text('用豆包转写已有音频或链接'),
       ),
     );
+    if ((_needsAccess || _failed) && SystemDeviceStore.locked) {
+      return settingsList(
+        context,
+        children: [
+          ...assistantControls,
+          const Text(SystemDeviceStore.lockedMessage),
+        ],
+      );
+    }
     if (_failed || _needsAccess) {
       return settingsList(
         context,
@@ -206,7 +215,7 @@ class _VoiceSettingsState extends State<VoiceSettings> {
         children: [
           ...assistantControls,
           const Divider(height: 32),
-          if (!_failed) const Text('本机已保存语音设置'),
+          if (!_failed) const Text('查看或配置语音服务时，macOS 可能会请求钥匙串授权。'),
           SettingFocus.mark(
             context,
             switch (SettingFocus.of(context)) {

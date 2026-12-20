@@ -4,7 +4,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/models/book_notes_state.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/providers/book_notes.dart';
 import 'package:anx_reader/widgets/voice/recording.dart';
 import 'package:anx_reader/service/book.dart';
@@ -109,8 +109,8 @@ class BookNotesList extends ConsumerWidget {
             delete: () async {
               final notesToDelete = List<BookNote>.from(state.selectedNotes);
               await notifier.deleteNotes(notesToDelete);
-              if (reading) {
-                final player = epubPlayerKey.currentState;
+              if (reading && context.mounted) {
+                final player = ReaderScope.of(context)?.player;
                 if (player != null) {
                   for (final note in notesToDelete) {
                     if (note.cfi.isNotEmpty) {
@@ -334,7 +334,7 @@ class BookNotesList extends ConsumerWidget {
           notifier.toggleSelection(bookNote);
         } else {
           if (reading) {
-            epubPlayerKey.currentState?.goToCfi(bookNote.cfi);
+            ReaderScope.of(context)?.player?.goToCfi(bookNote.cfi);
           } else {
             pushToReadingPage(ref, context, book, cfi: bookNote.cfi);
           }

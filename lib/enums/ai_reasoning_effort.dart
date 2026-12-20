@@ -1,8 +1,13 @@
 enum AiReasoningEffort {
   auto('auto'),
+  none('none'),
+  enabled('enabled'),
+  minimal('minimal'),
   low('low'),
   medium('medium'),
-  high('high');
+  high('high'),
+  xhigh('xhigh'),
+  max('max');
 
   const AiReasoningEffort(this.code);
 

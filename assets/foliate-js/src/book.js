@@ -819,6 +819,11 @@ const getView = async file => {
     const loader = await makeDirectoryLoader(file)
     book = await new EPUB(loader).init()
   }
+  else if (file.pdfUrl) {
+    isPdf = true
+    const { makePDF } = await import('./pdf.js')
+    book = await makePDF(file)
+  }
   else if (!file.size) throw new Error('File not found')
   else if (await isZip(file)) {
     const loader = await makeZipLoader(file)
@@ -857,6 +862,25 @@ const getView = async file => {
   return view
 }
 
+// Resolve link contrast against the reader background, including custom themes.
+const linkStyle = (background, image) => {
+  const match = /^#([0-9a-f]{6})$/i.exec(background)
+  const backing = !match || (image && image !== 'none')
+  const luminance = hex => {
+    const channels = hex.match(/../g).map(c => {
+      const x = parseInt(c, 16) / 255
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+    })
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
+  }
+  const y = luminance(match?.[1] ?? 'ffffff')
+  const candidate = y < 0.18 ? '7ab8ff' : '1a5fb4'
+  const link = luminance(candidate)
+  const contrast = (Math.max(y, link) + 0.05) / (Math.min(y, link) + 0.05)
+  const color = contrast >= 4.5 ? '#' + candidate : y < 0.18 ? '#fff' : '#000'
+  return 'color:' + color + ' !important;text-decoration:underline !important;' +
+    (backing ? 'background-color:#' + (match?.[1] ?? 'ffffff') + ' !important;' : '')
+}
 const getCSS = ({ fontSize,
   fontName,
   fontPath,
@@ -880,6 +904,8 @@ const getCSS = ({ fontSize,
   codeHighlightTheme
 }) => {
 
+  fontSize = Math.min(3, Math.max(0.8, Number.isFinite(+fontSize) ? +fontSize : 1.4))
+  spacing = Math.min(3, Math.max(1.15, Number.isFinite(+spacing) ? +spacing : 1.8))
   const fontFamily = fontName === 'book' ? '' :
     fontName === 'system' ? 'font-family: system-ui !important;' :
       `font-family: ${fontName} !important;`
@@ -936,8 +962,8 @@ const getCSS = ({ fontSize,
         // width: initial !important;
     }
 
-    a:link {
-        color:rgb(167, 96, 52) !important;
+    a:link, a:visited {
+        ${linkStyle(backgroundColor, backgroundImage)}
     }
     
     a > img {
@@ -1143,21 +1169,10 @@ const convertChineseHandler = (mode, doc) => {
   });
 }
 
-const bionicReadingHandler = (doc) => {
-
-  return;
-
-};
-
-
 const readingFeaturesDocHandler = (doc) => {
   if (readingRules.convertChineseMode !== 'none') {
     convertChineseHandler(readingRules.convertChineseMode, doc)
   }
-  if (readingRules.bionicReadingMode) {
-    bionicReadingHandler(doc)
-  }
-
   // handle text indent and center alignment
   if (style.textIndent > 0) {
     const elements = doc.querySelectorAll('p, div, li, blockquote, dd, font')
@@ -1848,6 +1863,9 @@ class Reader {
 const open = async (file, cfi) => {
   const reader = new Reader()
   globalThis.reader = reader
+  window.addEventListener('pagehide', event => {
+    if (!event.persisted && reader.view?.book?.closePDF) reader.view.close()
+  })
   await reader.open(file, cfi)
   if (searchOnly) {
     window.bookSearchReady = true
@@ -2019,11 +2037,8 @@ window.setNoAnimation = () => {
 }
 
 const onSelectionEnd = (selection) => {
-  if (window.isFootNoteOpen() || isPdf) {
-    callFlutter('onSelectionEnd', { ...selection, footnote: true })
-  } else {
-    callFlutter('onSelectionEnd', { ...selection, footnote: false })
-  }
+  const footnote = window.isFootNoteOpen()
+  callFlutter('onSelectionEnd', { ...selection, footnote, pdf: isPdf, canAnnotate: !footnote && !isPdf })
 }
 
 window.showContextMenu = () => {
@@ -2209,7 +2224,6 @@ window.getChapterContentByHref = async (href, opts) =>
 
 // window.convertChinese = (mode) => reader.convertChinese(mode)
 
-// window.bionicReading = (enable) => reader.bionicReading(enable)
 
 window.isFootNoteOpen = () => footnoteDialog.getAttribute('style').includes('display: block')
 
@@ -2598,9 +2612,17 @@ var initialCfi = JSON.parse(urlParams.get('initialCfi'))
 var style = JSON.parse(urlParams.get('style'))
 var readingRules = JSON.parse(urlParams.get('readingRules'))
 
-fetch(url)
-  .then(res => res.blob())
-  .then(blob => open(new File([blob], new URL(url, window.location.origin).pathname), initialCfi))
+const openInput = async () => {
+  const source = new URL(url, window.location.origin)
+  if (source.origin === window.location.origin &&
+      /^\/(book\/|import-)/.test(source.pathname) && /\.pdf$/i.test(source.pathname)) {
+    return open({ pdfUrl: source.href }, initialCfi)
+  }
+  const response = await fetch(url)
+  if (!response.ok) throw Error('Book unavailable')
+  return open(new File([await response.blob()], source.pathname), initialCfi)
+}
+openInput()
   .catch(() => {
     window.bookSearchFailed = true
     if (importing) callFlutter('onImportError', null)

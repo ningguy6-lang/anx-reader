@@ -1,4 +1,5 @@
 import 'package:anx_reader/models/shelf_tree.dart';
+import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/models/tb_group.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -28,6 +29,7 @@ class ShelfFolders {
     if (_transaction != null) return write(this);
     final db = await _open();
     await db.transaction((tx) => write(ShelfFolders._batch(_open, tx)));
+    VaultSession.device.schedule(localOnly: true);
   }
 
   Future<List<TbGroup>> all([DatabaseExecutor? executor]) async {
@@ -51,9 +53,11 @@ class ShelfFolders {
     final tx = _transaction;
     if (tx != null) return operation(tx, ShelfTree(await all(tx)));
     final db = await _open();
-    return db.transaction(
+    final result = await db.transaction(
       (tx) async => operation(tx, ShelfTree(await all(tx))),
     );
+    VaultSession.device.schedule(localOnly: true);
+    return result;
   }
 
   Future<void> removeIfEmpty(int id) async {

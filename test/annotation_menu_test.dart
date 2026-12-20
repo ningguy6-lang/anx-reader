@@ -48,15 +48,27 @@ class _Notes extends BookNoteDao {
 void main() {
   late _Notes store;
   int closed = 0;
-  Future<void> show(WidgetTester tester) async {
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    for (final language in ['zh', 'ar', 'de']) {
+      await L10n.delegate.load(Locale(language));
+    }
+  });
+  Future<void> show(
+    WidgetTester tester, {
+    double width = 800,
+    String language = "zh",
+    bool labels = true,
+    bool pdf = false,
+  }) async {
     closed = 0;
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'showActionLabels': labels});
     await Prefs().initPrefs();
     store = _Notes();
     await tester.pumpWidget(
       MaterialApp(
         navigatorKey: navigatorKey,
-        locale: const Locale('zh'),
+        locale: Locale(language),
         localizationsDelegates: L10n.localizationsDelegates,
         supportedLocales: L10n.supportedLocales,
         home: Scaffold(
@@ -65,16 +77,17 @@ void main() {
               ReaderSelectionMenu(
                 axis: Axis.horizontal,
                 selectionRect: const Rect.fromLTWH(200, 220, 150, 26),
-                viewportRect: const Rect.fromLTWH(0, 0, 800, 600),
+                viewportRect: Rect.fromLTWH(0, 0, width, 600),
                 annoContent: 'Book A',
                 annoCfi: 'range',
                 note: store.row,
                 notes: store,
-                footnote: false,
+                footnote: pdf,
+                pdf: pdf,
                 decoration: const BoxDecoration(),
                 onClose: () => closed++,
-                menuConstraints: const BoxConstraints(
-                  maxWidth: 580,
+                menuConstraints: BoxConstraints(
+                  maxWidth: width < 600 ? width - 16 : 580,
                   maxHeight: 440,
                 ),
                 showTranslationDefault: false,
@@ -96,6 +109,48 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final language in ['ar', 'de']) {
+    testWidgets(
+      'narrow selection menu has named 48 px targets and reachable overflow in $language',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await show(
+          tester,
+          width: 320,
+          language: language,
+          labels: language != 'ar',
+        );
+        final color = find.ancestor(
+          of: find.byIcon(Icons.circle).first,
+          matching: find.byType(IconButton),
+        );
+        expect(tester.getSize(color).shortestSide, greaterThanOrEqualTo(48));
+        final l = L10n.of(tester.element(color));
+        expect(find.byTooltip(l.colorNames.split(',').first), findsOneWidget);
+        final menu = find.byTooltip(l.menuExtra);
+        await tester.ensureVisible(menu);
+        await tester.pumpAndSettle();
+        await tester.tap(menu);
+        await tester.pumpAndSettle();
+        expect(find.text(l.contextMenuShare), findsOneWidget);
+        expect(store.writes, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+  testWidgets(
+    'PDF selection offers translation, explanation and no annotation write',
+    (tester) async {
+      await show(tester, pdf: true);
+      expect(find.byIcon(Icons.circle), findsNothing);
+      expect(find.byIcon(Icons.translate), findsOneWidget);
+      expect(find.byIcon(Icons.info_outline), findsOneWidget);
+      expect(store.writes, 0);
+    },
+  );
   testWidgets('open and cancel a style and thought draft without writing', (
     tester,
   ) async {

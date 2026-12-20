@@ -144,6 +144,7 @@ export class View extends HTMLElement {
   }
   close() {
     this.renderer?.destroy()
+    this.book?.closePDF?.()
     this.renderer?.remove()
     this.#sectionProgress = null
     this.#tocProgress = null

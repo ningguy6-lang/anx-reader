@@ -34,6 +34,23 @@ class _Store implements DeviceStore {
 class _Audio extends Fake implements AudioPlayer {
   final events = StreamController<void>.broadcast();
   int count = 0;
+  int pauses = 0;
+  Completer<void>? resuming;
+  @override
+  Future<void> pause() async {
+    pauses++;
+  }
+
+  @override
+  Future<void> resume() async {
+    await resuming?.future;
+  }
+
+  @override
+  Future<void> setAudioContext(AudioContext ctx) async {
+    expect(ctx.android.audioFocus, AndroidAudioFocus.none);
+  }
+
   @override
   Stream<void> get onPlayerComplete => events.stream;
   @override
@@ -216,6 +233,43 @@ void main() {
     await playback;
     expect(tts.isPlaying, isFalse);
     expect(requests, sentences.take(4));
+  });
+
+  test('manual pause wins over an in-flight online resume', () async {
+    final player = _Audio();
+    final provider = CloudTts(
+      TtsService.doubao,
+      store: _Store()..value = 'test',
+      client: () => MockClient(
+        (_) async => http.Response('{"code":0,"data":"AQ=="}', 200),
+      ),
+    );
+    final tts = OnlineTts.withPlayer(
+      () => player,
+      () async => '',
+      () => provider,
+    );
+    var advances = 0;
+    await tts.init(() async => 'one', () async {
+      advances++;
+      return '';
+    }, () async => '');
+    final playback = tts.speak();
+    await Future<void>.delayed(Duration.zero);
+    await tts.pause();
+    player.resuming = Completer<void>();
+    final resuming = tts.resume();
+    await tts.pause();
+    player.resuming!.complete();
+    await resuming;
+    player.events.add(null);
+    await Future<void>.delayed(Duration.zero);
+    expect(player.pauses, 2);
+    expect(advances, 0);
+    expect(tts.ttsStateNotifier.value, TtsStateEnum.paused);
+    await tts.stop();
+    await playback;
+    expect(advances, 0);
   });
 
   for (final service in CloudTts.providers.keys) {

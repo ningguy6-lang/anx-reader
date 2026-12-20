@@ -7,38 +7,42 @@ class ReadTheme {
   String textColor;
   String backgroundImagePath;
 
-  ReadTheme(
-      {this.id,
-      required this.backgroundColor,
-      required this.textColor,
-      required this.backgroundImagePath});
+  factory ReadTheme.builtin(int id) => ReadTheme(
+    id: id,
+    backgroundColor: id == 1 ? "fffbfbf3" : "ff040404",
+    textColor: id == 1 ? "ff343434" : "fffeffeb",
+    backgroundImagePath: "",
+  );
+  ReadTheme({
+    this.id,
+    required this.backgroundColor,
+    required this.textColor,
+    required this.backgroundImagePath,
+  });
 
   Map<String, Object?> toMap() {
     return {
       'background_color': backgroundColor,
       'text_color': textColor,
-      'background_image_path': backgroundImagePath
+      'background_image_path': backgroundImagePath,
     };
   }
 
-  String toJson() {
-    return '''
-    {
-      "id": $id,
-      "backgroundColor": "$backgroundColor",
-      "textColor": "$textColor",
-      "backgroundImagePath": "$backgroundImagePath"
-    }
-    ''';
-  }
+  String toJson() => jsonEncode({
+    'id': id,
+    'backgroundColor': backgroundColor,
+    'textColor': textColor,
+    'backgroundImagePath': backgroundImagePath,
+  });
 
   factory ReadTheme.fromJson(String json) {
     Map<String, dynamic> data = jsonDecode(json);
     return ReadTheme(
-        id: data['id'],
-        backgroundColor: data['backgroundColor'],
-        textColor: data['textColor'],
-        backgroundImagePath: data['backgroundImagePath']);
+      id: data['id'],
+      backgroundColor: data['backgroundColor'],
+      textColor: data['textColor'],
+      backgroundImagePath: data['backgroundImagePath'],
+    );
   }
 
   factory ReadTheme.fromDb(Map<String, dynamic> map) {

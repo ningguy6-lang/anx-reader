@@ -3,7 +3,7 @@ import 'package:anx_reader/utils/toast/common.dart';
 import 'dart:math' as math;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/widgets/common/axis_flex.dart';
 import 'package:anx_reader/widgets/context_menu/excerpt_menu.dart';
 import 'package:anx_reader/widgets/context_menu/reader_note_menu.dart';
@@ -28,15 +28,22 @@ Future<void> showContextMenu(
   bool footnote,
   Axis axis, {
   String? contextText,
+  bool pdf = false,
+  bool canAnnotate = true,
 }) async {
-  final playerKey = epubPlayerKey.currentState;
+  footnote = footnote || pdf || !canAnnotate;
+  final handle = ReaderScope.of(context);
+  if (handle == null) return;
+  final stillHere = handle.capture();
+  final playerKey = handle.player;
   if (playerKey == null) return;
   final generation = ++playerKey.selectionGeneration;
   bool active() =>
       context.mounted &&
       playerKey.mounted &&
       playerKey.selectionGeneration == generation &&
-      identical(epubPlayerKey.currentState, playerKey);
+      stillHere() &&
+      identical(handle.player, playerKey);
   final target = BookNote(
     id: annoId,
     bookId: playerKey.book.id,
@@ -67,7 +74,7 @@ Future<void> showContextMenu(
   }
   if (!context.mounted || !active()) return;
   final renderBox =
-      epubPlayerKey.currentContext?.findRenderObject() as RenderBox?;
+      handle.playerKey.currentContext?.findRenderObject() as RenderBox?;
   final renderBoxSize = renderBox?.size;
 
   final mediaQuery = MediaQuery.of(context);
@@ -145,24 +152,28 @@ Future<void> showContextMenu(
 
   playerKey.contextMenuEntry = OverlayEntry(
     builder: (context) {
-      return ReaderSelectionMenu(
-        axis: axis,
-        selectionRect: selectionRect,
-        viewportRect: viewportRect,
-        annoContent: annoContent,
-        annoCfi: annoCfi,
-        note: existing ?? target,
-        footnote: footnote,
-        contextText: contextText,
-        decoration: decoration,
-        onClose: onClose,
-        menuConstraints: menuConstraints,
-        notes: bookNoteDao,
-        showTranslationDefault: !isNewNote && Prefs().autoTranslateSelection,
-        horizontalMargin: horizontalMargin,
-        verticalMargin: verticalMargin,
-        gap: gap,
-        initialBottomInset: keyboardInset,
+      return ReaderScope(
+        handle: handle,
+        child: ReaderSelectionMenu(
+          axis: axis,
+          selectionRect: selectionRect,
+          viewportRect: viewportRect,
+          annoContent: annoContent,
+          annoCfi: annoCfi,
+          note: existing ?? target,
+          footnote: footnote,
+          pdf: pdf,
+          contextText: contextText,
+          decoration: decoration,
+          onClose: onClose,
+          menuConstraints: menuConstraints,
+          notes: bookNoteDao,
+          showTranslationDefault: !isNewNote && Prefs().autoTranslateSelection,
+          horizontalMargin: horizontalMargin,
+          verticalMargin: verticalMargin,
+          gap: gap,
+          initialBottomInset: keyboardInset,
+        ),
       );
     },
   );
@@ -259,6 +270,7 @@ class ReaderSelectionMenu extends StatefulWidget {
     required this.annoCfi,
     required this.note,
     required this.footnote,
+    this.pdf = false,
     this.contextText,
     required this.decoration,
     required this.onClose,
@@ -277,7 +289,7 @@ class ReaderSelectionMenu extends StatefulWidget {
   final String annoContent;
   final String annoCfi;
   final BookNote note;
-  final bool footnote;
+  final bool footnote, pdf;
   final String? contextText;
   final BoxDecoration decoration;
   final VoidCallback onClose;
@@ -312,9 +324,11 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
   bool _busy = false;
   bool _failed = false;
 
+  ReaderHandle? _reader;
   @override
   void initState() {
     super.initState();
+    _reader = ReaderScope.of(context);
     WidgetsBinding.instance.addObserver(this);
     final initial = _resolveMenuPlacement(
       axis: widget.axis,
@@ -333,7 +347,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
     _showReaderNoteMenu =
         !widget.footnote && (_note.readerNote?.isNotEmpty ?? false);
     if (_showReaderNoteMenu) {
-      epubPlayerKey.currentState?.setSelectionClearLocked(true);
+      _reader?.player?.setSelectionClearLocked(true);
     }
     _bottomInset = widget.initialBottomInset;
     _menuConstraints = _buildConstraints(widget.initialBottomInset);
@@ -343,7 +357,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    epubPlayerKey.currentState?.setSelectionClearLocked(false);
+    _reader?.player?.setSelectionClearLocked(false);
     super.dispose();
   }
 
@@ -456,9 +470,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
       _showTranslationMenu = !_showTranslationMenu;
       if (_showTranslationMenu && _showSearchMenu) {
         _showSearchMenu = false;
-        epubPlayerKey.currentState?.setSelectionClearLocked(
-          _showReaderNoteMenu,
-        );
+        _reader?.player?.setSelectionClearLocked(_showReaderNoteMenu);
       }
     });
     _scheduleRecalculate();
@@ -466,7 +478,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
 
   void _toggleReaderNoteMenu({bool? show}) {
     final target = show ?? !_showReaderNoteMenu;
-    epubPlayerKey.currentState?.setSelectionClearLocked(target);
+    _reader?.player?.setSelectionClearLocked(target);
     setState(() {
       _showReaderNoteMenu = target;
     });
@@ -479,7 +491,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
 
   void _toggleSearchMenu({bool? show, String? query}) {
     final target = show ?? !_showSearchMenu;
-    epubPlayerKey.currentState?.setSelectionClearLocked(target);
+    _reader?.player?.setSelectionClearLocked(target);
     setState(() {
       _showSearchMenu = target;
       if (target) _showTranslationMenu = false;
@@ -510,7 +522,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
       _busy = true;
       _failed = false;
     });
-    final player = epubPlayerKey.currentState;
+    final player = _reader?.player;
     try {
       if (delete) {
         await widget.notes.deleteBookNoteById(_note.id!, expected: _note);
@@ -588,6 +600,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
                                   onColor: (color) => _commit(color: color),
                                   onClose: widget.onClose,
                                   footnote: widget.footnote,
+                                  pdf: widget.pdf,
                                   decoration: widget.decoration,
                                   toggleTranslationMenu: _toggleTranslationMenu,
 
@@ -640,11 +653,10 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
                               axis: widget.axis,
                               contextText: widget.contextText,
                               onModalChanged: (open) {
-                                epubPlayerKey.currentState
-                                    ?.setSelectionClearLocked(
-                                      open || _showReaderNoteMenu,
-                                      keepOverlay: true,
-                                    );
+                                _reader?.player?.setSelectionClearLocked(
+                                  open || _showReaderNoteMenu,
+                                  keepOverlay: true,
+                                );
                               },
                             ),
                           ),

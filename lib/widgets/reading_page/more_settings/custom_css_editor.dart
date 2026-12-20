@@ -1,6 +1,6 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:flutter/material.dart';
 
@@ -77,8 +77,8 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
         if (!line.endsWith(';') && !line.endsWith('{')) {
           setState(() {
             _hasValidationErrors = true;
-            _validationMessage =
-                L10n.of(context).cssValidationMissingSemicolon(i + 1);
+            _validationMessage = L10n.of(context)
+                .cssValidationMissingSemicolon(i + 1);
           });
           return;
         }
@@ -87,7 +87,7 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
   }
 
   void _applyCSS() {
-    epubPlayerKey.currentState?.changeStyle(null);
+    ReaderScope.of(context)?.player?.changeStyle(null);
   }
 
   void _saveAndApply() {
@@ -192,8 +192,10 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
                 icon: const Icon(Icons.save, size: 16),
                 label: Text(L10n.of(context).cssSaveAndApply),
                 style: ElevatedButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
                 ),
               ),
             ],

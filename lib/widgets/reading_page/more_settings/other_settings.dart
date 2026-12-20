@@ -1,10 +1,11 @@
+import 'package:anx_reader/dao/theme.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/page_turn_mode.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/utils/ui/status_bar.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/page_turning/diagram.dart';
@@ -43,7 +44,7 @@ class _OtherSettingsState extends State<OtherSettings> {
                 label: Prefs().awakeTime.toString(),
                 value: Prefs().awakeTime.toDouble(),
                 onChangeEnd: (value) => setState(() {
-                  readingPageKey.currentState?.setAwakeTimer(value.toInt());
+                  ReaderScope.of(context)?.page?.setAwakeTimer(value.toInt());
                 }),
                 onChanged: (value) => setState(() {
                   Prefs().awakeTime = value.toInt();
@@ -312,9 +313,15 @@ class _OtherSettingsState extends State<OtherSettings> {
         subtitle: Text(L10n.of(context).readingPageAutoAdjustReadingThemeTips),
         trailing: Switch(
           value: Prefs().autoAdjustReadingTheme,
-          onChanged: (bool value) => setState(() {
-            Prefs().autoAdjustReadingTheme = value;
-          }),
+          onChanged: (bool value) async {
+            final player = ReaderScope.of(context)?.player;
+            final themes = await themeDao.selectThemes();
+            if (!mounted) return;
+            setState(() => Prefs().autoAdjustReadingTheme = value);
+            if (player?.mounted == true) {
+              player?.changeTheme(Prefs().resolveTheme(themes));
+            }
+          },
         ),
       );
     }
@@ -380,6 +387,17 @@ class _OtherSettingsState extends State<OtherSettings> {
       padding: const EdgeInsets.all(8.0),
       child: Column(
         children: [
+          SwitchListTile(
+            title: Text(L10n.of(context).turnTap),
+            value: Prefs().tapTurnsPage,
+            onChanged: (v) => setState(() => Prefs().tapTurnsPage = v),
+          ),
+          if (AnxPlatform.isDesktop)
+            SwitchListTile(
+              title: Text(L10n.of(context).turnWheel),
+              value: Prefs().wheelTurnsPage,
+              onChanged: (v) => setState(() => Prefs().wheelTurnsPage = v),
+            ),
           SettingFocus.mark(
             context,
             L10n.of(context).readingPageFullScreen,

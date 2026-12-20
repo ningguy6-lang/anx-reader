@@ -90,6 +90,24 @@ void main() {
     sessions.clear();
     await tmp.delete(recursive: true);
   });
+  test('original import only reuses an unlocked WebDAV endpoint', () async {
+    final session = make('source');
+    await expectLater(session.openOriginalSource(), throwsA(isA<VaultFailure>()));
+    await connect(session);
+    final before = store.data, writes = store.writes;
+    final source = await session.openOriginalSource();
+    addTearDown(source.close);
+    expect(source.closed, isFalse);
+    expect(store.writes, writes);
+    expect(store.data, before);
+    expect(session.account, endpoint);
+    expect(requests, 1);
+    await session.lock();
+    expect(source.closed, isTrue);
+    await expectLater(source.databases(), throwsA(isA<VaultFailure>()));
+    await expectLater(session.openOriginalSource(), throwsA(isA<VaultFailure>()));
+  });
+
   test('verify first, then store derived keys only, restore, switch to memory and lock', () async {
     final first = make('first');
     await connect(first);

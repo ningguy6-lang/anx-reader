@@ -1,27 +1,24 @@
-import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/utils/convert_string_to_uint8list.dart';
 import 'package:anx_reader/utils/save_file_to_download.dart';
 import 'package:csv/csv.dart';
 import 'package:fast_gbk/fast_gbk.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
-import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/service/notes/notes_json.dart';
 
 enum ExportType { copy, md, txt, csv, json }
 
-Future<void> exportNotes(
+typedef NoteExportResult = ({bool copied, String? path});
+
+Future<NoteExportResult> exportNotes(
   Book book,
   List<BookNote> notesList,
   ExportType exportType, {
   bool mergeChapterHeadings = false,
 }) async {
-  BuildContext context = navigatorKey.currentContext!;
   if (notesList.isEmpty) {
-    return;
+    return (copied: false, path: null);
   }
 
   final groups = _groupNotesByChapter(notesList, mergeChapterHeadings);
@@ -32,33 +29,28 @@ Future<void> exportNotes(
       notes += groups.map(_formatPlainGroup).join('\n\n');
 
       await Clipboard.setData(ClipboardData(text: notes));
-      AnxToast.show(L10n.of(context).notesPageCopied);
-      break;
+      return (copied: true, path: null);
 
     case ExportType.md:
       var notes = '# ${book.title}\n\n *${book.author}*\n\n';
       notes += groups.map(_formatMarkdownGroup).join('');
 
       String? filePath = await saveFileToDownload(
-          bytes: convertStringToUint8List(notes),
-          fileName: '${book.title.replaceAll('\n', ' ')}.md',
-          mimeType: 'text/markdown');
+        bytes: convertStringToUint8List(notes),
+        fileName: '${book.title.replaceAll('\n', ' ')}.md',
+        mimeType: 'text/markdown',
+      );
 
-      if (filePath != null) {
-        AnxToast.show('${L10n.of(context).notesPageExportedTo} $filePath');
-      }
-      break;
+      return (copied: false, path: filePath);
 
     case ExportType.txt:
       var notes = groups.map(_formatPlainGroup).join('\n\n');
       String? filePath = await saveFileToDownload(
-          bytes: convertStringToUint8List(notes),
-          fileName: '${book.title}.txt',
-          mimeType: 'text/plain');
-      if (filePath != null) {
-        AnxToast.show('${L10n.of(context).notesPageExportedTo} $filePath');
-      }
-      break;
+        bytes: convertStringToUint8List(notes),
+        fileName: '${book.title}.txt',
+        mimeType: 'text/plain',
+      );
+      return (copied: false, path: filePath);
 
     case ExportType.csv:
       List<List<dynamic>> list = List.from([
@@ -71,7 +63,7 @@ Future<void> exportNotes(
           'Type',
           'Color',
           'Create Time',
-          'Update Time'
+          'Update Time',
         ],
         ...notesList.map((note) {
           return List.from([
@@ -82,33 +74,29 @@ Future<void> exportNotes(
             note.readerNote,
             note.type,
             '#${note.color}',
-            note.createTime!.toIso8601String(),
+            note.createTime?.toIso8601String() ?? '',
             note.updateTime.toIso8601String(),
           ]);
-        })
+        }),
       ]);
 
       final string = const ListToCsvConverter().convert(list);
 
       String? filePath = await saveFileToDownload(
-          bytes: Uint8List.fromList(gbk.encode(string)),
-          fileName: '${book.title}.csv',
-          mimeType: 'text/csv');
-      if (filePath != null) {
-        AnxToast.show('${L10n.of(context).notesPageExportedTo} $filePath');
-      }
-      break;
+        bytes: Uint8List.fromList(gbk.encode(string)),
+        fileName: '${book.title}.csv',
+        mimeType: 'text/csv',
+      );
+      return (copied: false, path: filePath);
 
     case ExportType.json:
       final payload = buildNotesJsonExport(book, notesList);
       String? filePath = await saveFileToDownload(
-          bytes: convertStringToUint8List(payload.encodePretty()),
-          fileName: '${book.title.replaceAll('\n', ' ')}.notes.json',
-          mimeType: 'application/json');
-      if (filePath != null) {
-        AnxToast.show('${L10n.of(context).notesPageExportedTo} $filePath');
-      }
-      break;
+        bytes: convertStringToUint8List(payload.encodePretty()),
+        fileName: '${book.title.replaceAll('\n', ' ')}.notes.json',
+        mimeType: 'application/json',
+      );
+      return (copied: false, path: filePath);
   }
 }
 
@@ -120,7 +108,9 @@ class _ChapterGroup {
 }
 
 List<_ChapterGroup> _groupNotesByChapter(
-    List<BookNote> notes, bool mergeChapters) {
+  List<BookNote> notes,
+  bool mergeChapters,
+) {
   if (!mergeChapters) {
     return notes.map((note) => _ChapterGroup(note.chapter, [note])).toList();
   }
@@ -132,8 +122,9 @@ List<_ChapterGroup> _groupNotesByChapter(
   List<BookNote> currentNotes = [];
 
   void pushGroup() {
-    groups
-        .add(_ChapterGroup(currentChapter, List<BookNote>.from(currentNotes)));
+    groups.add(
+      _ChapterGroup(currentChapter, List<BookNote>.from(currentNotes)),
+    );
   }
 
   for (final note in notes) {

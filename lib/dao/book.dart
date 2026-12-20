@@ -19,6 +19,9 @@ class ReaderProgress {
   Future<void> _tail = Future.value();
   int _generation = 0;
 
+  /// Await the last queued turn before taking the end-of-reading snapshot.
+  Future<void> get settled => _tail;
+
   Future<bool> save(String position, double percentage) {
     if (position.isEmpty || position == _last) return Future.value(false);
     _last = position;
@@ -82,6 +85,37 @@ class BookDao extends BaseDao {
   }
 
   Future<int> insertBook(Book book) => save(book);
+
+  Future<void> editDetails(
+    Book original, {
+    String? title,
+    String? author,
+    double? rating,
+  }) async {
+    final fields = <String, Object>{
+      if (title != null) 'title': title,
+      if (author != null) 'author': author,
+      if (rating != null) 'rating': rating,
+    };
+    if (fields.isEmpty) return;
+    final count = await update(
+      table,
+      fields,
+      where:
+          'id = ? AND file_path = ? AND is_deleted = 0'
+          '${rating != null ? " AND COALESCE(rating,0) = ?" : ""}'
+          '${title != null ? " AND COALESCE(title,'') = ?" : ""}'
+          '${author != null ? " AND COALESCE(author,'') = ?" : ""}',
+      whereArgs: [
+        original.id,
+        original.filePath,
+        if (rating != null) original.rating,
+        if (title != null) original.title,
+        if (author != null) original.author,
+      ],
+    );
+    if (count != 1) throw StateError('Book changed while editing');
+  }
 
   Future<void> updateBook(Book book) async {
     book.updateTime = DateTime.now();

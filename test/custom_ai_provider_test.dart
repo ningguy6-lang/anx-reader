@@ -2,11 +2,16 @@ import 'dart:convert';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/enums/ai_reasoning_effort.dart';
+import 'package:anx_reader/service/ai/model_reasoning.dart';
 import 'package:anx_reader/models/ai_provider.dart';
+import 'package:anx_reader/page/settings_page/ai_provider_detail_page.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/ai_endpoint.dart';
+import 'package:anx_reader/service/ai/ai_services.dart';
 import 'package:anx_reader/service/ai/ai_model_service.dart';
+import 'package:anx_reader/service/ai/ai_request_failure.dart';
 import 'package:anx_reader/service/ai/custom_ai_keys.dart';
 import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/service/ai/model_gateway.dart';
@@ -61,6 +66,407 @@ void main() {
     CustomAiKeys.device = CustomAiKeys(store);
   });
   tearDown(() => CustomAiKeys.device = previous);
+
+  const zhipuBase = 'https://open.bigmodel.cn/api/paas/v4';
+  const zhipuChat = '$zhipuBase/chat/completions';
+
+  test(
+    'custom full URLs are opaque even when they use the official domain',
+    () {
+      for (final base in [
+        zhipuBase,
+        'https://open.bigmodel.cn/api/coding/paas/v4',
+      ]) {
+        for (final exact in [true, false]) {
+          for (final tail in [
+            '',
+            '/',
+            '/chat/completions',
+            '/chat/completions/',
+          ]) {
+            final ep = AiEndpoint.parse(
+              '$base$tail',
+              AiProtocol.openai,
+              exact: exact,
+            );
+            expect(
+              ep.request.toString(),
+              exact ? '$base$tail' : '$base/chat/completions',
+            );
+            if (!exact || tail.startsWith('/chat/')) {
+              expect(ep.models.toString(), '$base/models');
+              expect(ep.sdkBase, base);
+            }
+          }
+        }
+      }
+      for (final other in [
+        'https://open.bigmodel.cn.proxy.invalid/api/paas/v4',
+        'https://open.bigmodel.cn:444/api/paas/v4',
+        'https://open.bigmodel.cn/private/v4?version=2',
+        'https://proxy.invalid/v1',
+      ]) {
+        expect(
+          AiEndpoint.parse(
+            other,
+            AiProtocol.openai,
+            exact: true,
+          ).request.toString(),
+          other,
+        );
+      }
+    },
+  );
+
+  test('SDK sends a saved exact address unchanged, without domain-based corrections', () async {
+    final profile = _profile(
+      AiProtocol.openai,
+      zhipuBase,
+    ).copyWith(model: 'glm-4-flash');
+    final calls = <http.Request>[];
+    await http.runWithClient(
+      () async {
+        await fetchAiModels(
+          url: profile.url,
+          apiKey: profile.currentApiKey!,
+          exact: true,
+        );
+        expect(
+          await aiGenerateStream([
+            ChatMessage.humanText('test'),
+          ], recipient: profile).last,
+          'ack',
+        );
+      },
+      () => MockClient((req) async {
+        calls.add(req);
+        if (req.method == 'GET') return http.Response('{"data":[]}', 200);
+        return answer('ack');
+      }),
+    );
+    expect(calls.map((r) => r.url.toString()), [
+      'https://open.bigmodel.cn/api/paas/models',
+      zhipuBase,
+    ]);
+    expect(jsonDecode(calls.last.body)['model'], 'glm-4-flash');
+    expect(calls.last.headers['authorization'], 'Bearer openai-secret');
+    expect(calls.last.followRedirects, isFalse);
+  });
+
+  testWidgets(
+    'explicit Zhipu preset on a phone sends only the selected model and saves a separate account',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(384, 790));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final calls = <http.Request>[];
+      Future<void> tap(String text) async {
+        await tester.ensureVisible(find.text(text));
+        await tester.tap(find.text(text));
+        if (text == '测试连接') {
+          // Allow the SDK and the mock HTTP stream to finish outside fake time
+          // before settling the loading animation.
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          }
+        }
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> fill(String label, String value) async {
+        final field = find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.labelText == label,
+        );
+        await tester.enterText(field, value);
+        await tester.pumpAndSettle();
+      }
+
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(
+            const ProviderScope(
+              child: MaterialApp(
+                locale: Locale('zh'),
+                localizationsDelegates: L10n.localizationsDelegates,
+                supportedLocales: L10n.supportedLocales,
+                home: AiProviderListPage(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(ModelGateway.resolve(id: zhipuPreset.id), isNull);
+          await tap('智谱');
+          expect(find.text(zhipuChat), findsOneWidget);
+          expect(find.text('使用完整请求地址'), findsNothing);
+          expect(find.text('glm-4.7-flash'), findsOneWidget);
+          expect(find.text('生图模型'), findsNothing);
+          expect(calls, isEmpty);
+          await fill('API Key', 'fixture-key');
+          await fill('模型', 'glm-4-flash');
+          await tap('测试连接');
+          expect(calls.single.url.toString(), zhipuChat);
+          expect(jsonDecode(calls.single.body)['model'], 'glm-4-flash');
+          expect(calls.single.headers['authorization'], 'Bearer fixture-key');
+          expect(store.writes, 0);
+          expect(ModelGateway.resolve(), alice);
+          expect(find.text('连接成功'), findsOneWidget);
+          expect(find.textContaining('Bad state'), findsNothing);
+          await tap('确认');
+          await tap('测试连接');
+          expect(calls.length, 2);
+          expect(calls.last.url.toString(), zhipuChat);
+          expect(find.textContaining('未找到该模型'), findsOneWidget);
+          expect(find.textContaining('HTTP 400 · 1211'), findsOneWidget);
+          expect(find.textContaining('预算'), findsNothing);
+          expect(find.textContaining('private-text'), findsNothing);
+          expect(find.textContaining('Bad state'), findsNothing);
+          expect(find.text('连接成功'), findsNothing);
+          await tap('确认');
+          await tap('保存');
+          final saved = ModelGateway.resolve(id: zhipuPreset.id)!;
+          expect(saved.url, zhipuChat);
+          expect(saved.model, 'glm-4-flash');
+          expect(saved.currentApiKey, 'fixture-key');
+          expect(ModelGateway.resolve(), alice);
+          expect(find.text('智谱'), findsOneWidget);
+          expect(
+            Prefs().prefs.getString('aiProviders'),
+            isNot(contains('fixture-key')),
+          );
+          await tap('智谱');
+          expect(find.text('使用完整请求地址'), findsNothing);
+          expect(find.text('已保存在本机，留空沿用原密钥'), findsOneWidget);
+          await tap('获取模型列表');
+          expect(calls.last.method, 'GET');
+          expect(calls.last.url.toString(), '$zhipuBase/models');
+          await tester.tap(
+            find.descendant(
+              of: find.widgetWithText(ListTile, 'new-painter'),
+              matching: find.byTooltip('设为默认生图模型'),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('默认生图模型 · new-painter'), findsOneWidget);
+          expect(Prefs().defaultImageModel, isNull);
+          await tap('保存');
+          expect(Prefs().defaultImageModel, (
+            providerId: zhipuPreset.id,
+            model: 'new-painter',
+          ));
+          expect(
+            ModelGateway.resolve(id: zhipuPreset.id)!.model,
+            'glm-4-flash',
+          );
+          expect(ModelGateway.resolve(), alice);
+          expect(store.writes, 1);
+          expect(calls, hasLength(3));
+        },
+        () => MockClient((req) async {
+          calls.add(req);
+          if (req.method == 'GET') {
+            return http.Response(
+              '{"data":[{"id":"new-painter"},{"id":"another-model"}]}',
+              200,
+            );
+          }
+          if (calls.length == 2) {
+            return http.Response(
+              '{"error":{"code":"1211","message":"private-text"}}',
+              400,
+            );
+          }
+          return req.url.toString() == zhipuChat
+              ? answer('ack')
+              : http.Response('not found', 404);
+        }),
+      );
+    },
+  );
+
+  for (final (status, code, problem) in [
+    (400, '1211', AiProblem.model),
+    (400, 1214, AiProblem.parameters),
+    (400, '1222', AiProblem.address),
+    (401, '1003', AiProblem.authentication),
+    (403, '1220', AiProblem.access),
+    (429, '1113', AiProblem.credit),
+    (429, '1302', AiProblem.rate),
+    (429, '1311', AiProblem.access),
+    (404, 'model_not_found', AiProblem.model),
+    (404, 'unknown-private', AiProblem.address),
+    (307, 'unknown-private', AiProblem.address),
+    (503, 'unknown-private', AiProblem.server),
+  ]) {
+    test(
+      'SDK classifies $status / $code without leaking response data or retrying',
+      () async {
+        var calls = 0;
+        final provider = zhipuPreset.copyWith(apiKeys: alice.apiKeys);
+        await http.runWithClient(
+          () async {
+            await expectLater(
+              aiGenerateStream([
+                ChatMessage.humanText('question'),
+              ], recipient: provider).last,
+              throwsA(
+                isA<AiRequestFailure>()
+                    .having((e) => e.problem, 'type', problem)
+                    .having((e) => e.status, 'HTTP', status)
+                    .having(
+                      (e) => e.toString(),
+                      'details',
+                      isNot(contains('private')),
+                    ),
+              ),
+            );
+          },
+          () => MockClient((req) async {
+            calls++;
+            return http.Response(
+              jsonEncode({
+                'error': {
+                  'code': code,
+                  'message': 'private question and private key',
+                },
+              }),
+              status,
+              headers: {'location': 'https://other.invalid/secret'},
+            );
+          }),
+        );
+        expect(calls, 1);
+      },
+    );
+  }
+
+  testWidgets(
+    'opening and saving an existing custom profile does not convert it to Zhipu',
+    (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final profile = _profile(
+        AiProtocol.openai,
+        zhipuBase,
+      ).copyWith(model: 'glm-4-flash');
+      await container.read(aiProvidersProvider.notifier).saveCustom(profile);
+      final stored = ModelGateway.resolve(id: profile.id)!;
+      expect(stored.url, zhipuBase);
+      expect(stored.model, profile.model);
+      expect(stored.currentApiKey, profile.currentApiKey);
+      expect(
+        ModelGateway.config(stored).baseUrl,
+        'https://open.bigmodel.cn/api/paas',
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: L10n.localizationsDelegates,
+            supportedLocales: L10n.supportedLocales,
+            home: AiProviderDetailPage(providerId: profile.id),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(zhipuChat), findsNothing);
+      expect(find.text(zhipuBase), findsWidgets);
+      expect(find.text('使用完整请求地址'), findsOneWidget);
+      expect(find.text('已保存在本机，留空沿用原密钥'), findsOneWidget);
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      final edited = ModelGateway.resolve(id: profile.id)!;
+      expect(edited.url, zhipuBase);
+      expect(edited.id, profile.id);
+      expect(store.writes, 1);
+      expect(ModelGateway.resolve(id: zhipuPreset.id), isNull);
+      expect(edited.model, profile.model);
+      expect(edited.currentApiKey, profile.currentApiKey);
+      expect(
+        Prefs().prefs.getString('aiProviders'),
+        isNot(contains('openai-secret')),
+      );
+    },
+  );
+
+  test('a missing model list does not invalidate chat credentials', () async {
+    var calls = 0;
+    final p = _profile(AiProtocol.openai, zhipuChat);
+    await http.runWithClient(
+      () async {
+        await expectLater(
+          fetchAiModels(url: p.url, apiKey: p.currentApiKey!, exact: true),
+          throwsA(
+            isA<AiRequestFailure>().having(
+              (e) => e.problem,
+              'discovery',
+              AiProblem.discovery,
+            ),
+          ),
+        );
+        expect(calls, 1);
+        expect(
+          await aiGenerateStream([
+            ChatMessage.humanText('test'),
+          ], recipient: p).last,
+          'ok',
+        );
+      },
+      () => MockClient((req) async {
+        calls++;
+        if (req.method == 'GET') {
+          return http.Response('<html>private-text</html>', 404);
+        }
+        return answer('ok');
+      }),
+    );
+    expect(calls, 2);
+  });
+
+  test(
+    'unknown provider does not inherit Zhipu-specific error meanings',
+    () async {
+      final response = http.StreamedResponse(
+        Stream.value(
+          utf8.encode('{"error":{"code":"1113","message":"private"}}'),
+        ),
+        429,
+      );
+      final failure = await AiRequestFailure.fromResponse(
+        response,
+        providerId: _profile(AiProtocol.openai, zhipuChat).id,
+      );
+      expect(failure.problem, AiProblem.rate);
+      expect(failure.code, isNull);
+      expect(failure.toString(), 'HTTP 429');
+    },
+  );
+
+  test('empty SSE reply is not a success or a local budget failure', () async {
+    await http.runWithClient(
+      () async {
+        await expectLater(
+          aiGenerateStream([
+            ChatMessage.humanText('test'),
+          ], recipient: _profile(AiProtocol.openai, zhipuChat)).last,
+          throwsA(
+            isA<AiRequestFailure>().having(
+              (e) => e.problem,
+              'empty reply',
+              AiProblem.reply,
+            ),
+          ),
+        );
+      },
+      () => MockClient(
+        (_) async => http.Response(
+          'data: [DONE]\n\n',
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        ),
+      ),
+    );
+  });
 
   test('accept root, prefixed base and standard request URL exactly once', () {
     for (final protocol in [AiProtocol.openai, AiProtocol.claude]) {
@@ -160,6 +566,9 @@ void main() {
           final body = jsonDecode(calls.last.body);
           expect(body['model'], p.model);
           expect(body['stream'], isTrue);
+          expect(body['reasoning_effort'], isNull);
+          expect(body['thinking'], isNull);
+          expect(body['output_config'], isNull);
           expect(body['messages'].toString(), contains('hello'));
           for (final call in calls) {
             expect(call.followRedirects, isFalse);
@@ -319,7 +728,24 @@ void main() {
               tester.widget<TextField>(field('模型')).controller!.text,
               'listed',
             );
+            await tester.tap(
+              find.byKey(const ValueKey('model-effort-settings')),
+            );
+            await tester.pumpAndSettle();
+            final high = find.byKey(const ValueKey('effort-high'));
+            await tester.ensureVisible(high);
+            await tester.tap(high);
+            await tester.pumpAndSettle();
             await tap('测试连接');
+            final body = jsonDecode(requests.last.body);
+            if (claude) {
+              expect(body['output_config']['effort'], 'high');
+              expect(body['thinking'], {'type': 'adaptive'});
+              expect(body['reasoning_effort'], isNull);
+            } else {
+              expect(body['reasoning_effort'], 'high');
+              expect(body['thinking'], isNull);
+            }
             expect(requests.last.url.toString(), endpoint);
             expect(jsonDecode(requests.last.body)['model'], 'listed');
             expect(
@@ -335,6 +761,8 @@ void main() {
             final saved = ModelGateway.resolve()!;
             expect(saved.title, name);
             expect(saved.model, 'manual');
+            expect(saved.effort, AiReasoningEffort.auto);
+            expect(saved.chooseModel('listed').effort, AiReasoningEffort.high);
             expect(saved.protocol, protocol);
             expect(saved.currentApiKey, 'unique-secret');
             expect(saved.url, endpoint);

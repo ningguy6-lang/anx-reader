@@ -1,14 +1,17 @@
+import 'package:anx_reader/widgets/ai/request_error.dart';
 import 'package:anx_reader/enums/ai_reasoning_effort.dart';
+import 'package:anx_reader/service/ai/model_reasoning.dart';
+import 'package:anx_reader/widgets/ai/thinking.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/ai_endpoint.dart';
+import 'package:anx_reader/service/ai/ai_services.dart';
 import 'package:anx_reader/service/ai/ai_model_service.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
 import 'package:anx_reader/service/ai/prompt_generate.dart';
 import 'package:anx_reader/widgets/ai/ai_stream.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
-import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,12 +24,16 @@ String customAiProviderTitle(L10n l10n, AiProtocol protocol) =>
 class AiProviderDetailPage extends ConsumerStatefulWidget {
   final String? providerId; // null for new provider
   final AiProtocol? template;
+  final AiProvider? preset;
+  final bool showApiKeys;
 
   const AiProviderDetailPage({
     super.key,
     required this.providerId,
     this.template,
-  });
+    this.preset,
+    this.showApiKeys = false,
+  }) : assert(preset == null || (providerId == null && template == null));
 
   @override
   ConsumerState<AiProviderDetailPage> createState() =>
@@ -38,21 +45,32 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
   late TextEditingController _urlController;
   late TextEditingController _modelController;
   final _keyController = TextEditingController();
+  final _keySection = GlobalKey();
   final _draftId = '$customAiPrefix${const Uuid().v4()}';
   AiProvider? _original;
+  Uri? _originalRequest;
   bool _exact = false;
   bool _obscure = true;
   bool _saving = false;
   bool _setDefault = false;
+  String? _pendingImageModel;
   bool _named = false;
+  bool get _zhipu => _original?.id == zhipuPreset.id;
   bool get _custom => widget.providerId == null
       ? _selectedProtocol != AiProtocol.gemini
       : isCustomAiProfile(widget.providerId!);
   bool get _fixedProtocol =>
-      widget.template != null || (_custom && widget.providerId != null);
+      widget.preset != null ||
+      widget.template != null ||
+      (_custom && widget.providerId != null);
 
   AiProtocol _selectedProtocol = AiProtocol.openai;
-  AiReasoningEffort _reasoningEffort = AiReasoningEffort.auto;
+  final _efforts = <(AiProtocol, String), Map<String, String>>{};
+
+  Map<String, String> get _modelEfforts => _efforts.putIfAbsent((
+    _selectedProtocol,
+    _preview()?.request.toString() ?? _urlController.text.trim(),
+  ), () => {});
   List<AiApiKey> _apiKeys = [];
   bool _isModified = false;
   bool _isFetchingModels = false;
@@ -65,7 +83,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         ? ref
               .read(aiProvidersProvider)
               .firstWhere((p) => p.id == widget.providerId)
-        : null;
+        : widget.preset;
 
     _nameController = TextEditingController(text: provider?.title ?? '');
     _urlController = TextEditingController(text: provider?.url ?? '');
@@ -73,18 +91,43 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     _original = provider;
     _selectedProtocol =
         provider?.protocol ?? widget.template ?? AiProtocol.openai;
+    // Saved custom recipients are exact, regardless of the hostname.
+    if (provider != null && _custom) {
+      try {
+        _originalRequest = AiEndpoint.parse(
+          provider.url,
+          provider.protocol,
+          exact: true,
+        ).request;
+      } on FormatException {
+        // Invalid stored endpoints require a fresh URL and key.
+      }
+    }
     // Preserve arbitrary paths, while standard endpoints remain editable as bases.
     _exact =
         provider != null &&
         _custom &&
-        _preview()?.request.toString() != provider.url;
-    _reasoningEffort = provider?.reasoningEffort ?? AiReasoningEffort.auto;
+        (_zhipu || _preview()?.request != _originalRequest);
+    if (provider != null) _modelEfforts.addAll(provider.savedEfforts);
     _apiKeys = provider?.apiKeys.toList() ?? [];
 
     _nameController.addListener(() => setState(() => _isModified = true));
-    _urlController.addListener(() => setState(() => _isModified = true));
+    _urlController.addListener(
+      () => setState(() {
+        _pendingImageModel = null;
+        _isModified = true;
+      }),
+    );
     _modelController.addListener(() => setState(() => _isModified = true));
     _keyController.addListener(() => setState(() => _isModified = true));
+    if (widget.showApiKeys) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _keySection.currentContext;
+        if (mounted && target != null) {
+          Scrollable.ensureVisible(target, alignment: 0.16);
+        }
+      });
+    }
   }
 
   @override
@@ -119,6 +162,12 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
       endpoint?.request.toString() ?? _urlController.text,
       _selectedProtocol,
     );
+    final levels = reasoningOptions(
+      identified: searchApi,
+      protocol: _selectedProtocol,
+      custom: _custom,
+      model: _modelController.text,
+    ).levels;
     final suffix = _selectedProtocol == AiProtocol.claude
         ? '/messages'
         : '/chat/completions';
@@ -127,7 +176,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _fixedProtocol
+          _zhipu
+              ? l10n.aiZhipuProvider
+              : _fixedProtocol
               ? customAiProviderTitle(l10n, _selectedProtocol)
               : widget.providerId == null
               ? l10n.settingsAiProvidersAdd
@@ -162,30 +213,33 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
-              AnxSegmentedButton<AiProtocol>(
-                selected: {_selectedProtocol},
-                segments: [
-                  SegmentButtonItem(
-                    value: AiProtocol.openai,
-                    label: l10n.settingsAiProviderProtocolOpenai,
-                  ),
-                  SegmentButtonItem(
-                    value: AiProtocol.claude,
-                    label: l10n.settingsAiProviderProtocolClaude,
-                  ),
-                  SegmentButtonItem(
-                    value: AiProtocol.gemini,
-                    label: l10n.settingsAiProviderProtocolGemini,
-                  ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final protocol in AiProtocol.values)
+                    ChoiceChip(
+                      label: Text(switch (protocol) {
+                        AiProtocol.openai =>
+                          l10n.settingsAiProviderProtocolOpenai,
+                        AiProtocol.claude =>
+                          l10n.settingsAiProviderProtocolClaude,
+                        AiProtocol.gemini =>
+                          l10n.settingsAiProviderProtocolGemini,
+                      }),
+                      selected: _selectedProtocol == protocol,
+                      onSelected: (selected) {
+                        if (!selected) return;
+                        setState(() {
+                          _selectedProtocol = protocol;
+                          _pendingImageModel = null;
+                          _keyController.clear();
+                          _exact = false;
+                          _isModified = true;
+                        });
+                      },
+                    ),
                 ],
-                onSelectionChanged: (Set<AiProtocol> selection) {
-                  setState(() {
-                    _selectedProtocol = selection.first;
-                    _keyController.clear();
-                    _exact = false;
-                    _isModified = true;
-                  });
-                },
               ),
               const SizedBox(height: 16),
             ],
@@ -193,6 +247,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
             // API URL
             TextField(
               controller: _urlController,
+              readOnly: _zhipu,
               keyboardType: TextInputType.url,
               autocorrect: false,
               enableSuggestions: false,
@@ -202,7 +257,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 hintText: _custom
                     ? 'https://api.example.com/v1${_exact ? suffix : ''}'
                     : null,
-                helperText: _custom
+                helperText: _zhipu
+                    ? null
+                    : _custom
                     ? endpoint?.request.toString() ??
                           (_selectedProtocol == AiProtocol.claude
                               ? 'Claude Messages · /v1/messages'
@@ -220,17 +277,20 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                   style: Theme.of(context).textTheme.bodySmall
                       ?.copyWith(color: Theme.of(context).colorScheme.error),
                 ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('使用完整请求地址'),
-                subtitle: Text(
-                  _exact ? '按填写的地址发送，不追加路径' : '可填基础地址或标准接口地址，自动补全路径',
+              if (!_zhipu)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(l10n.aiExactUrl),
+                  subtitle: Text(_exact ? l10n.aiExactHint : l10n.aiBaseHint),
+                  value: _exact,
+                  onChanged: (v) => setState(() {
+                    _exact = v;
+                    _isModified = true;
+                  }),
                 ),
-                value: _exact,
-                onChanged: (v) => setState(() => _exact = v),
-              ),
               const SizedBox(height: 8),
               TextField(
+                key: _keySection,
                 controller: _keyController,
                 autocorrect: false,
                 enableSuggestions: false,
@@ -284,9 +344,40 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 ],
               ],
             ),
-            const SizedBox(height: 24),
+            if (provider?.enabled != false)
+              TextButton.icon(
+                onPressed:
+                    _saving ||
+                        (_pendingImageModel == null &&
+                            _modelController.text.trim().isEmpty)
+                    ? null
+                    : () => _markImageModel(
+                        _pendingImageModel == null
+                            ? _modelController.text.trim()
+                            : null,
+                      ),
+                icon: Icon(
+                  _pendingImageModel == null
+                      ? Icons.image_outlined
+                      : Icons.undo,
+                  size: 18,
+                ),
+                label: Text(
+                  _pendingImageModel == null
+                      ? l10n.aiSetDefaultImageModel
+                      : '${l10n.aiDefaultImageModel} · $_pendingImageModel',
+                ),
+              ),
+            const SizedBox(height: 16),
 
-            if (searchApi != null)
+            if (_custom)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.public),
+                title: Text(l10n.aiWebSearch),
+                subtitle: Text(l10n.aiWebHint),
+              )
+            else if (searchApi != null)
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.public),
@@ -306,8 +397,25 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                       )
                     : Text(l10n.aiWebHint),
               ),
-            if (_selectedProtocol == AiProtocol.openai)
-              _buildAdvancedSettingsCard(context),
+            if (levels.isNotEmpty)
+              ThinkingControl(
+                custom: _custom,
+                settings: true,
+                model: _modelController.text.trim(),
+                levels: levels,
+                selected: AiReasoningEffort.fromCode(
+                  _modelEfforts[_modelController.text.trim()],
+                ),
+                onChanged: (effort) => setState(() {
+                  final model = _modelController.text.trim();
+                  if (effort == AiReasoningEffort.auto) {
+                    _modelEfforts.remove(model);
+                  } else {
+                    _modelEfforts[model] = effort.code;
+                  }
+                  _isModified = true;
+                }),
+              ),
             if (_custom &&
                 provider?.enabled != false &&
                 (provider == null ||
@@ -326,6 +434,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
 
             if (!_custom) ...[
               Row(
+                key: _keySection,
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
@@ -349,8 +458,10 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                       vertical: 8,
                       horizontal: 16,
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    child: Wrap(
+                      spacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Icon(
                           Icons.key_off_outlined,
@@ -396,105 +507,6 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
               ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildAdvancedSettingsCard(BuildContext context) {
-    final l10n = L10n.of(context);
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final accent = colorScheme.secondary;
-    return FilledContainer(
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        childrenPadding: const EdgeInsets.all(16),
-        shape: const Border(),
-        collapsedShape: const Border(),
-        iconColor: accent,
-        collapsedIconColor: accent.withValues(alpha: 0.82),
-        title: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(Icons.tune_rounded, size: 18, color: accent),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.settingsAdvanced,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        children: [
-          DropdownButtonFormField<AiReasoningEffort>(
-            initialValue: _reasoningEffort,
-            decoration: InputDecoration(
-              labelText: l10n.settingsAiProviderReasoningEffort,
-              border: const OutlineInputBorder(),
-            ),
-            items: [
-              DropdownMenuItem(
-                value: AiReasoningEffort.auto,
-                child: Text(l10n.settingsAiProviderReasoningEffortAuto),
-              ),
-              DropdownMenuItem(
-                value: AiReasoningEffort.low,
-                child: Text(l10n.settingsAiProviderReasoningEffortLow),
-              ),
-              DropdownMenuItem(
-                value: AiReasoningEffort.medium,
-                child: Text(l10n.settingsAiProviderReasoningEffortMedium),
-              ),
-              DropdownMenuItem(
-                value: AiReasoningEffort.high,
-                child: Text(l10n.settingsAiProviderReasoningEffortHigh),
-              ),
-            ],
-            onChanged: (value) {
-              if (value == null) return;
-              setState(() {
-                _reasoningEffort = value;
-                _isModified = true;
-              });
-            },
-          ),
-          const SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.info_outline_rounded,
-                size: 16,
-                color: colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  l10n.settingsAiProviderReasoningEffortHelp,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    height: 1.35,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
@@ -600,6 +612,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
             const SizedBox(height: 16),
             TextField(
               controller: keyController,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
               decoration: const InputDecoration(
                 labelText: 'API Key',
                 border: OutlineInputBorder(),
@@ -690,7 +705,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
   bool _canReuseKey(AiEndpoint? endpoint) =>
       _original?.hasValidKey == true &&
       _original?.protocol == _selectedProtocol &&
-      endpoint?.request.toString() == _original?.url;
+      endpoint != null &&
+      endpoint.request == _originalRequest;
 
   void _message(String text) {
     ScaffoldMessenger.of(context)
@@ -761,7 +777,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
       enabled: !save || base.enabled,
       apiKeys: List.unmodifiable(keys),
       model: model,
-      reasoningEffort: _reasoningEffort,
+      reasoningEffort: AiReasoningEffort.fromCode(_modelEfforts[model]),
+      modelEfforts: Map.unmodifiable(_modelEfforts),
       keyIndex: 0,
     );
     if (!save && !provider.hasValidKey) {
@@ -769,6 +786,13 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
       return null;
     }
     return provider;
+  }
+
+  void _markImageModel(String? model) {
+    setState(() {
+      _pendingImageModel = model;
+      _isModified = true;
+    });
   }
 
   Future<void> _fetchModels() async {
@@ -786,6 +810,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     final List<String> models;
     try {
       models = await fetchAiModels(
+        providerId: draft.id,
         url: draft.url,
         apiKey: draft.currentApiKey!,
         protocol: draft.protocol,
@@ -793,7 +818,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
       );
     } catch (e) {
       if (mounted) {
-        _message(l10n.settingsAiProviderFetchModelsFailed(e.toString()));
+        _message(
+          l10n.settingsAiProviderFetchModelsFailed(aiRequestError(l10n, e)),
+        );
       }
       return;
     } finally {
@@ -829,6 +856,16 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
               title: Text(models[i]),
               selected: models[i] == draft.model,
               onTap: () => Navigator.pop(context, models[i]),
+              trailing: _original?.enabled == false
+                  ? null
+                  : IconButton(
+                      tooltip: l10n.aiSetDefaultImageModel,
+                      icon: const Icon(Icons.image_outlined),
+                      onPressed: () {
+                        _markImageModel(models[i]);
+                        Navigator.pop(context);
+                      },
+                    ),
             ),
           ),
         ),
@@ -848,6 +885,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     final provider = _draft(save: true);
     if (provider == null) return;
     final notifier = ref.read(aiProvidersProvider.notifier);
+    var savedId = provider.id;
+    final imageModel = _pendingImageModel;
     if (_custom) {
       setState(() => _saving = true);
       final makeDefault = _setDefault;
@@ -862,9 +901,24 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         return;
       }
     } else if (widget.providerId == null) {
-      notifier.addProvider(provider);
+      savedId = notifier.addProvider(provider);
     } else {
       notifier.updateProvider(provider);
+    }
+    if (imageModel != null) {
+      final saved = notifier.getProviderById(savedId);
+      if (mounted) setState(() => _saving = true);
+      if (saved == null ||
+          !await notifier.setDefaultImageModel((
+            account: saved,
+            model: imageModel,
+          ))) {
+        if (mounted) {
+          _message('供应商已保存，默认生图模型保存失败，请在 AI 设置中重新选择。');
+          Navigator.pop(context);
+        }
+        return;
+      }
     }
     if (mounted) Navigator.pop(context);
   }

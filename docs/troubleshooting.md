@@ -3,6 +3,12 @@
 [Русский](#русский)
 
 # English
+## Upgrading on macOS
+
+The bookshelf opens before the single Keychain request completes. If you decline, local reading stays available. Restart to try again. Automatic sync and scheduled local backups wait for authorization.
+
+This build leaves earlier Keychain items and local recovery points untouched. It cannot use them. Re-enter credentials for services that used Keychain. Reconnect to the same cloud location with the original vault password. Books and notes stay in place. Manually exported backups can still be imported with their own passwords.
+
 ## Importing books
 Check the [supported formats](../README.md), local file access and available storage. On Android, update the system WebView if several known-good books fail. For cloud-only books, verify the connection in [Sync](vault-storage.md).
 
@@ -15,6 +21,10 @@ After **reproducing the issue**, go to Settings → More Settings → Advanced �
 For some issues, you may need to first disable the "Clear logs on startup" option in the "Advanced" interface to export the log file after reproducing the issue.
 
 # 简体中文
+## Mac 启动时反复要求合并密钥
+
+如果看到「合并本机密钥」或「继续合并」，请核对当前打开的应用版本。新版已移除该页面，启动时先显示书架。若当前会话未解锁，退出应用并重新打开即可再次授权。升级后需要重新填写原来由钥匙串保存的凭据，详见 [Mac 版升级](vault-storage.md#mac-版升级)。
+
 ## 无法导入书籍
 先确认[格式受支持](../README_zh.md)、文件可在本机读取且空间充足。若多本正常文件都打不开，检查 Android 系统 WebView。云端占位书请先确认[同步设置](vault-storage.md)中的连接可用。
 

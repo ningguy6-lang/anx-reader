@@ -1,4 +1,6 @@
-import 'dart:io';
+import 'package:anx_reader/widgets/bookshelf/shelf_menu.dart';
+import 'package:anx_reader/service/library_files.dart';
+import 'package:anx_reader/l10n/generated/L10n.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/models/book.dart';
@@ -10,32 +12,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class BookItem extends ConsumerWidget {
-  const BookItem({
-    super.key,
-    required this.book,
-  });
+  const BookItem({super.key, required this.book});
 
   final Book book;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final files = ref.watch(libraryFilesProvider);
     Future<void> handleLongPress(BuildContext context) async {
       showModalBottomSheet(
-          context: context,
-          builder: (BuildContext context) {
-            return BookBottomSheet(book: book);
-          });
+        context: context,
+        builder: (BuildContext context) {
+          return BookBottomSheet(book: book);
+        },
+      );
     }
 
-    return GestureDetector(
-      onTap: () {
-        pushToReadingPage(ref, context, book);
-      },
-      onLongPress: () {
-        handleLongPress(context);
-      },
-      onSecondaryTap: () {
-        handleLongPress(context);
+    return ShelfMenu(
+      open: () => pushToReadingPage(ref, context, book),
+      onHold: () => handleLongPress(context),
+      onMenu: (point) {
+        showMenu<void>(
+          context: context,
+          position: shelfMenuPosition(context, point),
+          items: [_BookMenuEntry(book)],
+        );
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -55,11 +56,7 @@ class BookItem extends ConsumerWidget {
                   ],
                 ),
                 child: Row(
-                  children: [
-                    Expanded(
-                      child: BookCover(book: book),
-                    ),
-                  ],
+                  children: [Expanded(child: BookCover(book: book))],
                 ),
               ),
             ),
@@ -86,12 +83,32 @@ class BookItem extends ConsumerWidget {
                     ),
                     ListenableBuilder(
                       listenable: VaultSession.device,
-                      builder: (context, _) => File(book.fileFullPath).existsSync()
-                          ? const SizedBox.shrink()
-                          : const Tooltip(
-                              message: '原书未下载，点击下载并阅读',
-                              child: Icon(Icons.cloud_download_outlined, size: 18),
-                            ),
+                      builder: (context, _) => FutureBuilder<bool>(
+                        future: files.local(
+                          book.fileFullPath,
+                          edition: '${book.id}/${book.md5 ?? ""}',
+                        ),
+                        builder: (context, result) =>
+                            result.connectionState != ConnectionState.done
+                            ? const SizedBox.shrink()
+                            : result.hasError
+                            ? Tooltip(
+                                message: L10n.of(context).storageFailure,
+                                child: const Icon(
+                                  Icons.error_outline,
+                                  size: 18,
+                                ),
+                              )
+                            : result.data == false
+                            ? Tooltip(
+                                message: L10n.of(context).bookNotDownloaded,
+                                child: const Icon(
+                                  Icons.cloud_download_outlined,
+                                  size: 18,
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                     ),
                   ],
                 ),
@@ -101,17 +118,19 @@ class BookItem extends ConsumerWidget {
                       child: Text(
                         book.author,
                         style: const TextStyle(
-                            fontSize: 11,
-                            height: 1.35,
-                            overflow: TextOverflow.ellipsis),
+                          fontSize: 11,
+                          height: 1.35,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                     Text(
                       '${(book.readingPercentage * 100).toStringAsFixed(0)}%',
                       style: const TextStyle(
-                          fontSize: 11,
-                          height: 1.35,
-                          overflow: TextOverflow.ellipsis),
+                        fontSize: 11,
+                        height: 1.35,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ],
                 ),
@@ -122,4 +141,21 @@ class BookItem extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _BookMenuEntry extends PopupMenuEntry<void> {
+  const _BookMenuEntry(this.book);
+  final Book book;
+  @override
+  double get height => 336;
+  @override
+  bool represents(void value) => false;
+  @override
+  State<_BookMenuEntry> createState() => _BookMenuEntryState();
+}
+
+class _BookMenuEntryState extends State<_BookMenuEntry> {
+  @override
+  Widget build(BuildContext context) =>
+      BookBottomSheet(book: widget.book, compact: true);
 }

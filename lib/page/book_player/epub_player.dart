@@ -1,3 +1,6 @@
+import 'package:anx_reader/models/reading_info.dart';
+import 'package:flutter/services.dart' show HardwareKeyboard;
+
 import 'dart:async';
 
 import 'package:anx_reader/service/reading/reading_session.dart';
@@ -25,7 +28,7 @@ import 'package:anx_reader/service/book_player/book_search.dart';
 import 'package:anx_reader/models/toc_item.dart';
 import 'package:anx_reader/page/book_player/image_viewer.dart';
 import 'package:anx_reader/page/home_page.dart';
-import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/book_toc.dart';
 import 'package:anx_reader/providers/bookmark.dart';
@@ -43,7 +46,7 @@ import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/webView/epub_webview.dart';
 import 'package:anx_reader/utils/webView/epub_webview_controller.dart';
-import 'package:anx_reader/utils/webView/gererate_url.dart';
+import 'package:anx_reader/utils/webView/generate_url.dart';
 import 'package:anx_reader/utils/webView/webview_console_message.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/context_menu/context_menu.dart';
@@ -65,6 +68,7 @@ import 'minute_clock.dart';
 
 class EpubPlayer extends ConsumerStatefulWidget {
   final Book book;
+  final ReaderProgress progress;
   final String? cfi;
   final Function showOrHideAppBarAndBottomBar;
   final Function onLoadEnd;
@@ -75,6 +79,7 @@ class EpubPlayer extends ConsumerStatefulWidget {
     super.key,
     required this.showOrHideAppBarAndBottomBar,
     required this.book,
+    required this.progress,
     this.cfi,
     required this.onLoadEnd,
     required this.initialThemes,
@@ -156,7 +161,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
 
   Future<void> openReadingTranslation() async {
     widget.showOrHideAppBarAndBottomBar(false);
-    readingPageKey.currentState?.releaseReaderFocusForChrome();
+    ReaderScope.of(context)?.page?.releaseReaderFocusForChrome();
     await readingTranslation.configure(context, ref);
     if (mounted) restoreReaderFocus();
   }
@@ -187,7 +192,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     webViewController.execute(
       "try { window.__anxResetClickSuppress && window.__anxResetClickSuppress(); } catch (_) {}",
     );
-    readingPageKey.currentState?.requestReaderFocus();
+    ReaderScope.of(context)?.page?.requestReaderFocus();
   }
 
   void changeTheme(ReadTheme readTheme) {
@@ -221,8 +226,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
         spacing: ${style.lineHeight},
         fontWeight: ${style.fontWeight},
         paragraphSpacing: ${style.paragraphSpacing},
-        topMargin: ${style.topMargin},
-        bottomMargin: ${style.bottomMargin},
+        topMargin: ${Prefs().readingInfo.header.reserve(style.topMargin)},
+        bottomMargin: ${Prefs().readingInfo.footer.reserve(style.bottomMargin)},
         sideMargin: ${style.sideMargin},
         letterSpacing: ${style.letterSpacing},
         textIndent: ${style.indent},
@@ -265,7 +270,6 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     webViewController.execute('''
       readingFeatures({
         convertChineseMode: '${readingRules.convertChineseMode.name}',
-        bionicReadingMode: ${readingRules.bionicReading},
       })
     ''');
   }
@@ -453,8 +457,11 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     );
   }
 
-  Future<bool> isFootNoteOpen() async =>
-      (await webViewController.evaluate("window.isFootNoteOpen()"));
+  Future<bool> _webHandlesWheel() async =>
+      (await webViewController.evaluate(
+        'window.isFootNoteOpen?.() || (window.reader?.view?.renderer?.zoom ?? 1) > 1',
+      )) ==
+      true;
 
   void backHistory() {
     webViewController.execute("back()");
@@ -511,7 +518,14 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     return value.value == true;
   }
 
+  void resumeReader() {
+    if (!mounted) return;
+    _registerChapterContentBridge();
+    refreshToc();
+  }
+
   void _registerChapterContentBridge() {
+    if (ReaderScope.of(context)?.active != true) return;
     ref
         .read(chapterContentBridgeProvider.notifier)
         .attach(
@@ -591,7 +605,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
   }
 
   void onClick(Map<String, dynamic> location) {
-    readingPageKey.currentState?.resetAwakeTimer();
+    ReaderScope.of(context)?.page?.resetAwakeTimer();
     if (contextMenuEntry != null) {
       removeOverlay();
       return;
@@ -626,9 +640,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
       action = PageTurningType.values[customConfig[part]];
     }
 
-    // Disable mouse/touch page turning when keyboard shortcuts are enabled
-    if (Prefs().keyboardShortcutTurnPage) {
-      // Only allow menu action, disable prev/next page turning
+    if (!Prefs().tapTurnsPage) {
       if (action == PageTurningType.prev || action == PageTurningType.next) {
         return;
       }
@@ -663,18 +675,14 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
   }
 
   void getThemeColor() {
-    if (Prefs().autoAdjustReadingTheme) {
-      List<ReadTheme> themes = widget.initialThemes;
-      final isDayMode =
-          Theme.of(navigatorKey.currentContext!).brightness == Brightness.light;
-      backgroundColor = isDayMode
-          ? themes[0].backgroundColor
-          : themes[1].backgroundColor;
-      textColor = isDayMode ? themes[0].textColor : themes[1].textColor;
-    } else {
-      backgroundColor = Prefs().readTheme.backgroundColor;
-      textColor = Prefs().readTheme.textColor;
+    final prefs = Prefs();
+    final saved = prefs.readTheme;
+    final theme = prefs.resolveTheme(widget.initialThemes);
+    if (!prefs.autoAdjustReadingTheme && saved.toJson() != theme.toJson()) {
+      unawaited(prefs.saveReadThemeToPrefs(theme));
     }
+    backgroundColor = theme.backgroundColor;
+    textColor = theme.textColor;
   }
 
   Future<void> setHandler(EpubWebViewController controller) async {
@@ -709,6 +717,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
           bookmarkCfi = location['bookmark']['cfi'] ?? '';
           writingMode = WritingModeEnum.fromCode(location['writingMode'] ?? '');
         });
+        if (ReaderScope.of(context)?.active != true) return;
         ref
             .read(currentReadingProvider.notifier)
             .update(
@@ -721,7 +730,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
             );
         widget.updateParent();
         saveReadingProgress();
-        readingPageKey.currentState?.resetAwakeTimer();
+        ReaderScope.of(context)?.page?.resetAwakeTimer();
       },
     );
     controller.addJavaScriptHandler(
@@ -743,7 +752,9 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
       callback: (args) {
         List<dynamic> t = args[0];
         final toc = t.map((i) => TocItem.fromJson(i)).toList();
-        ref.read(bookTocProvider.notifier).setToc(toc);
+        if (ReaderScope.of(context)?.active == true) {
+          ref.read(bookTocProvider.notifier).setToc(toc);
+        }
       },
     );
     controller.addJavaScriptHandler(
@@ -773,6 +784,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
           null,
           footnote,
           writingMode.isVertical ? Axis.vertical : Axis.horizontal,
+          pdf: location['pdf'] == true,
+          canAnnotate: location['canAnnotate'] != false,
           contextText: _lastSelectionContextText,
         );
       },
@@ -922,6 +935,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     if (AnxPlatform.isAndroid) {
       await InAppWebViewController.setWebContentsDebuggingEnabled(true);
     }
+    if (!mounted) return;
     webViewController = controller;
     setHandler(controller);
     _registerChapterContentBridge();
@@ -940,28 +954,38 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
   }
 
   Future<void> _handlePointerEvents(PointerEvent event) async {
-    if (Prefs().pageTurnStyle.isScrolling || await isFootNoteOpen()) {
+    if (event is! PointerScrollEvent ||
+        !mounted ||
+        !_isTopOfNavigationStack ||
+        Prefs().pageTurnStyle.isScrolling ||
+        !Prefs().wheelTurnsPage) {
       return;
     }
-    // Disable scroll wheel page turning when keyboard shortcuts are enabled
-    if (Prefs().keyboardShortcutTurnPage) {
-      return;
-    }
-    if (event is PointerScrollEvent) {
-      _accumulatedScrollDelta += event.scrollDelta.dy;
-
+    if (HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed) {
       _scrollDebounceTimer?.cancel();
-      _scrollDebounceTimer = Timer(const Duration(milliseconds: 80), () {
-        if (_accumulatedScrollDelta.abs() >= _scrollThreshold) {
-          if (_accumulatedScrollDelta > 0) {
-            nextPage();
-          } else {
-            prevPage();
-          }
-        }
-        _accumulatedScrollDelta = 0;
-      });
+      _accumulatedScrollDelta = 0;
+      return;
     }
+    if (await _webHandlesWheel() || !mounted || !_isTopOfNavigationStack) {
+      return;
+    }
+    _accumulatedScrollDelta += event.scrollDelta.dy;
+
+    _scrollDebounceTimer?.cancel();
+    _scrollDebounceTimer = Timer(const Duration(milliseconds: 80), () {
+      if (mounted &&
+          _isTopOfNavigationStack &&
+          Prefs().wheelTurnsPage &&
+          _accumulatedScrollDelta.abs() >= _scrollThreshold) {
+        if (_accumulatedScrollDelta > 0) {
+          nextPage();
+        } else {
+          prevPage();
+        }
+      }
+      _accumulatedScrollDelta = 0;
+    });
   }
 
   @override
@@ -975,7 +999,6 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
       () => webViewController,
       () => mounted && widget.book.fileFullPath == initialPath,
     );
-    _progress = ReaderProgress(bookDao, book);
     getThemeColor();
 
     contextMenu = ContextMenu(
@@ -987,7 +1010,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
         // removeOverlay();
       },
     );
-    if (Prefs().openBookAnimation) {
+    if (Prefs().animateBooks) {
       _animationController = AnimationController(
         duration: const Duration(milliseconds: 600),
         vsync: this,
@@ -1008,16 +1031,14 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     super.didChangeDependencies();
   }
 
-  late final ReaderProgress _progress;
-
   Future<void> saveReadingProgress() async {
     if (cfi == '' || widget.cfi != null) return;
     final position = cfi;
     final fraction = percentage;
     try {
-      if (!await _progress.save(position, fraction)) return;
-      widget.book.lastReadPosition = position;
-      widget.book.readingPercentage = fraction;
+      if (!await widget.progress.save(position, fraction)) return;
+      book.lastReadPosition = position;
+      book.readingPercentage = fraction;
       VaultSession.device.schedule();
       if (mounted) ref.read(bookListProvider.notifier).refresh();
     } catch (_) {
@@ -1028,6 +1049,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
   @override
   void dispose() {
     Prefs().readingFontRevision.removeListener(_refreshReadingFont);
+    styleTimer?.cancel();
     readingTranslation.dispose();
     _scrollDebounceTimer?.cancel();
     _animationController?.dispose();
@@ -1047,6 +1069,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
       Theme.of(navigatorKey.currentContext!).brightness == Brightness.dark;
 
   void changeReadingInfo() {
+    changeStyle(null);
     setState(() {});
   }
 
@@ -1056,7 +1079,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
 
     // Common button style for all history navigation buttons
     final buttonStyle = TextButton.styleFrom(
-      minimumSize: const Size(0, 32),
+      minimumSize: const Size(48, 48),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
@@ -1105,13 +1128,15 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     return Align(
       alignment: Alignment.bottomCenter,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 40),
+        padding: EdgeInsets.only(
+          bottom: 40 + MediaQuery.paddingOf(context).bottom,
+        ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(32),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 10.0, sigmaY: 10.0),
             child: Container(
-              height: 32,
+              constraints: const BoxConstraints(minHeight: 48),
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.surfaceContainer
                     .withAlpha(123),
@@ -1330,7 +1355,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
               controller: readingTranslation,
               onPressed: openReadingTranslation,
             ),
-            if (Prefs().openBookAnimation)
+            if (Prefs().animateBooks)
               SizedBox.expand(
                 child: IgnorePointer(
                   ignoring: true,

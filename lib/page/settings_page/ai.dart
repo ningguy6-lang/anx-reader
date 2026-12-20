@@ -10,6 +10,11 @@ import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/providers/user_prompts.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:anx_reader/widgets/ai/selection_prompt_dialog.dart';
+import 'package:anx_reader/widgets/ai/provider_picker.dart';
+import 'package:anx_reader/widgets/ai/tool_approval.dart';
+import 'package:anx_reader/widgets/ai/thinking.dart';
+import 'package:anx_reader/widgets/ai/model_picker_dialog.dart';
+import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:anx_reader/widgets/delete_confirm.dart';
@@ -22,6 +27,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 
+Future<void> openDefaultImageSettings(BuildContext context) async {
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (context) {
+        final labels = L10n.of(context);
+        return Scaffold(
+          appBar: AppBar(title: Text(labels.settingsAi)),
+          body: SettingFocus(
+            label: labels.aiDefaultImageModel,
+            child: const AISettings(),
+          ),
+        );
+      },
+    ),
+  );
+}
+
 class AISettings extends ConsumerStatefulWidget {
   const AISettings({super.key});
 
@@ -30,6 +52,39 @@ class AISettings extends ConsumerStatefulWidget {
 }
 
 class _AISettingsState extends ConsumerState<AISettings> {
+  Future<void> _chooseImageModel(String id) async {
+    final registry = ref.read(aiProvidersProvider.notifier);
+    final account = ModelGateway.resolve(
+      providers: ref.read(aiProvidersProvider),
+      id: id,
+    );
+    if (account == null) return;
+    final current = registry.getDefaultImageModel();
+    final l = L10n.of(context);
+    final model = await showModelPickerDialog(
+      context: context,
+      provider: account,
+      currentModel: current?.account.id == id ? current!.model : account.model,
+      confirmLabel: l.aiSetDefaultImageModel,
+      isCurrent: () =>
+          mounted &&
+          ModelGateway.resolve(
+                providers: ref.read(aiProvidersProvider),
+                id: id,
+              ) ==
+              account,
+    );
+    if (!mounted || model == null) return;
+    final saved = await registry.setDefaultImageModel((
+      account: account,
+      model: model,
+    ));
+    if (mounted && !saved) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.commonError)));
+    }
+  }
+
   // User prompts state
   String? _expandedUserPromptId;
   final Map<String, TextEditingController> _userPromptNameControllers = {};
@@ -50,6 +105,8 @@ class _AISettingsState extends ConsumerState<AISettings> {
   @override
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
+    final providers = ref.watch(aiProvidersProvider);
+    final image = ref.read(aiProvidersProvider.notifier).getDefaultImageModel();
 
     List<Map<String, dynamic>> prompts = [
       {
@@ -99,77 +156,19 @@ class _AISettingsState extends ConsumerState<AISettings> {
           final identifier = prompts[index]["identifier"] as AiPrompts;
           return SettingsTile.navigation(
             title: Text(prompts[index]["title"]),
-            onPressed: (context) {
-              if (identifier == AiPrompts.translate) {
-                editSelectionPrompt(context);
-                return;
-              }
-              SmartDialog.show(
-                builder: (context) {
-                  final controller = TextEditingController(
-                    text: Prefs().getAiPrompt(identifier),
-                  );
-
-                  return AlertDialog(
-                    title: Text(L10n.of(context).commonEdit),
-                    content: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextField(
-                          maxLines: 10,
-                          controller: controller,
-                          decoration: const InputDecoration(
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        Wrap(
-                          children: [
-                            for (var variable in prompts[index]["variables"])
-                              TextButton(
-                                onPressed: () {
-                                  // insert the variables at the cursor
-                                  if (controller.selection.start == -1 ||
-                                      controller.selection.end == -1) {
-                                    return;
-                                  }
-
-                                  TextSelection.fromPosition(
-                                    TextPosition(
-                                      offset: controller.selection.start,
-                                    ),
-                                  );
-
-                                  controller.text = controller.text
-                                      .replaceRange(
-                                        controller.selection.start,
-                                        controller.selection.end,
-                                        '{{$variable}}',
-                                      );
-                                },
-                                child: Text('{{$variable}}'),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () {
-                          Prefs().deleteAiPrompt(identifier);
-                          controller.text = Prefs().getAiPrompt(identifier);
-                        },
-                        child: Text(L10n.of(context).commonReset),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          Prefs().saveAiPrompt(identifier, controller.text);
-                        },
-                        child: Text(L10n.of(context).commonSave),
-                      ),
-                    ],
-                  );
-                },
+            onPressed: (context) async {
+              final changed = await editSelectionPrompt(
+                context,
+                identifier: identifier,
+                variables: identifier == AiPrompts.translate
+                    ? null
+                    : List<String>.from(prompts[index]['variables']),
               );
+              if (context.mounted && changed) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(L10n.of(context).commonSaved)),
+                );
+              }
             },
           );
         },
@@ -179,9 +178,62 @@ class _AISettingsState extends ConsumerState<AISettings> {
     final toolDefs = AiToolRegistry.definitions;
     final enabledToolIds = Prefs().enabledAiToolIds;
 
+    final chat = ModelGateway.resolve(providers: providers);
+    final zh = l10n.chinese;
     final toolsTile = CustomSettingsTile(
       child: Column(
         children: [
+          ListenableBuilder(
+            listenable: Prefs(),
+            builder: (context, _) {
+              final count = chat == null
+                  ? 0
+                  : Prefs().approvedChatTools(chat).length;
+              return Column(
+                children: [
+                  ListTile(
+                    key: const ValueKey('settings-tool-approvals'),
+                    title: Text(zh ? '默认批准的工具' : 'Default tool approvals'),
+                    subtitle: Text(
+                      chat?.canSend == true
+                          ? '${chat!.title} · ${chat.model} · $count / ${enabledToolIds.length}'
+                          : (zh ? '请先配置聊天模型' : 'Set up a chat model first'),
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: chat == null || !chat.canSend
+                        ? null
+                        : () => showToolApproval(
+                            context,
+                            provider: chat,
+                            settings: true,
+                            isCurrent: () =>
+                                mounted &&
+                                ref
+                                        .read(aiProvidersProvider.notifier)
+                                        .getSelectedProvider() ==
+                                    chat,
+                          ),
+                  ),
+                  if (Prefs().hasToolApprovals)
+                    TextButton(
+                      key: const ValueKey('settings-revoke-tools'),
+                      onPressed: () async {
+                        if (!await Prefs().clearChatTools() &&
+                            context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(l10n.commonError)),
+                          );
+                        }
+                      },
+                      child: Text(
+                        zh ? '撤销所有模型的默认批准' : 'Revoke defaults for all models',
+                      ),
+                    ),
+                  const Divider(),
+                ],
+              );
+            },
+          ),
           for (final tool in toolDefs)
             SettingsTile.switchTile(
               initialValue: enabledToolIds.contains(tool.id),
@@ -228,6 +280,19 @@ class _AISettingsState extends ConsumerState<AISettings> {
                   ),
                 );
               },
+            ),
+            CustomSettingsTile(
+              child: SettingFocus.mark(
+                context,
+                l10n.aiDefaultImageModel,
+                AiProviderPicker(
+                  title: l10n.aiDefaultImageModel,
+                  providers: providers,
+                  selected: image?.account.copyWith(model: image.model),
+                  onSelected: _chooseImageModel,
+                  onManage: () => openAiProviderSettings(context),
+                ),
+              ),
             ),
             CustomSettingsTile(
               child: SettingFocus.mark(
@@ -367,7 +432,6 @@ class _AISettingsState extends ConsumerState<AISettings> {
 
   // Build description showing current selected provider
   Widget? _buildProviderDescription() {
-    ref.watch(aiProvidersProvider);
     final provider = ref
         .read(aiProvidersProvider.notifier)
         .getSelectedProvider();

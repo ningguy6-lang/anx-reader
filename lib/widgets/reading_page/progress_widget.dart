@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
-import 'package:anx_reader/page/reading_page.dart';
 import 'package:flutter/material.dart';
 
 class ProgressWidget extends StatefulWidget {
@@ -27,18 +26,26 @@ class _ProgressWidgetState extends State<ProgressWidget> {
   @override
   void initState() {
     super.initState();
-    _readProgress = epubPlayerKey.currentState!.percentage;
+    _readProgress = widget.epubPlayerKey.currentState?.percentage ?? 0;
+  }
+
+  @override
+  void dispose() {
+    _sliderTimer?.cancel();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final player = widget.epubPlayerKey.currentState;
+    if (player == null) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16.0),
       child: Column(
         children: [
           const SizedBox(height: 10),
           Text(
-            widget.epubPlayerKey.currentState!.chapterTitle,
+            player.chapterTitle,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 20,
@@ -51,10 +58,11 @@ class _ProgressWidgetState extends State<ProgressWidget> {
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               IconButton(
+                tooltip: L10n.of(context).pageTurnActionPrev,
                 icon: const Icon(Icons.arrow_back),
                 onPressed: () {
                   setState(() {
-                    widget.epubPlayerKey.currentState!.prevChapter();
+                    player.prevChapter();
                   });
                 },
               ),
@@ -70,21 +78,26 @@ class _ProgressWidgetState extends State<ProgressWidget> {
                     _sliderTimer = Timer(
                       const Duration(milliseconds: 100),
                       () async {
-                        await widget.epubPlayerKey.currentState!
-                            .goToPercentage(value);
-                        Timer(const Duration(milliseconds: 300), () {
-                          setState(() {});
-                        });
+                        if (!mounted || !player.mounted) return;
+                        await player.goToPercentage(value);
+                        if (!mounted || !player.mounted) return;
+                        _sliderTimer = Timer(
+                          const Duration(milliseconds: 300),
+                          () {
+                            if (mounted) setState(() {});
+                          },
+                        );
                       },
                     );
                   },
                 ),
               ),
               IconButton(
+                tooltip: L10n.of(context).pageTurnActionNext,
                 icon: const Icon(Icons.arrow_forward),
                 onPressed: () {
                   setState(() {
-                    widget.epubPlayerKey.currentState!.nextChapter();
+                    player.nextChapter();
                   });
                 },
               ),
@@ -93,18 +106,15 @@ class _ProgressWidgetState extends State<ProgressWidget> {
           Row(
             children: [
               ProgressDisplay(
-                mainText: widget.epubPlayerKey.currentState!.chapterCurrentPage
-                    .toString(),
+                mainText: player.chapterCurrentPage.toString(),
                 subText: L10n.of(context).readingPageCurrentPage,
               ),
               ProgressDisplay(
-                mainText: widget.epubPlayerKey.currentState!.chapterTotalPages
-                    .toString(),
+                mainText: player.chapterTotalPages.toString(),
                 subText: L10n.of(context).readingPageChapterPages,
               ),
               ProgressDisplay(
-                mainText: (widget.epubPlayerKey.currentState!.percentage * 100)
-                    .toStringAsFixed(2),
+                mainText: (player.percentage * 100).toStringAsFixed(2),
                 subText: '%',
               ),
             ],
@@ -148,7 +158,7 @@ class ProgressDisplay extends StatelessWidget {
               fontFamily: Prefs().displayFont,
               fontWeight: FontWeight.w300,
             ),
-          )
+          ),
         ],
       ),
     );
