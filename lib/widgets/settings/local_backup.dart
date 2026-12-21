@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:path/path.dart' as p;
 
+import 'library_security.dart';
 import 'setting_focus.dart';
 import 'vault_password.dart';
 
@@ -81,65 +82,86 @@ class _LocalBackupPanelState extends State<LocalBackupPanel> {
     });
     var result = '';
     try {
-      await widget.session.withBackup(() async {
-        final service = LocalBackup(
-          await DBHelper().database,
-          await getAnxDocumentDir(),
-        );
+      final session = widget.session;
+      final service = LocalBackup(
+        await DBHelper().database,
+        await getAnxDocumentDir(),
+      );
+      if (!mounted) return;
+      if (exporting) {
+        final export = await session.withBackup(service.prepareExport);
         if (!mounted) return;
-        if (exporting) {
-          final ok = await service.export(
-            choose: (info) async {
-              if (!mounted) return null;
-              final options = await showDialog<ExportOptions>(
-                context: context,
-                builder: (_) => BackupPasswordDialog(info: info),
-              );
-              if (mounted && options != null) {
-                setState(() => status = '正在打包 ${info.books} 本书…');
-              }
-              return options;
-            },
+        final encrypt = await showDialog<bool>(
+          context: context,
+          builder: (_) => BackupExportDialog(info: export.info),
+        );
+        if (encrypt == null || !mounted) return;
+        if (encrypt && !await requestLibraryKey(context, session)) return;
+        if (!mounted) return;
+        setState(() => status = '正在打包 ${export.info.books} 本书…');
+        final ok = await session.withBackup(
+          () => export.write(
+            master: encrypt ? session.master : null,
             save: _save,
-          );
-          if (ok) result = '本地备份已导出';
-        } else {
-          final picked = await FilePicker.platform.pickFiles(
-            type: FileType.any,
-            withData: false,
-          );
-          if (picked == null || !mounted) return;
-          final path = picked.files.single.path;
-          check(path != null, '无法读取所选文件，请先保存到本机');
-          final file = File(path!);
-          String? password;
-          if (await encryptedBackup(file)) {
-            if (!mounted) return;
-            final answer = await showDialog<ExportOptions>(
-              context: context,
-              builder: (_) => const BackupPasswordDialog(),
-            );
-            if (answer == null) return;
-            password = answer.password;
-          }
-          final mode = await service.restore(
+          ),
+        );
+        if (ok) result = '本地备份已导出';
+      } else {
+        final picked = await FilePicker.platform.pickFiles(
+          type: FileType.any,
+          withData: false,
+        );
+        if (picked == null || !mounted) return;
+        final path = picked.files.single.path;
+        check(path != null, '无法读取所选文件，请先保存到本机');
+        final file = File(path!);
+        Future<RestoreMode?> restore({
+          String? password,
+          bool useMaster = false,
+        }) => session.withBackup(
+          () => service.restore(
             file,
             password: password,
+            master: useMaster ? session.master : null,
             choose: (preview) async {
               if (!mounted) return null;
               final choice = await chooseRestoreMode(context, preview);
               if (mounted && choice != null) setState(() => status = '正在导入书库…');
               return choice;
             },
-          );
-          if (mode != null) {
-            result = mode == RestoreMode.merge ? '已合并到本机书库' : '本机书库已覆盖';
-            LibraryFiles.instance.invalidate();
-            widget.session.onSynced?.call();
-            widget.session.schedule();
+          ),
+        );
+        RestoreMode? mode;
+        if (!await encryptedBackup(file)) {
+          mode = await restore();
+        } else {
+          var prompt = !session.hasMaster;
+          if (!prompt) {
+            try {
+              mode = await restore(useMaster: true);
+            } on VaultUnlockFailure {
+              // A portable backup can predate the library or originate on a
+              // device with a different authenticated salt. Don't rekey it.
+              prompt = true;
+            }
+          }
+          if (prompt) {
+            if (!mounted) return;
+            final answer = await showDialog<String>(
+              context: context,
+              builder: (_) => BackupPasswordDialog(retry: session.hasMaster),
+            );
+            if (answer == null || !mounted) return;
+            mode = await restore(password: answer);
           }
         }
-      });
+        if (mode != null) {
+          result = mode == RestoreMode.merge ? '已合并到本机书库' : '本机书库已覆盖';
+          LibraryFiles.instance.invalidate();
+          session.onSynced?.call();
+          session.schedule();
+        }
+      }
     } on VaultUnlockFailure {
       result = '备份密码错误或文件已损坏，请重新选择文件并核对密码。';
     } on VaultFailure catch (e) {
@@ -226,91 +248,112 @@ String _summary(BackupInfo info) =>
     '原书与封面约 ${(info.bytes / 1048576).toStringAsFixed(1)} MB'
     '${info.skipped == 0 ? '' : '\n未包含 ${info.skipped} 本缺少本地原书的书和它们的阅读记录。'}';
 
+class BackupExportDialog extends StatefulWidget {
+  const BackupExportDialog({super.key, required this.info});
+  final BackupInfo info;
+  @override
+  State<BackupExportDialog> createState() => _BackupExportDialogState();
+}
+
+class _BackupExportDialogState extends State<BackupExportDialog> {
+  bool encrypt = true;
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('导出本地书库'),
+    content: SizedBox(
+      width: 410,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_summary(widget.info)),
+          const SizedBox(height: 10),
+          const Text('包含封面、标签、进度、阅读时长和报告。不包含应用设置、服务凭据或密钥。'),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('加密备份'),
+            subtitle: Text(
+              encrypt ? '使用书库主密码，换设备时也用它解锁。' : '普通 ZIP 不加密，拿到文件的人都能查看原书和笔记。',
+              style: encrypt
+                  ? null
+                  : TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+            value: encrypt,
+            onChanged: (v) => setState(() => encrypt = v),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, encrypt),
+        child: Text(encrypt ? '加密导出' : '导出普通 ZIP'),
+      ),
+    ],
+  );
+}
+
+/// Only for archives whose key is not available in the current session.
 class BackupPasswordDialog extends StatefulWidget {
-  const BackupPasswordDialog({super.key, this.info});
-  final BackupInfo? info;
+  const BackupPasswordDialog({super.key, this.retry = false});
+  final bool retry;
   @override
   State<BackupPasswordDialog> createState() => _BackupPasswordDialogState();
 }
 
 class _BackupPasswordDialogState extends State<BackupPasswordDialog> {
   final form = GlobalKey<FormState>();
-  final secret = TextEditingController(),
-      confirmation = TextEditingController();
-  bool encrypt = true;
+  final secret = TextEditingController();
   @override
   void dispose() {
     secret.dispose();
-    confirmation.dispose();
     super.dispose();
   }
 
+  void _submit() {
+    if (form.currentState!.validate()) Navigator.pop(context, secret.text);
+  }
+
   @override
-  Widget build(BuildContext context) {
-    final export = widget.info != null;
-    return AlertDialog(
-      scrollable: true,
-      title: Text(export ? '导出本地书库' : '解锁本地备份'),
-      content: SizedBox(
-        width: 410,
-        child: Form(
-          key: form,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.info case final info?) ...[
-                Text(_summary(info)),
-                const SizedBox(height: 10),
-                const Text('包含封面、标签、进度、阅读时长和报告。不包含应用设置、服务凭据或密钥。'),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('加密备份'),
-                  subtitle: Text(
-                    encrypt ? '需要密码才能导入，忘记后无法找回。' : '普通 ZIP，拿到文件的人可以查看原书和笔记。',
-                  ),
-                  value: encrypt,
-                  onChanged: (v) => setState(() {
-                    encrypt = v;
-                    secret.clear();
-                    confirmation.clear();
-                  }),
-                ),
-              ] else
-                const Text('输入导出时设置的密码。本次解锁不会改变云端密码。'),
-              if (encrypt) ...[
-                const SizedBox(height: 14),
-                VaultPasswordField(controller: secret, last: !export),
-                if (export) ...[
-                  const SizedBox(height: 8),
-                  VaultPasswordField(controller: confirmation, match: secret),
-                ],
-              ],
-            ],
-          ),
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('解锁本地备份'),
+    content: SizedBox(
+      width: 410,
+      child: Form(
+        key: form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.retry) const Text('无法自动解锁这份备份。'),
+            const Text('请输入导出时的书库主密码。旧版备份请用当时设置的密码，仅用于本次导入。'),
+            const SizedBox(height: 14),
+            VaultPasswordField(
+              controller: secret,
+              label: '导出时的密码',
+              last: true,
+              autofocus: true,
+              showRules: false,
+              onSubmit: _submit,
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (!form.currentState!.validate()) return;
-            Navigator.pop(context, (password: encrypt ? secret.text : null));
-          },
-          child: Text(
-            !export
-                ? '解锁'
-                : encrypt
-                ? '加密导出'
-                : '导出普通 ZIP',
-          ),
-        ),
-      ],
-    );
-  }
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('解锁')),
+    ],
+  );
 }
 
 Future<RestoreMode?> chooseRestoreMode(

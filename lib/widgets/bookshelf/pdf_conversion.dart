@@ -1,6 +1,11 @@
+import 'package:anx_reader/service/local_library/files.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/page/settings_page/conversion.dart';
@@ -89,6 +94,7 @@ Future<bool> convertShelfPdf(
 ) async {
   if (!_active.add(selected.id)) return false;
   try {
+    Prefs().aiPrivacy.require(AiData.bookText, bookKey: selected.privacyKey, extra: AiExtra.pdf);
     final config =
         await ConversionConfig.load() ??
         (context.mounted ? await openConversionSettings(context) : null);
@@ -110,7 +116,7 @@ Future<bool> convertShelfPdf(
           context,
           config,
           book.title,
-          source.stat.size,
+          source.file.displayLengthSync(),
         )) {
       return false;
     }
@@ -120,6 +126,8 @@ Future<bool> convertShelfPdf(
     if (context.mounted) ref.invalidate(bookListProvider);
     AnxToast.show(created ? '已将 EPUB 重排版添加到原书所在文件夹' : '书架中已有这本 EPUB');
     return true;
+  } on AiPrivacyDenied catch (e) {
+    if (context.mounted) AnxToast.show(L10n.of(context).privacyBlocked(e.data));
   } on ConversionFailure catch (e) {
     AnxToast.show(e.message);
   } on DioException catch (e) {

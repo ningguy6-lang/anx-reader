@@ -164,7 +164,7 @@ extension ModelReasoning on AiProvider {
         body['thinking'] = {'type': enabled ? 'enabled' : 'disabled'};
         if (enabled) body['reasoning_effort'] = level.code;
       case SearchApi.openAI:
-        if (hosted) {
+        if (hosted || protocol == AiProtocol.responses) {
           body['reasoning'] = {'effort': level.code};
         } else {
           body['reasoning_effort'] = level.code;

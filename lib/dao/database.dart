@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:anx_reader/utils/get_path/get_cache_dir.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/service/book.dart';
+import 'package:anx_reader/service/local_library/database.dart';
+import 'package:anx_reader/service/local_library/protection.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/get_path/databases_path.dart';
 import 'package:anx_reader/utils/log/common.dart';
@@ -101,6 +102,7 @@ CREATE TABLE tb_groups (
 class DBHelper {
   static final DBHelper _instance = DBHelper._internal();
   static Database? _database;
+  static Future<Database>? _opening;
 
   factory DBHelper() {
     return _instance;
@@ -108,14 +110,32 @@ class DBHelper {
 
   DBHelper._internal();
 
-  Future<Database> get database async {
-    if (_database != null) return _database!;
-    _database = await initDB();
-    return _database!;
-  }
+  Future<Database> get database => initDB();
 
-  Future<Database> initDB() async {
+  Future<Database> initDB() => _opening ??= _open()
+      .then((db) {
+        _database = db;
+        return db;
+      })
+      .whenComplete(() => _opening = null);
+
+  Future<Database> _open() async {
+    if (_database != null) return _database!;
     int dbVersion = currentDbVersion;
+    final library = LibraryProtection.device;
+    if (library != null &&
+        library.requiresUnlock &&
+        library.mode != LibraryMode.enable) {
+      final cipher = library.databaseKey;
+      if (cipher == null || !library.encrypted) throw StateError('请先解锁书库。');
+      return openLibraryDatabase(
+        library.database.path,
+        cipher,
+        dbVersion,
+        onUpgradeDatabase,
+      );
+    }
+    await library?.checkPlainDatabase();
     switch (AnxPlatform.type) {
       case AnxPlatformEnum.macos:
       case AnxPlatformEnum.android:
@@ -125,9 +145,7 @@ class DBHelper {
         return await openDatabase(
           path,
           version: dbVersion,
-          onCreate: (db, version) async {
-            onUpgradeDatabase(db, 0, version);
-          },
+          onCreate: (db, version) => onUpgradeDatabase(db, 0, version),
           onUpgrade: onUpgradeDatabase,
         );
       case AnxPlatformEnum.ios:
@@ -144,9 +162,7 @@ class DBHelper {
           path,
           options: OpenDatabaseOptions(
             version: dbVersion,
-            onCreate: (db, version) async {
-              onUpgradeDatabase(db, 0, version);
-            },
+            onCreate: (db, version) => onUpgradeDatabase(db, 0, version),
             onUpgrade: onUpgradeDatabase,
           ),
         );
@@ -154,6 +170,7 @@ class DBHelper {
   }
 
   static Future<void> close() async {
+    await _opening;
     await _database?.close();
     _database = null;
   }
@@ -196,101 +213,6 @@ class DBHelper {
       AnxLog.info('Database: WAL files cleaned up');
     } catch (e) {
       AnxLog.warning('Database: Failed to cleanup WAL files: $e');
-    }
-  }
-
-  /// Create a snapshot of the database for upload using VACUUM INTO
-  /// This avoids closing the database or locking it for long periods
-  static Future<String> prepareUploadSnapshot() async {
-    try {
-      final db = await DBHelper().database;
-      final cacheDir = await getAnxCacheDir();
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final snapshotPath = join(cacheDir.path, 'snapshot_aaaa_$timestamp.db');
-
-      // Ensure any existing file is removed
-      final snapshotFile = File(snapshotPath);
-      if (snapshotFile.existsSync()) {
-        await snapshotFile.delete();
-      }
-
-      // VACUUM INTO creates a transactionally consistent copy
-      // It works even if the DB is in WAL mode and open
-      try {
-        // Use string interpolation instead of binding for VACUUM INTO
-        // as some SQLite wrappers/versions don't support bindings in VACUUM statements
-        final escapedPath = snapshotPath.replaceAll("'", "''");
-        await db.execute("VACUUM INTO '$escapedPath'");
-      } catch (e) {
-        AnxLog.warning('Database: VACUUM INTO failed ($e)');
-
-        // Fallback strategy for platforms with older SQLite versions
-        // (SQLite 3.27.0+ required for VACUUM INTO support)
-        AnxLog.info('Database: Using fallback strategy (Checkpoint+Copy)');
-
-        // 1. Force Checkpoint to ensure all WAL data is written to main DB file
-        await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-
-        // 2. Copy file manually
-        final databasePath = await getAnxDataBasesPath();
-        final dbPath = join(databasePath, 'app_database.db');
-        await File(dbPath).copy(snapshotPath);
-      }
-
-      AnxLog.info('Database: Created snapshot at $snapshotPath');
-
-      // Ensure the snapshot has a clean header (Legacy mode)
-      // This guarantees the uploaded file is compatible with all platforms
-      await fixDatabaseHeader(snapshotPath);
-
-      return snapshotPath;
-    } catch (e) {
-      AnxLog.severe('Database: Failed to create snapshot: $e');
-      rethrow;
-    }
-  }
-
-  /// Directly patch the database file header to switch from WAL mode to Legacy mode
-  /// WAL mode sets the file format byte (offset 18) and version byte (offset 19) to 2
-  /// We need to reset them to 1 (Legacy) to allow opening without -wal file
-  static Future<void> fixDatabaseHeader(String dbPath) async {
-    try {
-      final file = File(dbPath);
-      if (!file.existsSync()) return;
-
-      // 1. Check header first to avoid expensive read/write if not needed
-      bool needsPatch = false;
-      final raf = await file.open(mode: FileMode.read);
-      try {
-        if (await raf.length() > 20) {
-          await raf.setPosition(18);
-          final writeVersion = await raf.readByte();
-          final readVersion = await raf.readByte();
-
-          if (writeVersion == 2 || readVersion == 2) {
-            needsPatch = true;
-            AnxLog.info(
-              'Database: Detected WAL mode in header (v$writeVersion/v$readVersion), patching to Legacy mode',
-            );
-          }
-        }
-      } finally {
-        await raf.close();
-      }
-
-      // 2. Patch if needed logic (Read-Modify-Write)
-      if (needsPatch) {
-        final bytes = await file.readAsBytes();
-        if (bytes.length > 20) {
-          bytes[18] = 1; // Write version: 1 (Legacy)
-          bytes[19] = 1; // Read version: 1 (Legacy)
-
-          await file.writeAsBytes(bytes, flush: true);
-          AnxLog.info('Database: patched header 18, 19 to 1 successfully');
-        }
-      }
-    } catch (e) {
-      AnxLog.warning('Database: Failed to patch database header: $e');
     }
   }
 

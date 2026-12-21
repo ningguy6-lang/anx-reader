@@ -1,7 +1,4 @@
 import 'dart:io';
-
-import 'package:anx_reader/service/book_player/import_session.dart';
-
 import 'dart:typed_data';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -11,6 +8,11 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as io;
+
+import 'book_response.dart';
+import 'import_session.dart';
+
+export 'book_response.dart';
 
 class Server {
   static final Server _singleton = Server._internal();
@@ -70,6 +72,8 @@ class Server {
   }
 
   final imports = ImportFiles();
+  // A document URL is valid for one reading or headless search session.
+  final readers = ImportFiles();
 
   Future<shelf.Response> _handleRequests(shelf.Request request) async {
     final uriPath = request.requestedUri.path;
@@ -154,8 +158,11 @@ class Server {
   }
 
   Future<shelf.Response> _handleBookRequest(shelf.Request request) {
-    final bookPath = Uri.decodeComponent(request.url.path.substring(5));
-    return serveBookBytes(File(bookPath), request);
+    final file = readers.lookup(request.url.path.substring(5));
+    if (file == null) {
+      return Future.value(shelf.Response.notFound('Book unavailable'));
+    }
+    return serveBookBytes(file, request);
   }
 
   Future<shelf.Response> _handleBgimgRequest(shelf.Request request) async {
@@ -176,57 +183,4 @@ class Server {
     };
     return shelf.Response.ok(file.asUint8List(), headers: headers);
   }
-}
-
-/// A single inclusive HTTP range maps to an exclusive end offset in openRead.
-/// Multipart or unsupported units are served as a normal full response.
-Future<shelf.Response> serveBookBytes(File file, shelf.Request request) async {
-  final stat = await file.stat();
-  if (stat.type != FileSystemEntityType.file) {
-    return shelf.Response.notFound('Book not found');
-  }
-  final size = stat.size;
-  final headers = {
-    'Content-Type': path.extension(file.path).toLowerCase() == '.pdf'
-        ? 'application/pdf'
-        : 'application/octet-stream',
-    'Cache-Control': 'no-store',
-    'Accept-Ranges': 'bytes',
-    'Content-Length': '$size',
-  };
-  final range = request.headers['range'];
-  final match = range == null || request.headers.containsKey('if-range')
-      ? null
-      : RegExp(
-          r'^bytes=(\d*)-(\d*)$',
-          caseSensitive: false,
-        ).firstMatch(range.trim());
-  var start = 0, end = size;
-  if (match != null && request.method == 'GET') {
-    final first = int.tryParse(match[1]!);
-    final last = int.tryParse(match[2]!);
-    if (match[1]!.isEmpty && last != null) {
-      start = last >= size ? 0 : size - last;
-    } else {
-      start = first ?? size;
-      if (last != null && last < size) end = last + 1;
-    }
-    if (start >= end) {
-      return shelf.Response(
-        416,
-        headers: {'Content-Range': 'bytes */$size', 'Accept-Ranges': 'bytes'},
-      );
-    }
-    headers['Content-Length'] = '${end - start}';
-    headers['Content-Range'] = 'bytes $start-${end - 1}/$size';
-    return shelf.Response(
-      206,
-      headers: headers,
-      body: file.openRead(start, end),
-    );
-  }
-  return shelf.Response.ok(
-    request.method == 'HEAD' ? null : file.openRead(),
-    headers: headers,
-  );
 }

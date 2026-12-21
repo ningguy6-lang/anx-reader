@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -8,11 +7,13 @@ import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 
 import '../book_cover.dart';
+import '../local_library/files.dart';
 import '../vault/book_object.dart';
 import '../vault/key.dart';
 import '../vault/library.dart';
 import '../vault/transport.dart';
 import '../vault/vault.dart';
+import '../local_library/scratch.dart';
 
 const _magic = 'ANXBAK01';
 const _manifest = 'library.json';
@@ -39,19 +40,20 @@ Future<bool> encryptedBackup(File file) async {
 // Only the version, original byte count and a random archive ID are public.
 // Every frame authenticates the header and its position, including the tail.
 Future<void> _transform(
-  File source,
-  File destination,
-  String password,
+  File archive,
+  SealedScratch zip,
+  PasswordCipher cipher,
   bool seal,
 ) async {
-  final input = await source.open();
+  final file = await archive.open(mode: seal ? FileMode.write : FileMode.read);
   try {
-    final length = await input.length();
+    if (seal) zip.open();
+    final length = seal ? zip.length : await file.length();
     final header = seal
         ? (Uint8List(_headerLength)
             ..setAll(0, ascii.encode(_magic))
             ..setAll(16, randomBytes(24)))
-        : await input.read(_headerLength);
+        : await file.read(_headerLength);
     if (seal) ByteData.sublistView(header).setUint64(8, length);
     check(
       header.length == _headerLength &&
@@ -68,172 +70,244 @@ Future<void> _transform(
       _invalid,
     );
     final context = 'backup/1/${base64Url.encode(header)}';
-    final cipher = PasswordCipher(password);
-    final output = await destination.open(mode: FileMode.write);
-    try {
-      if (seal) await output.writeFrom(header);
-      for (var i = 0; i < count; i++) {
-        final plain = math.min(size - i * frameSize, frameSize);
-        final n = plain + (seal ? 0 : overhead);
-        final data = await input.read(n);
-        check(data.length == n, _invalid);
-        final result = await vaultFrame(
-          cipher.call,
-          '$context/$i',
-          data,
-          seal: seal,
-        );
-        if (i == 0) cipher.forgetPassword();
-        check(result.length == plain + (seal ? overhead : 0), _invalid);
-        await output.writeFrom(result);
+    if (seal) await file.writeFrom(header);
+    for (var i = 0; i < count; i++) {
+      final plain = math.min(size - i * frameSize, frameSize);
+      final n = plain + (seal ? 0 : overhead);
+      final data = seal ? Uint8List(n) : await file.read(n);
+      check((seal ? zip.readInto(data) : data.length) == n, _invalid);
+      final result = await vaultFrame(
+        cipher.call,
+        '$context/$i',
+        data,
+        seal: seal,
+      );
+      if (i == 0) cipher.forgetPassword();
+      check(result.length == plain + (seal ? overhead : 0), _invalid);
+      if (seal) {
+        await file.writeFrom(result);
+      } else {
+        zip.writeFromSync(result);
       }
-      check(await input.position() == await input.length(), _invalid);
-      await output.flush();
+    }
+    if (seal) {
+      check(zip.position == zip.length, _invalid);
+      await file.flush();
+    } else {
+      check(await file.position() == await file.length(), _invalid);
+    }
+    zip.closeSync();
+  } finally {
+    await file.close();
+  }
+}
+
+Future<void> _addEntry(
+  ZipFileEncoder encoder,
+  Directory work,
+  String name,
+  File file,
+) async {
+  check(
+    FileSystemEntity.typeSync(file.path, followLinks: false) ==
+        FileSystemEntityType.file,
+    '备份文件已变更',
+  );
+  if (!file.protectedContent) {
+    encoder.addFileSync(file, name);
+    return;
+  }
+  final entry = await SealedScratch.create(work);
+  try {
+    await for (final chunk in file.openContent()) {
+      entry.writeFromSync(chunk);
+    }
+    entry.closeSync();
+    final input = InputFileStream.withFileHandle(entry..open());
+    try {
+      encoder.addArchiveFile(ArchiveFile.stream(name, input));
     } finally {
-      cipher.dispose();
-      await output.close();
+      input.closeSync();
     }
   } finally {
-    await input.close();
+    entry.dispose();
   }
 }
 
 Future<File> packBackup(
   Directory work,
   Json catalog,
-  Map<String, File> entries,
-  String? password,
-) => Isolate.run(() async {
+  Map<String, File> entries, {
+  required PasswordCipher? master,
+}) => LibraryObjects.isolated(master, (shared) async {
   final zip = File(p.join(work.path, 'library.zip'));
   final bytes = utf8.encode(jsonEncode(catalog));
   check(bytes.length <= _maxCatalog, '书库目录过大');
-  final encoder = ZipFileEncoder()
-    ..create(zip.path, level: ZipFileEncoder.store);
+  final scratch = shared != null ? await SealedScratch.create(work) : null;
   try {
-    encoder.addArchiveFile(ArchiveFile.bytes(_manifest, bytes));
-    for (final e in entries.entries) {
-      check(
-        FileSystemEntity.typeSync(e.value.path, followLinks: false) ==
-            FileSystemEntityType.file,
-        '备份文件已变更',
-      );
-      encoder.addFileSync(e.value, e.key);
+    final output = scratch == null
+        ? OutputFileStream(zip.path)
+        : OutputFileStream.withFileHandle(scratch);
+    final encoder = ZipFileEncoder()
+      ..createWithStream(output, level: ZipFileEncoder.store);
+    try {
+      encoder.addArchiveFile(ArchiveFile.bytes(_manifest, bytes));
+      for (final e in entries.entries) {
+        await _addEntry(encoder, work, e.key, e.value);
+      }
+    } finally {
+      await encoder.close();
     }
+    if (scratch == null) return zip;
+    final archive = File(p.join(work.path, 'library.anxbackup'));
+    await _transform(archive, scratch, shared!, true);
+    return archive;
   } finally {
-    await encoder.close();
+    scratch?.dispose();
   }
-  if (password == null) return zip;
-  final encrypted = File(p.join(work.path, 'library.anxbackup'));
-  await _transform(zip, encrypted, password, true);
-  await zip.delete();
-  return encrypted;
 });
 
 typedef Unpacked = ({Json? catalog, Map<String, File> entries});
 
+Future<void> _extract(ZipFile z, Directory work, File out) async {
+  final entry = out.protectedContent ? await SealedScratch.create(work) : null;
+  try {
+    final stream = entry == null
+        ? OutputFileStream(out.path)
+        : OutputFileStream.withFileHandle(entry);
+    try {
+      z.decompress(stream);
+    } finally {
+      stream.closeSync();
+    }
+    check((entry?.length ?? out.lengthSync()) == z.uncompressedSize, _invalid);
+    if (entry != null) await out.storeContent(entry.length, entry.asStream());
+  } finally {
+    entry?.dispose();
+  }
+}
+
 // Archive paths are lookup keys only. Never extract a directory tree or use
 // archive metadata as a local destination, including for old v3 ZIPs.
-Future<Unpacked> unpackBackup(File source, Directory work, String? password) =>
-    Isolate.run(() async {
-      final encrypted = await encryptedBackup(source);
-      check(encrypted == (password != null), '请检查备份文件和加密密码');
-      final zip = encrypted ? File(p.join(work.path, 'decoded.zip')) : source;
-      if (encrypted) await _transform(source, zip, password!, false);
-      final input = InputFileStream(zip.path);
+Future<Unpacked> unpackBackup(
+  File source,
+  Directory work,
+  String? password, {
+  PasswordCipher? master,
+}) => LibraryObjects.isolated(master, (shared) async {
+  final encrypted = await encryptedBackup(source);
+  check(encrypted == (password != null || shared != null), '请检查备份文件和书库主密码');
+  final zip = encrypted ? await SealedScratch.create(work) : null;
+  try {
+    if (zip != null) {
+      final cipher = shared ?? PasswordCipher(password!);
       try {
-        final entries = <String, File>{};
-        final files = <String, ZipFile>{};
-        var expanded = 0;
-        final maxBytes = math.max(1024 * 1024 * 1024, zip.lengthSync() * 100);
-        for (final h in ZipDirectory().headers(input, verify: true)) {
-          final name = h.filename;
-          check(
-            !name.startsWith('/') &&
-                !name.contains('\\') &&
-                !name.contains(':') &&
-                !name.contains('\x00') &&
-                !name.split('/').contains('..') &&
-                (h.externalFileAttributes >> 16 & 0xf000) != 0xa000,
-            _invalid,
-          );
-          if (name.endsWith('/')) continue;
-          if (name != _manifest &&
-              name != legacyDatabase &&
-              !name.startsWith('file/') &&
-              !name.startsWith('cover/')) {
-            continue;
-          }
-          final z = h.file!;
-          check(
-            files.length < 100000 &&
-                !files.containsKey(name) &&
-                z.uncompressedSize >= 0 &&
-                z.uncompressedSize <= maxBytes - expanded &&
-                z.flags & 1 == 0 &&
-                (z.compressionMethod == CompressionType.none ||
-                    z.compressionMethod == CompressionType.deflate),
-            _invalid,
-          );
-          expanded += z.uncompressedSize;
-          files[name] = z
-            ..verify = true
-            ..throwOnError = true;
-        }
+        await _transform(source, zip, cipher, false);
+      } finally {
+        if (shared == null) cipher.dispose();
+      }
+    }
+    final input = zip == null
+        ? InputFileStream(source.path)
+        : InputFileStream.withFileHandle(zip..open());
+    try {
+      final entries = <String, File>{};
+      final files = <String, ZipFile>{};
+      var expanded = 0;
+      final maxBytes = math.max(
+        1024 * 1024 * 1024,
+        (zip?.length ?? source.lengthSync()) * 100,
+      );
+      for (final h in ZipDirectory().headers(input, verify: true)) {
+        final name = h.filename;
         check(
-          files.containsKey(_manifest) != files.containsKey(legacyDatabase),
+          !name.startsWith('/') &&
+              !name.contains('\\') &&
+              !name.contains(':') &&
+              !name.contains('\x00') &&
+              !name.split('/').contains('..') &&
+              (h.externalFileAttributes >> 16 & 0xf000) != 0xa000,
           _invalid,
         );
-        final legacy = files.containsKey(legacyDatabase);
-        for (final e in files.entries) {
-          final name = e.key;
-          final z = e.value;
-          if (name == _manifest || name == legacyDatabase) {
-            check(
-              z.uncompressedSize > 0 &&
-                  z.uncompressedSize <=
-                      (legacy ? 1024 * 1024 * 1024 : _maxCatalog),
-              _invalid,
-            );
+        if (name.endsWith('/')) continue;
+        if (name != _manifest &&
+            name != legacyDatabase &&
+            !name.startsWith('file/') &&
+            !name.startsWith('cover/')) {
+          continue;
+        }
+        final z = h.file!;
+        check(
+          files.length < 100000 &&
+              !files.containsKey(name) &&
+              z.uncompressedSize >= 0 &&
+              z.uncompressedSize <= maxBytes - expanded &&
+              z.flags & 1 == 0 &&
+              (z.compressionMethod == CompressionType.none ||
+                  z.compressionMethod == CompressionType.deflate),
+          _invalid,
+        );
+        expanded += z.uncompressedSize;
+        files[name] = z
+          ..verify = true
+          ..throwOnError = true;
+      }
+      check(
+        files.containsKey(_manifest) != files.containsKey(legacyDatabase),
+        _invalid,
+      );
+      final legacy = files.containsKey(legacyDatabase);
+      for (final e in files.entries) {
+        final name = e.key;
+        final z = e.value;
+        if (name == _manifest || name == legacyDatabase) {
+          check(
+            z.uncompressedSize > 0 &&
+                z.uncompressedSize <=
+                    (legacy ? 1024 * 1024 * 1024 : _maxCatalog),
+            _invalid,
+          );
+        } else {
+          final parts = name.split('/');
+          check(parts.length == 2 && parts.last.isNotEmpty, _invalid);
+          if (parts.first == 'file') {
+            if (legacy &&
+                !bookFormats.contains(p.extension(name).toLowerCase())) {
+              continue;
+            }
+            bookFile(work, name);
           } else {
-            final parts = name.split('/');
-            check(parts.length == 2 && parts.last.isNotEmpty, _invalid);
-            if (parts.first == 'file') {
-              if (legacy &&
-                  !bookFormats.contains(p.extension(name).toLowerCase())) {
-                continue;
-              }
-              bookFile(work, name);
-            } else {
-              if (!{
-                ...coverFormats,
-                '.octet-stream',
-              }.contains(p.extension(name).toLowerCase())) {
-                check(legacy, _invalid);
-                continue;
-              }
+            if (!{
+              ...coverFormats,
+              '.octet-stream',
+            }.contains(p.extension(name).toLowerCase())) {
+              check(legacy, _invalid);
+              continue;
             }
           }
-          final out = File(
-            p.join(work.path, '${token()}${p.extension(name).toLowerCase()}'),
-          );
-          final stream = OutputFileStream(out.path);
-          try {
-            z.decompress(stream);
-          } finally {
-            stream.closeSync();
-          }
-          check(out.lengthSync() == z.uncompressedSize, _invalid);
-          entries[name] = out;
         }
-        final manifest = entries.remove(_manifest);
-        return (
-          catalog: manifest == null
-              ? null
-              : jsonDecode(await manifest.readAsString()) as Json,
-          entries: entries,
+        // Only a legacy SQLite import needs a path readable by SQLite.
+        final prefix = name == legacyDatabase ? 'legacy-' : 'object-';
+        final out = File(
+          p.join(
+            work.path,
+            '$prefix${token()}${p.extension(name).toLowerCase()}',
+          ),
         );
-      } finally {
-        await input.close();
-        if (encrypted) await zip.delete();
+        await _extract(z, work, out);
+        entries[name] = out;
       }
-    });
+      final manifest = entries.remove(_manifest);
+      return (
+        catalog: manifest == null
+            ? null
+            : jsonDecode(utf8.decode(await manifest.contentBytes())) as Json,
+        entries: entries,
+      );
+    } finally {
+      await input.close();
+    }
+  } finally {
+    zip?.dispose();
+  }
+});

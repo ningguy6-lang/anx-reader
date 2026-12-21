@@ -22,7 +22,7 @@ String normalizeDavAddress(String input) {
   final raw = input.trim();
   final uri = Uri.tryParse(raw);
   if (uri == null ||
-      !uri.isScheme('https') ||
+      !(uri.isScheme('https') || uri.isScheme('http')) ||
       uri.host != 'dav.jianguoyun.com' ||
       uri.hasQuery ||
       uri.hasFragment ||
@@ -175,12 +175,19 @@ class WebDavConnection {
         if (location == null || hop >= 4) {
           throw const DavRedirectError('WebDAV 下载重定向无效或次数过多');
         }
-        uri = uri.resolve(location);
-        if (uri.scheme != 'https' ||
-            uri.userInfo.isNotEmpty ||
-            uri.host.isEmpty) {
-          throw const DavRedirectError('WebDAV 下载重定向必须使用 HTTPS');
+        final next = uri.resolve(location);
+        if (next.userInfo.isNotEmpty || next.host.isEmpty) {
+          throw const DavRedirectError('WebDAV 下载重定向地址无效');
         }
+        // HTTP consent covers one origin and never permits a TLS downgrade.
+        final sameHttpOrigin =
+            uri.isScheme('http') &&
+            next.isScheme('http') &&
+            next.origin == base.origin;
+        if (!next.isScheme('https') && !sameHttpOrigin) {
+          throw const DavRedirectError('此 WebDAV 下载重定向必须使用 HTTPS');
+        }
+        uri = next;
         authenticate =
             authenticate &&
             uri.origin == base.origin &&

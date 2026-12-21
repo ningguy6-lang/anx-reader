@@ -1,6 +1,10 @@
 import 'dart:convert';
 
 import 'package:anx_reader/enums/chart_mode.dart';
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/dao/book_id_filter.dart';
+import 'package:anx_reader/service/ai/book_filter.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/models/statistic_data_model.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -50,6 +54,7 @@ typedef ReadingBookSummary = ({String title, int seconds, int? percent});
 /// A read-only snapshot. Neither note text nor a Book model is loaded here.
 class ReadingStatistics {
   const ReadingStatistics._(
+    this._privacy,
     this.period,
     this.range,
     this.seconds,
@@ -60,6 +65,19 @@ class ReadingStatistics {
     this._distribution,
     this._books,
   );
+
+  final AiPrivacy _privacy;
+
+  // A cached all-books preview cannot be reused after a list is restricted.
+  bool compatible(AiPrivacy value) {
+    for (final data in [AiData.readingInfo, AiData.notes]) {
+      final before = _privacy.rule(data), after = value.rule(data);
+      if ((before.filtered || after.filtered) && !identical(before, after)) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   final StatisticsPeriod period;
   final String range;
@@ -76,8 +94,17 @@ class ReadingStatistics {
 
   static Future<ReadingStatistics> load(Database db, StatisticsPeriod period) =>
       db.transaction((tx) async {
+        final privacy = Prefs().aiPrivacy;
+        final scope = AiBookFilter(tx, privacy);
+        final readingIds = await scope.ids(AiData.readingInfo);
+        final noteIds = await scope.ids(AiData.notes);
         final limits = [period.start ?? '0001-01-01', period.end];
-        const filter = 'DATE(r.date) BETWEEN ? AND ? AND r.reading_time > 0';
+        final filter =
+            'DATE(r.date) BETWEEN ? AND ? AND r.reading_time > 0 '
+            'AND ${bookIdFilter(readingIds, column: "r.book_id")}';
+        final notesFilter =
+            '${bookIdFilter(noteIds, column: "n.book_id")} '
+            'AND ${bookIdFilter(readingIds, column: "n.book_id")}';
         final daily = await tx.rawQuery('''
         SELECT DATE(r.date) AS day, SUM(r.reading_time) AS seconds
         FROM tb_reading_time r WHERE $filter
@@ -92,7 +119,7 @@ class ReadingStatistics {
           '''
         SELECT COUNT(DISTINCT r.book_id) AS books,
           (SELECT COUNT(*) FROM tb_notes n
-           WHERE substr(n.create_time, 1, 10) BETWEEN ? AND ?) AS notes
+           WHERE substr(n.create_time, 1, 10) BETWEEN ? AND ? AND $notesFilter) AS notes
         FROM tb_reading_time r WHERE $filter
       ''',
           [start, period.end, ...limits],
@@ -142,6 +169,7 @@ class ReadingStatistics {
           distribution[key] = (distribution[key] ?? 0) + amount;
         }
         return ReadingStatistics._(
+          privacy,
           period,
           range,
           seconds,
@@ -154,7 +182,7 @@ class ReadingStatistics {
         );
       });
 
-  String payload({required bool includeBooks}) =>
+  String payload({required bool includeBooks, bool includeNotes = false}) =>
       const JsonEncoder.withIndent('  ').convert({
         '日期范围': range,
         '阅读总秒数': seconds,
@@ -162,7 +190,7 @@ class ReadingStatistics {
         '阅读日平均秒数': days == 0 ? 0 : (seconds / days).round(),
         '最长连续阅读天数': streak,
         '读过的书籍数': bookCount,
-        '新增笔记和标注条数': notes,
+        if (includeNotes) '新增笔记和标注条数': notes,
         '按$interval统计的阅读秒数（仅列有阅读记录的时段）': _distribution,
         if (includeBooks)
           '在架书籍按本期时长排名（最多10本）': [

@@ -6,6 +6,8 @@ import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/page/reader_handle.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
@@ -40,6 +42,13 @@ class TranslationMenu extends ConsumerStatefulWidget {
 }
 
 class _TranslationMenuState extends ConsumerState<TranslationMenu> {
+  String? get _bookKey => ReaderScope.of(context)?.privacyKey;
+  bool get _allowed => Prefs().aiPrivacy.permits(
+    AiData.bookText, _bookKey,
+    Prefs().translateService == TranslateService.ai &&
+      (_scope == TranslationScope.nearby || _scope == TranslationScope.book)
+        ? AiExtra.context : null,
+  );
   Timer? _timer;
   SelectionTranslation? _job;
   AiProvider? _provider;
@@ -47,6 +56,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
   late TranslationScope _scope;
   String _result = '';
   bool _busy = false;
+  bool _blocked = false;
   bool _failed = false;
   SearchFailure? _webFailure;
   bool _needsConsent = false;
@@ -89,6 +99,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
 
   void _queue() {
     _cancel();
+    _blocked = false;
     _busy = true;
     _result = '';
     _otherService = null;
@@ -102,9 +113,16 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
   void _refresh() => setState(_queue);
 
   Future<void> _start({AiProvider? approved}) async {
+    if (!_allowed) {
+      setState(() {
+        _blocked = true;
+        _busy = false;
+      });
+      return;
+    }
     if (Prefs().translateService != TranslateService.ai) {
       setState(() {
-        _otherService = translateText(widget.content);
+        _otherService = translateText(widget.content, bookKey: _bookKey);
         _busy = false;
       });
       return;
@@ -133,6 +151,7 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
     final job = SelectionTranslation(
       provider,
       ref.read(selectionModelProvider),
+      bookKey: _bookKey,
     );
     final player = ReaderScope.of(context)?.player;
     final selection = widget.content;
@@ -398,6 +417,22 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
     );
   }
 
+  Future<void> _privacy() async {
+    _cancel();
+    widget.onModalChanged?.call(true);
+    try {
+      await openAiPrivacy(context);
+      if (mounted) {
+        setState(() {
+          _blocked = true;
+          _busy = false;
+        });
+      }
+    } finally {
+      if (mounted) widget.onModalChanged?.call(false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final labels = L10n.of(context);
@@ -505,7 +540,18 @@ class _TranslationMenuState extends ConsumerState<TranslationMenu> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  if (ai)
+                  if (!_allowed)
+                    TextButton.icon(
+                      onPressed: _privacy,
+                      icon: const Icon(Icons.lock_outline),
+                      label: Text(labels.privacyBlocked(AiData.bookText)),
+                    )
+                  else if (_blocked)
+                    TextButton(
+                      onPressed: _refresh,
+                      child: Text(labels.commonRetry),
+                    )
+                  else if (ai)
                     _answer(labels)
                   else
                     _otherService ??

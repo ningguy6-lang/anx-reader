@@ -13,7 +13,7 @@ class NotesSearchTool
       : super(
           name: 'notes_search',
           description:
-              'Search through the user\'s saved notes. Use this to surface annotations relevant to the current discussion by keyword, book, or time range. Returns matching note entries with chapter context, highlights, and timestamps.',
+              'Search the user’s saved notes. Book and date filters need reading information access. Highlights and chapter text need book text access.',
           inputJsonSchema: const {
             'type': 'object',
             'properties': {
@@ -70,7 +70,7 @@ class NotesSearchTool
       'bookId': input.bookId,
       'from': input.from?.toIso8601String(),
       'to': input.to?.toIso8601String(),
-      'results': results.map((entry) => entry.toMap()).toList(),
+      'results': results.map((entry) => entry.toMap(_repository.privacy)).toList(),
     };
   }
 

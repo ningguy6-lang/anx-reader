@@ -16,7 +16,8 @@ Stream<String> aiGenerateStream(
   String? identifier,
   AiProvider? recipient,
   ReadingJob? job,
-  ReadingGrant grant = ReadingGrant.input,
+  String? bookKey,
+  required ReadingGrant grant,
   bool regenerate = false,
   bool useAgent = false,
   List<String> toolIds = const [],
@@ -38,6 +39,7 @@ Stream<String> aiGenerateStream(
       job ??
       ReadingJob(
         provider,
+        bookKey: bookKey,
         grants: {grant, if (useAgent) ReadingGrant.tools},
         active: () => !run.cancelled,
         tools: toolIds,
@@ -74,6 +76,7 @@ Stream<String> aiGenerateStream(
           model: pipeline.model,
           beforeCall: (round) async =>
               request.prepare(round, ReadingGrant.tools),
+          beforeTool: () => request.require(ReadingGrant.tools),
           tools: pipeline.tools,
           history: sanitized.take(sanitized.length - 1).toList(),
           input: (sanitized.last as HumanChatMessage).contentAsString,
@@ -83,12 +86,14 @@ Stream<String> aiGenerateStream(
   var output = '';
   try {
     await for (final chunk in stream) {
+      request.checkPrivacy();
       if (!request.current && job != null) return;
       output = chunk;
       yield chunk;
     }
     if (output.trim().isEmpty) throw const AiRequestFailure(AiProblem.reply);
   } catch (error) {
+    request.checkPrivacy();
     throw AiRequestFailure.classify(error);
   } finally {
     run.cancel();

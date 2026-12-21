@@ -1,177 +1,120 @@
 import 'package:anx_reader/enums/chart_mode.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/statistic_data.dart';
-import 'package:anx_reader/utils/date/week_of_year.dart';
-import 'package:anx_reader/widgets/common/container/filled_container.dart';
-import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
-import 'package:anx_reader/widgets/statistic/heatmap_chart.dart';
-import 'package:anx_reader/widgets/statistic/statistic_chart.dart';
+import 'package:anx_reader/service/reading/local_reading_stats.dart';
+import 'package:anx_reader/widgets/statistic/overview_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:iconsx_plus/iconsx_plus.dart';
 
-class StatisticCard extends ConsumerWidget {
-  const StatisticCard({super.key});
-
-  void _changeDate(
-    WidgetRef ref,
-    bool isPlus,
-    ChartMode currentMode,
-    DateTime currentDate,
-  ) {
-    DateTime newDate = currentDate;
-    final durationMap = {
-      ChartMode.week: () => isPlus
-          ? currentDate.add(const Duration(days: 7))
-          : currentDate.subtract(const Duration(days: 7)),
-      ChartMode.month: () => DateTime(
-        currentDate.year,
-        isPlus ? currentDate.month + 1 : currentDate.month - 1,
-      ),
-      ChartMode.year: () => DateTime(
-        isPlus ? currentDate.year + 1 : currentDate.year - 1,
-        currentDate.month,
-      ),
-    };
-
-    newDate = durationMap[currentMode]!();
-
-    if (newDate.isAfter(DateTime.now())) {
-      newDate = DateTime.now();
-    } else if (newDate.isBefore(DateTime(2024))) {
-      return;
-    }
-
-    ref.read(statisticDataProvider.notifier).setDate(newDate);
-  }
-
+class PeriodSelector extends ConsumerWidget {
+  const PeriodSelector(this.view, {super.key});
+  final ReadingOverview view;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final statisticData = ref.watch(statisticDataProvider);
-
-    final segmentButtonItems = <SegmentButtonItem<ChartMode>>[
-      SegmentButtonItem(
-        value: ChartMode.week,
-        icon: const Icon(Icons.calendar_view_week),
-        label: L10n.of(context).statisticWeek,
+    final l = L10n.of(context);
+    final mode = view.chart.mode;
+    final control = ref.read(readingOverviewProvider.notifier);
+    final today = view.history.today;
+    final day = view.chart.date;
+    final all = mode == ChartMode.heatmap;
+    final single = view.chart.isSelectingDay;
+    final dateLabel = switch (mode) {
+      ChartMode.week =>
+        '${view.frameStart.year}/${l.shortDate(view.frameStart)} – ${view.frameEnd.year == view.frameStart.year ? '' : "${view.frameEnd.year}/"}${l.shortDate(view.frameEnd)}',
+      ChartMode.month => l.stats(
+        '${day.year} 年 ${day.month} 月',
+        MaterialLocalizations.of(context).formatMonthYear(day),
       ),
-      SegmentButtonItem(
-        value: ChartMode.month,
-        icon: const Icon(Icons.calendar_month),
-        label: L10n.of(context).statisticMonth,
-      ),
-      SegmentButtonItem(
-        value: ChartMode.year,
-        icon: const Icon(Icons.calendar_today),
-        label: L10n.of(context).statisticYear,
-      ),
-      SegmentButtonItem(
-        value: ChartMode.heatmap,
-        icon: const Icon(Icons.grid_view_rounded),
-        label: L10n.of(context).statisticAll,
-      ),
-    ];
-
-    Widget segmentButton(data) => Row(
-      children: [
-        Expanded(
-          child: AnxSegmentedButton<ChartMode>(
-            segments: segmentButtonItems,
-            selected: {data.mode},
-            onSelectionChanged: (Set<ChartMode> newSelection) {
-              ref
-                  .read(statisticDataProvider.notifier)
-                  .setMode(newSelection.first);
-            },
-          ),
-        ),
-      ],
+      ChartMode.year => l.stats('${day.year} 年', '${day.year}'),
+      ChartMode.heatmap => l.statisticAllTime,
+    };
+    final segments = StatsTabs<ChartMode>(
+      key: const ValueKey('stats-modes'),
+      fill: true,
+      labels: {
+        ChartMode.week: l.statisticWeek,
+        ChartMode.month: l.statisticMonth,
+        ChartMode.year: l.statisticYear,
+        ChartMode.heatmap: l.stats('全部', l.statisticAll),
+      },
+      value: mode,
+      onChanged: (next) =>
+          control.select(mode: next, date: next == mode || all ? today : day),
     );
+    Future<void> pick() async {
+      final earliest = view.history.first;
+      final choice = await showDatePicker(
+        context: context,
+        firstDate: DateTime(earliest.year < 2024 ? earliest.year : 2024),
+        lastDate: DateTime(today.year, today.month, today.day),
+        initialDate: DateTime(day.year, day.month, day.day),
+      );
+      if (choice != null && context.mounted) {
+        control.select(date: choice, single: all || single);
+      }
+    }
 
-    Widget barChart(data) => SizedBox(
-      height: 300,
-      child: Column(
-        children: [
-          Row(
-            children: [
-              IconButton(
-                onPressed: () => _changeDate(ref, false, data.mode, data.date),
-                icon: const Icon(EvaIcons.arrow_ios_back_outline),
-              ),
-              const Spacer(),
-              TextButton(
-                onPressed: () async {
-                  final newDate = await showDatePicker(
-                    context: context,
-                    initialEntryMode: DatePickerEntryMode.calendarOnly,
-                    firstDate: DateTime(2024),
-                    lastDate: DateTime.now(),
-                    initialDate: data.date,
-                  );
-                  if (newDate != null) {
-                    ref.read(statisticDataProvider.notifier).setDate(newDate);
-                  }
-                },
-                child: Text(
-                  data.mode == ChartMode.week
-                      ? weekOfYear(data.date)
-                      : data.mode == ChartMode.month
-                      ? '${data.date.year}.${data.date.month}'
-                      : data.date.year.toString(),
-                ),
-              ),
-              const Spacer(),
-              IconButton(
-                onPressed: () => _changeDate(ref, true, data.mode, data.date),
-                icon: const Icon(EvaIcons.arrow_ios_forward_outline),
-              ),
-            ],
+    final nav = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        if (!all && !single)
+          IconButton(
+            key: const ValueKey('stats-prev'),
+            tooltip: l.stats('上一周期', 'Previous period'),
+            onPressed: view.frameStart.isAfter(view.history.first)
+                ? () => control.shift(-1)
+                : null,
+            icon: const Icon(Icons.chevron_left_rounded),
           ),
-          const SizedBox(height: 10),
-          Expanded(
-            child: statisticData.when(
-              data: (data) => StatisticChart(
-                readingTime: data.readingTime,
-                xLabels: data.mode == ChartMode.week
-                    ? [
-                        L10n.of(context).statisticMonday,
-                        L10n.of(context).statisticTuesday,
-                        L10n.of(context).statisticWednesday,
-                        L10n.of(context).statisticThursday,
-                        L10n.of(context).statisticFriday,
-                        L10n.of(context).statisticSaturday,
-                        L10n.of(context).statisticSunday,
-                      ]
-                    : data.xLabels,
+        Flexible(
+          child: TextButton.icon(
+            onPressed: pick,
+            icon: const Icon(Icons.calendar_today_outlined, size: 16),
+            label: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                single ? '${day.year}/${l.shortDate(day)}' : dateLabel,
               ),
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, stack) => Center(child: Text('Error: $error')),
             ),
           ),
-        ],
-      ),
-    );
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOutBack,
-      alignment: Alignment.topCenter,
-      child: FilledContainer(
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
-        child: statisticData.when(
-          data: (data) => Column(
-            children: [
-              const SizedBox(height: 10),
-              segmentButton(data),
-              const SizedBox(height: 10),
-              if (data.mode == ChartMode.heatmap) const HeatmapChart(),
-              if (data.mode != ChartMode.heatmap) barChart(data),
-              // HeatmapChart(),
-            ],
-          ),
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, stack) => throw error,
         ),
-      ),
+        if (single)
+          TextButton.icon(
+            key: const ValueKey('stats-clear-day'),
+            onPressed: () => control.select(),
+            icon: const Icon(Icons.close, size: 16),
+            label: Text(l.stats('取消单日', 'Clear day')),
+          )
+        else if (!all)
+          IconButton(
+            key: const ValueKey('stats-next'),
+            tooltip: l.stats('下一周期', 'Next period'),
+            onPressed: view.frameEnd.isBefore(today)
+                ? () => control.shift(1)
+                : null,
+            icon: const Icon(Icons.chevron_right_rounded),
+          ),
+        if (!single && !all && view.frameEnd.isBefore(today))
+          IconButton(
+            tooltip: l.stats('回到当前周期', 'Current period'),
+            icon: const Icon(Icons.today_outlined, size: 19),
+            onPressed: () => control.select(date: today),
+          ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (c.maxWidth < 535) {
+          return Column(children: [segments, nav]);
+        }
+        return Row(
+          children: [
+            SizedBox(width: 236, child: segments),
+            const SizedBox(width: 6),
+            Expanded(child: nav),
+          ],
+        );
+      },
     );
   }
 }

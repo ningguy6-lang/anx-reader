@@ -248,11 +248,11 @@ class OriginalLibrary {
           FileSystemEntityType.file) {
         continue;
       }
-      if ((await md5.bind(file.openRead()).first).toString() != checksum) {
+      if ((await md5.bind(file.openContent()).first).toString() != checksum) {
         continue;
       }
       final before = fileStamp(await file.stat());
-      await file.copy(target.path);
+      await file.copyContent(target);
       checkStable(before == fileStamp(await file.stat()), _changed);
       return true;
     }
@@ -287,7 +287,9 @@ class OriginalLibrary {
       progress?.call(i, wanted.length);
       final row = wanted[i];
       final name = row['file_path'] as String;
-      final file = File(p.join(work.path, 'original-$i${p.extension(name)}'));
+      final file = File(
+        p.join(work.path, 'object-original-$i${p.extension(name)}'),
+      );
       final checksum = row['file_md5'] as String;
       final hasChecksum = RegExp(r'^[a-f0-9]{32}$').hasMatch(checksum);
       if (hasChecksum && await _reuseOriginal(row, checksum, file)) {
@@ -297,7 +299,7 @@ class OriginalLibrary {
         continue;
       }
       if (hasChecksum &&
-          (await md5.bind(file.openRead()).first).toString() != checksum) {
+          (await md5.bind(file.openContent()).first).toString() != checksum) {
         mismatched++;
         continue;
       }
@@ -306,7 +308,9 @@ class OriginalLibrary {
       final art = row['cover_path'] as String?;
       final coverKey = art == null ? null : 'cover/$i${p.extension(art)}';
       if (art != null) {
-        final target = File(p.join(work.path, 'art-$i${p.extension(art)}'));
+        final target = File(
+          p.join(work.path, 'object-art-$i${p.extension(art)}'),
+        );
         if (await _source.asset(art, target, cover: true) &&
             await coverFormat(target) != null) {
           files[coverKey!] = target;

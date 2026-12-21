@@ -157,6 +157,8 @@ class DashboardTilesNotifier extends Notifier<DashboardTilesState> {
     );
   }
 
+  void editLayout() => _ensureEditing();
+
   void _ensureEditing() {
     if (!state.isEditing) {
       state = state.copyWith(isEditing: true);

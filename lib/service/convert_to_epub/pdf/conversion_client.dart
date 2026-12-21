@@ -1,8 +1,12 @@
+import 'package:anx_reader/service/local_library/files.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
+import 'package:anx_reader/service/local_library/scratch.dart';
 import 'package:dio/dio.dart';
 
 import 'config.dart';
@@ -13,15 +17,17 @@ typedef ConversionProgress = void Function(String status, double? progress);
 typedef _Reply = ({String? poll, String? download, bool pending});
 
 /// Decode the potentially large JSON and build chapters off the UI isolate.
-_Reply? _render(
+Future<_Reply?> _render(
   File response,
   File epub,
   String title,
   String author,
   DateTime modified,
   bool cloud,
-) {
-  final data = jsonDecode(response.readAsStringSync()) as Map<String, dynamic>;
+) async {
+  final data = jsonDecode(
+    utf8.decode(await response.contentBytes()),
+  ) as Map<String, dynamic>;
   if (data['success'] == false || data['status'] == 'failed') {
     throw const ConversionFailure('服务无法转换这本书，请检查 PDF 是否加密或超出限制。');
   }
@@ -41,7 +47,17 @@ _Reply? _render(
       );
     }
   }
-  MarkerEpub(title, author).write(data, epub, modified);
+  final scratch = epub.protectedContent
+      ? await SealedScratch.create(epub.parent)
+      : null;
+  try {
+    MarkerEpub(title, author).write(data, epub, modified, stream: scratch);
+    if (scratch != null) {
+      await epub.storeContent(scratch.length, scratch.asStream());
+    }
+  } finally {
+    scratch?.dispose();
+  }
   return null;
 }
 
@@ -52,23 +68,48 @@ Future<_Reply?> _renderAsync(
   String author,
   DateTime modified,
   bool cloud,
-) => Isolate.run(() => _render(response, epub, title, author, modified, cloud));
+) => LibraryObjects.isolated(
+  null,
+  (_) => _render(response, epub, title, author, modified, cloud),
+);
 
-Future<void> _validateAsync(File epub) => Isolate.run(() => checkEpub(epub));
+Future<void> _validateAsync(File epub) =>
+    LibraryObjects.isolated(null, (_) async {
+      if (!epub.protectedContent) {
+        checkEpub(epub);
+        return;
+      }
+      final scratch = await SealedScratch.create(epub.parent);
+      try {
+        await for (final data in epub.openContent()) {
+          scratch.writeFromSync(data);
+        }
+        scratch.closeSync();
+        checkEpub(epub, stream: scratch..open());
+      } finally {
+        scratch.dispose();
+      }
+    });
 
 class ConversionClient {
-  ConversionClient(this.config, this.cancel, this.progress, {Dio? client})
-    : _dio =
-          client ??
-          Dio(
-            BaseOptions(
-              connectTimeout: const Duration(seconds: 20),
-              sendTimeout: const Duration(minutes: 10),
-              receiveTimeout: const Duration(minutes: 30),
-            ),
-          );
+  ConversionClient(
+    this.config,
+    this.cancel,
+    this.progress, {
+    Dio? client,
+    this.bookKey,
+  }) : _dio =
+           client ??
+           Dio(
+             BaseOptions(
+               connectTimeout: const Duration(seconds: 20),
+               sendTimeout: const Duration(minutes: 10),
+               receiveTimeout: const Duration(minutes: 30),
+             ),
+           );
 
   final ConversionConfig config;
+  final String? bookKey;
   final CancelToken cancel;
   final ConversionProgress progress;
   final Dio _dio;
@@ -86,11 +127,19 @@ class ConversionClient {
     bool signedDownload = false,
   }) async {
     _check();
+    if (pdf != null) {
+      Prefs().aiPrivacy.require(
+        AiData.bookText,
+        bookKey: bookKey,
+        extra: AiExtra.pdf,
+      );
+    }
     final form = pdf == null
         ? null
         : FormData.fromMap({
-            'file': await MultipartFile.fromFile(
-              pdf.path,
+            'file': MultipartFile.fromStream(
+              () => pdf.openContent(),
+              await pdf.contentLength(),
               filename: 'document.pdf',
               contentType: DioMediaType('application', 'pdf'),
             ),
@@ -98,6 +147,13 @@ class ConversionClient {
             if (_cloud) 'mode': 'balanced',
           });
     _check();
+    if (pdf != null) {
+      Prefs().aiPrivacy.require(
+        AiData.bookText,
+        bookKey: bookKey,
+        extra: AiExtra.pdf,
+      );
+    }
     final response = await _dio.requestUri<ResponseBody>(
       uri,
       data: form,
@@ -144,33 +200,26 @@ class ConversionClient {
     final limit = (_direct ? 1024 : 96) * 1024 * 1024;
     final length = int.tryParse(response.headers.value('content-length') ?? '');
     var received = 0;
-    final sink = destination.openWrite();
-    try {
-      await sink.addStream(
-        response.data!.stream.map((bytes) {
-          _check();
-          received += bytes.length;
-          if (received > limit) {
-            throw ConversionFailure(
-              _direct
-                  ? '返回的 EPUB 超过 1 GB。'
-                  : '返回的排版数据超过 96 MB，请改用直接返回 EPUB 的接口。',
-            );
-          }
-          if (_direct || received > 65536) {
-            progress(
-              '正在接收排版结果',
-              length != null && length >= received && length > 0
-                  ? received / length
-                  : null,
-            );
-          }
-          return bytes;
-        }),
-      );
-    } finally {
-      await sink.close();
-    }
+    await destination.storeStream(
+      response.data!.stream.map((bytes) {
+        _check();
+        received += bytes.length;
+        if (received > limit) {
+          throw ConversionFailure(
+            _direct ? '返回的 EPUB 超过 1 GB。' : '返回的排版数据超过 96 MB，请改用直接返回 EPUB 的接口。',
+          );
+        }
+        if (_direct || received > 65536) {
+          progress(
+            '正在接收排版结果',
+            length != null && length >= received && length > 0
+                ? received / length
+                : null,
+          );
+        }
+        return bytes;
+      }),
+    );
     _check();
   }
 
@@ -183,9 +232,23 @@ class ConversionClient {
   ) async {
     final epub = File('${work.path}/result.epub');
     final json = File('${work.path}/response.json');
+    // A large PDF can still be streaming long after the initial POST.
+    final prefs = Prefs();
+    void stopUploadIfRevoked() {
+      if (!prefs.aiPrivacy.permits(AiData.bookText, bookKey, AiExtra.pdf) &&
+          !cancel.isCancelled) {
+        cancel.cancel(const AiPrivacyDenied(AiData.bookText));
+      }
+    }
+
     try {
       progress('正在上传 PDF', 0);
-      await _request(config.endpoint, _direct ? epub : json, pdf: pdf);
+      prefs.addListener(stopUploadIfRevoked);
+      try {
+        await _request(config.endpoint, _direct ? epub : json, pdf: pdf);
+      } finally {
+        prefs.removeListener(stopUploadIfRevoked);
+      }
       if (!_direct) {
         Uri? poll;
         var signed = false;
@@ -247,6 +310,7 @@ class ConversionClient {
       _check();
       return epub;
     } on DioException catch (error) {
+      if (error.error case final AiPrivacyDenied denied) throw denied;
       if (CancelToken.isCancel(error)) rethrow;
       throw const ConversionFailure('无法连接转换服务或传输超时，请检查地址和网络。');
     } on FormatException {

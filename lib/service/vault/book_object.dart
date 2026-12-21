@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../local_library/files.dart';
 import 'library.dart';
 import 'transport.dart';
 
@@ -149,6 +150,7 @@ class BookCache {
     BookObject book,
     Stream<List<int>> source, {
     int start = 0,
+    Future<void> Function(Uint8List)? saveFrame,
   }) async* {
     var i = start;
     await for (final bytes in _frames(
@@ -165,6 +167,7 @@ class BookCache {
         bytes,
       );
       check(plain.length == expected);
+      await saveFrame?.call(bytes);
       yield plain;
       i++;
     }
@@ -217,12 +220,14 @@ class BookTransfer extends BookCache {
     );
   }
 
-  // A plaintext partial lives only in the private vault staging directory.
-  // Append only authenticated frames. Rehash the whole file before promotion,
-  // including bytes that survived a crash or an application restart.
+  // For a protected library retain authenticated cloud frames for resume.
+  // At EOF stream them into a sealed local object, never a plaintext .part.
   Future<File> download(BookObject book, {BookProgress? progress}) async {
-    final temp = _part(book.id), validator = _validator(book.id);
-    for (final file in [temp, validator]) {
+    final local = File('${dir.path}/read-${book.id}.anx-part');
+    final protected = local.protectedContent;
+    final temp = protected ? File('${local.path}.frames') : _part(book.id);
+    final validator = _validator(book.id);
+    for (final file in [temp, validator, if (protected) local]) {
       final type = await FileSystemEntity.type(file.path, followLinks: false);
       check(
         type == FileSystemEntityType.file ||
@@ -231,14 +236,16 @@ class BookTransfer extends BookCache {
     }
     final length = await temp.exists() ? await temp.length() : 0;
     String? tag;
+    final limit = protected ? book.length : book.size;
+    final stride = protected ? book.stride : frameSize;
     if (length > 0 &&
-        length <= book.size &&
+        length <= limit &&
         await validator.exists() &&
         await validator.length() <= 1024) {
       final saved = await validator.readAsString();
       if (strong(saved)) tag = saved;
     }
-    final start = tag == null || length >= book.size ? 0 : length ~/ frameSize;
+    final start = tag == null || length >= limit ? 0 : length ~/ stride;
     final BookResponse response;
     try {
       response = await store.openBook(
@@ -255,8 +262,8 @@ class BookTransfer extends BookCache {
     var written = completed * frameSize;
     final output = await temp.open(mode: FileMode.append);
     try {
-      await output.truncate(written);
-      await output.setPosition(written);
+      await output.truncate(completed * stride);
+      await output.setPosition(completed * stride);
       if (completed == 0) {
         await validator.writeAsString(response.tag ?? '', flush: true);
       }
@@ -265,8 +272,13 @@ class BookTransfer extends BookCache {
         book,
         response.body,
         start: completed,
+        saveFrame: protected
+            ? (bytes) async {
+                await output.writeFrom(bytes);
+              }
+            : null,
       )) {
-        await output.writeFrom(plain);
+        if (!protected) await output.writeFrom(plain);
         written += plain.length;
         progress?.call(written, book.size);
       }
@@ -274,12 +286,20 @@ class BookTransfer extends BookCache {
     } finally {
       await output.close();
     }
-    final hash = await sha256.bind(temp.openRead()).first;
+    if (protected) {
+      try {
+        await local.storeContent(book.size, _decode(book, temp.openRead()));
+      } finally {
+        if (await temp.exists()) await temp.delete();
+      }
+    }
+    final complete = protected ? local : temp;
+    final hash = await sha256.bind(complete.openContent()).first;
     if (hash.toString() != book.contentHash) {
-      await temp.delete();
+      await complete.delete();
       throw VaultFailure('文件摘要不匹配，已丢弃不完整的下载');
     }
     if (await validator.exists()) await validator.delete();
-    return temp;
+    return complete;
   }
 }

@@ -2,6 +2,7 @@ console.log('book.js')
 console.log('AnxUA', navigator.userAgent)
 
 import './view.js'
+import { TTS } from './tts.js'
 import { FootnoteHandler } from './footnotes.js'
 import { Overlayer } from './overlayer.js'
 import { collapse, compare, fromRange, toRange } from './epubcfi.js'
@@ -2123,6 +2124,62 @@ window.ttsCollectDetails = (count = 1, includeCurrent = false, offset = 1) => {
 window.ttsHighlightByCfi = cfi => {
   initTts()
   return reader.view.tts.highlightCfi(cfi)
+}
+
+// Read text only. Never navigate, highlight or request audio speculatively.
+// Detached documents let the host cross short sections while the WebView sleeps.
+window.ttsReadAhead = async autoNext => {
+  const view = reader.view
+  const token = ttsGeneration
+  const sections = view.book.sections
+  const sentences = []
+  let budget = 48000
+  let { index, doc } = view.renderer.getContents()[0]
+  let source = view.tts
+  if (source?.doc !== doc) return null
+  const partial = { sentences, complete: false }
+  const end = { sentences, complete: true }
+  for (let n = 0; n < 12; n++) {
+    let offset = 1
+    while (true) {
+      const batch = source.collectDetails(32, { offset })
+      for (const item of batch) {
+        budget -= item.text.length
+        if (!item.cfi || budget < 0) return partial
+        if (n && offset === 1) item.startsSection = true
+        sentences.push(item)
+        if (sentences.length >= 512) return partial
+        offset++
+      }
+      if (batch.length < 32) break
+    }
+    if (!autoNext || !view.renderer.nextSection) return end
+    do { index++ } while (sections[index]?.linear === 'no')
+    if (index >= sections.length) return end
+    if (n === 11 || !sections[index].createDocument) return partial
+    try {
+      doc = await sections[index].createDocument()
+      if (reader.view !== view || token !== ttsGeneration) return null
+      if (!doc?.body) return partial
+      readingFeaturesDocHandler(doc)
+      source = new TTS(doc, null, null, range => view.getCFI(index, range))
+    } catch {
+      return partial
+    }
+  }
+  return partial
+}
+
+// Catch up once on return to the foreground, not once per buffered sentence.
+window.ttsRestorePosition = async cfi => {
+  const view = reader.view
+  const token = ++ttsGeneration
+  const { index } = view.resolveCFI(cfi)
+  if (view.renderer.getContents()[0]?.index !== index)
+    await view.renderer.goTo({ index })
+  if (reader.view !== view || token !== ttsGeneration ||
+      view.renderer.getContents()[0]?.index !== index) return false
+  return !!ttsHighlightByCfi(cfi)
 }
 
 // A renderer can ignore navigation (fixed layout, end of book or a locked

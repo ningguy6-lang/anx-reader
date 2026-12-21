@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import '../book_cover.dart';
+import '../local_library/files.dart';
 import '../sync/webdav_connection.dart';
 import '../vault/library.dart';
 import '../vault/transport.dart';
@@ -36,11 +37,16 @@ String? legacyAsset(Object? value, {required bool cover}) {
 
 /// A one-way source. Intentionally offers no probe, write or delete API.
 class LegacyWebDav {
-  LegacyWebDav._(this._dav, this._prefix, this._authorized);
+  LegacyWebDav._(WebDavConnection dav, [this._authorized])
+    : _dav = dav,
+      _prefix = dav.base.path.endsWith('/anx/') ? '' : 'anx/';
+
   WebDavConnection? _dav;
   final bool Function()? _authorized;
   final String _prefix;
   bool get closed => _dav == null || _authorized?.call() == false;
+
+  /// A saved account must never send its credentials over HTTP.
   factory LegacyWebDav(
     String address,
     String user,
@@ -48,11 +54,34 @@ class LegacyWebDav {
     SecurityContext? context,
     bool Function()? authorized,
   }) {
+    final root = _validatedRoot(address, user, password);
+    check(root.isScheme('https'), '使用当前 WebDAV 连接时需要 HTTPS 地址');
+    return LegacyWebDav._(
+      WebDavConnection(root, user, password, context: context),
+      authorized,
+    );
+  }
+
+  /// Only an explicitly confirmed, one-time import may use HTTP.
+  static Future<LegacyWebDav?> openTemporary(
+    String address,
+    String user,
+    String password, {
+    required Future<bool?> Function(String origin) confirmHttp,
+  }) async {
+    final root = _validatedRoot(address, user, password);
+    if (root.isScheme('http') && await confirmHttp(root.origin) != true) {
+      return null;
+    }
+    return LegacyWebDav._(WebDavConnection(root, user, password));
+  }
+
+  static Uri _validatedRoot(String address, String user, String password) {
     final url = normalizeDavAddress(address);
     final uri = Uri.tryParse(url);
     check(
       uri != null &&
-          uri.isScheme('https') &&
+          (uri.isScheme('https') || uri.isScheme('http')) &&
           uri.host.isNotEmpty &&
           !uri.hasQuery &&
           !uri.hasFragment &&
@@ -60,18 +89,14 @@ class LegacyWebDav {
           user.trim().isNotEmpty &&
           !user.contains(':') &&
           password.isNotEmpty,
-      '请填写原版的 HTTPS WebDAV 地址、用户名和应用专用密码',
+      '请填写原版 WebDAV 地址（https:// 或 http://）、用户名和应用专用密码',
     );
     final root = Uri.parse(url.endsWith('/') ? url : '$url/');
     check(
       root.host != 'dav.jianguoyun.com' || root.path.startsWith('/dav/'),
       '坚果云地址请填 $nutstoreRoot 或该地址下的原版目录',
     );
-    return LegacyWebDav._(
-      WebDavConnection(root, user, password, context: context),
-      root.path.endsWith('/anx/') ? '' : 'anx/',
-      authorized,
-    );
+    return root;
   }
 
   void close() {
@@ -190,17 +215,13 @@ class LegacyWebDav {
       throw VaultFailure('原版文件过大或服务返回了异常内容，未导入。');
     }
     var size = 0;
-    final file = await target.open(mode: FileMode.write);
-    try {
-      await for (final chunk in res.body.timeout(const Duration(seconds: 40))) {
-        check(!closed, '导入连接已关闭，请重新读取原版书架');
-        size += chunk.length;
-        check(limit == null || size <= limit, '原版文件超过大小上限');
-        await file.writeFrom(chunk);
-      }
-    } finally {
-      await file.close();
-    }
+    final data = res.body.timeout(const Duration(seconds: 40)).map((chunk) {
+      check(!closed, '导入连接已关闭，请重新读取原版书架');
+      size += chunk.length;
+      check(limit == null || size <= limit, '原版文件超过大小上限');
+      return chunk;
+    });
+    await target.storeStream(data, length: res.contentLength);
     check(res.contentLength < 0 || size == res.contentLength, '下载中断，请重试。');
     return size > 0;
   }

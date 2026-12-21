@@ -47,9 +47,11 @@ void _checkMarkup(String markup) {
 }
 
 /// Read the package and its spine in place. Never extract server paths.
-void checkEpub(File file) {
+void checkEpub(File file, {AbstractFileHandle? stream}) {
   const invalid = ConversionFailure('返回的文件不是可阅读的 EPUB，请检查接口格式或重试。');
-  final input = InputFileStream(file.path);
+  final input = stream == null
+      ? InputFileStream(file.path)
+      : InputFileStream.withFileHandle(stream);
   try {
     final decoder = ZipDecoder();
     final archive = decoder.decodeStream(input, verify: true);

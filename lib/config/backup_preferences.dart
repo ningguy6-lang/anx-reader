@@ -48,7 +48,7 @@ mixin _BackupPreferences on _PreferencesBase {
       prefsBackupVersionKey: prefsBackupSchemaVersion,
     };
     for (final String key in prefs.getKeys()) {
-      if (key == _analysisReminderKey || key == _toolApprovalsKey) continue;
+      if (_localConsentKeys.contains(key)) continue;
       final Object? value = prefs.get(key);
       final Map<String, Object?>? encoded = encodePrefsBackupEntry(value);
       if (encoded != null) {

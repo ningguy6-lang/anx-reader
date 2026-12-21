@@ -1,28 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:xml/xml.dart';
 
 import '../sync/webdav_connection.dart';
+import 'common.dart';
 import 'diagnostics.dart';
 
-final _random = Random.secure();
-Uint8List randomBytes(int n) =>
-    Uint8List.fromList(List.generate(n, (_) => _random.nextInt(256)));
-String token() => base64Url.encode(randomBytes(18));
-final validId = RegExp(r'^[A-Za-z0-9_-]{24}$');
-bool strong(String? tag) => tag != null && RegExp(r'^"[!#-~]*"$').hasMatch(tag);
-void check(bool ok, [String reason = '校验失败，未确认本次同步']) {
-  if (!ok) throw VaultFailure(reason);
-}
+export 'common.dart';
 
-class VaultFailure implements Exception {
-  final String reason;
-  VaultFailure(this.reason);
-}
+bool strong(String? tag) => tag != null && RegExp(r'^"[!#-~]*"$').hasMatch(tag);
 
 class VaultRetry extends VaultFailure {
   VaultRetry(super.reason);
@@ -625,12 +614,4 @@ class DavStore extends HttpStore implements ImmutableWrites {
     check([200, 201, 204].contains(code), '远端写入失败 ($code)');
     return true;
   }
-}
-
-bool same(List<int> a, List<int> b) {
-  if (a.length != b.length) return false;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }

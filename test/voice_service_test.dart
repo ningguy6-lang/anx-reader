@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/service/voice/assistant.dart';
 import 'package:anx_reader/service/voice/config.dart';
@@ -303,7 +304,14 @@ void main() {
         provider,
       )!;
       addTearDown(chat.close);
+      await expectLater(
+        chat.ask('翻译', '私有选文'),
+        throwsA(isA<AiPrivacyDenied>()),
+      );
+      expect(requests, isEmpty);
+      await Prefs().saveAiPrivacy({AiData.bookText});
       expect(await chat.ask('翻译', '私有选文'), '翻译结果');
+      await Prefs().saveAiPrivacy({});
       expect(await chat.ask('再解释一下', null), '翻译结果');
 
       expect(await chat.ask('早安', null), '翻译结果');

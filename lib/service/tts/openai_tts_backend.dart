@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/service/tts/models/tts_role.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
 import 'package:anx_reader/service/tts/tts_service.dart';
 import 'package:anx_reader/service/tts/tts_service_provider.dart';
@@ -24,6 +25,11 @@ class OpenAiTtsProvider extends TtsServiceProvider {
 
   @override
   TtsService get service => TtsService.openai;
+  @override
+  bool get supportsVoicePrompt => !const {
+    'tts-1',
+    'tts-1-hd',
+  }.contains(getConfig()['model']?.toString().trim());
 
   @override
   String getLabel(BuildContext context) =>
@@ -69,8 +75,8 @@ class OpenAiTtsProvider extends TtsServiceProvider {
       ConfigItem(
         key: 'instructions',
         label: 'Instructions',
-        description:
-            L10n.of(context).settingsNarrateOpenAiInstructionsDescription,
+        description: L10n.of(context)
+            .settingsNarrateOpenAiInstructionsDescription,
         type: ConfigItemType.text,
         defaultValue: '',
       ),
@@ -105,7 +111,14 @@ class OpenAiTtsProvider extends TtsServiceProvider {
 
   @override
   Future<Uint8List> speak(
-      String text, String? voice, double rate, double pitch) async {
+    String text,
+    String? voice,
+    double rate,
+    double pitch, {
+    bool preview = false,
+    TtsRoleRequest? role,
+    String? bookKey,
+  }) async {
     final config = getConfig();
     final String url = config['url']?.toString().trim() ?? _defaultUrl;
     final String? key = config['key']?.toString();
@@ -117,11 +130,15 @@ class OpenAiTtsProvider extends TtsServiceProvider {
     }
 
     final instructions = _buildInstructions(
-      config['instructions']?.toString(),
+      [
+        config['instructions']?.toString(),
+        role?.parts.first.prompt,
+      ].whereType<String>().where((s) => s.trim().isNotEmpty).join('\n'),
       rate,
       pitch,
     );
 
+    checkNarrationAccess(preview, role, bookKey);
     final response = await http.post(
       Uri.parse(url),
       headers: {
@@ -132,7 +149,8 @@ class OpenAiTtsProvider extends TtsServiceProvider {
         'model': model,
         'voice': resolvedVoice,
         'input': text,
-        if (instructions.isNotEmpty) 'instructions': instructions,
+        if (model != 'tts-1' && model != 'tts-1-hd')
+          'instructions': instructions,
         'response_format': 'mp3',
       }),
     );
@@ -142,7 +160,8 @@ class OpenAiTtsProvider extends TtsServiceProvider {
     }
 
     throw Exception(
-        'OpenAI TTS failed: ${response.statusCode} ${response.body}');
+      'OpenAI TTS failed: ${response.statusCode} ${response.body}',
+    );
   }
 
   String _buildInstructions(String? base, double rate, double pitch) {

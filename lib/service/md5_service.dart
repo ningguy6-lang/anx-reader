@@ -1,3 +1,4 @@
+import 'package:anx_reader/service/local_library/files.dart';
 import 'dart:io';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/dao/book.dart';
@@ -15,7 +16,7 @@ class MD5Service {
         return null;
       }
 
-      final digest = await md5.bind(file.openRead()).first;
+      final digest = await md5.bind(file.openContent()).first;
       return digest.toString();
     } catch (e) {
       AnxLog.severe('Error calculating MD5 for $filePath: $e');

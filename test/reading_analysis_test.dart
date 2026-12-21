@@ -11,6 +11,7 @@ import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/providers/statistic_data.dart';
 import 'package:anx_reader/providers/total_reading_time.dart';
 import 'package:anx_reader/service/ai/reading_analysis.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/reading/reading_statistics.dart';
 import 'package:anx_reader/widgets/markdown/styled_markdown.dart';
 import 'package:anx_reader/widgets/statistic/reading_analysis_dialog.dart';
@@ -24,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'ai_delivery_test.dart' show alice, bob, answer;
+import 'ai_permissions.dart';
 
 class _Total extends TotalReadingTime {
   @override
@@ -64,6 +66,7 @@ void main() {
       await db.insert('tb_books', {
         'id': i,
         'title': 'Private Book $i',
+        'create_time': DateTime(2024, 1, i).toIso8601String(),
         'reading_percentage': 0.5,
         'file_path': 'PRIVATE-FILE',
         'author': 'PRIVATE-AUTHOR',
@@ -99,7 +102,10 @@ void main() {
   });
   tearDownAll(() => db.close());
   setUp(() async {
-    SharedPreferences.setMockInitialValues({'aiRpm': 0});
+    SharedPreferences.setMockInitialValues({
+      'aiRpm': 0,
+      'aiPrivacy': privacyFixture({AiExtra.activity, AiExtra.counts}),
+    });
     await Prefs().initPrefs();
     Prefs().saveAiProviders([alice, bob]);
     Prefs().selectedAiService = alice.id;
@@ -203,6 +209,97 @@ void main() {
     await Prefs().initPrefs();
     expect(Prefs().readingAnalysisApprovedScope, plain.scope);
   });
+
+  test(
+    'book lists limit dates, totals, notes and ranking before the preview',
+    () async {
+      final prefs = Prefs();
+      final first = privacyBookKey(1, DateTime(2024, 1, 1));
+      final second = privacyBookKey(2, DateTime(2024, 1, 2));
+      ReadingAnalysisRequest preview(ReadingStatistics data) =>
+          ReadingAnalysisRequest(
+            recipient: alice,
+            statistics: data,
+            prompt: '复盘',
+            includeBooks: true,
+          );
+      final stale = preview(week);
+      await prefs.saveAiBookRule(
+        AiData.readingInfo,
+        AiBookRule(
+          onlyListed: true,
+          whitelist: {second},
+          uses: {AiExtra.activity},
+        ),
+      );
+      expect(() => preview(week), throwsA(isA<AiPrivacyDenied>()));
+      await expectLater(
+        ReadingAnalysisRun(stale, active: () => true).answers().drain<void>(),
+        throwsA(isA<AiPrivacyDenied>()),
+      );
+      final filtered = await ReadingStatistics.load(
+        db,
+        _period(ChartMode.week),
+      );
+      expect(filtered.seconds, 90);
+      expect(filtered.days, 2);
+      expect(filtered.bookCount, 1);
+      expect(filtered.notes, 0);
+      final current = preview(filtered);
+      expect(current.content, contains('Private Book 2'));
+      expect(current.content, isNot(contains('Private Book 1')));
+      expect(current.content, isNot(contains('2024-02-29')));
+      expect(
+        ReadingAnalysisRun(current, active: () => true).job.current,
+        isTrue,
+      );
+      await prefs.saveAiBookRule(
+        AiData.readingInfo,
+        AiBookRule(blacklist: {second}, uses: {AiExtra.activity}),
+      );
+      await prefs.saveAiBookRule(
+        AiData.notes,
+        AiBookRule(blacklist: {first}, uses: {AiExtra.counts}),
+      );
+      final other = await ReadingStatistics.load(db, _period(ChartMode.week));
+      expect(other.seconds, 330);
+      expect(other.notes, 0);
+      expect(preview(other).content, isNot(contains('Private Book 2')));
+      await prefs.saveAiBookRule(AiData.notes, const AiBookRule.basic());
+      final noCounts = await ReadingStatistics.load(
+        db,
+        _period(ChartMode.week),
+      );
+      expect(preview(noCounts).content, isNot(contains('笔记')));
+    },
+  );
+
+  test(
+    'statistics omit note counts and stale previews cannot be sent',
+    () async {
+      ReadingAnalysisRequest preview() => ReadingAnalysisRequest(
+        recipient: alice,
+        statistics: week,
+        prompt: '复盘',
+        includeBooks: true,
+      );
+      final original = preview();
+      expect(original.content, contains('新增笔记和标注条数'));
+      await Prefs().saveAiPrivacy({AiData.readingInfo});
+      final limited = preview();
+      expect(limited.scope, isNot(original.scope));
+      expect(limited.content, isNot(contains('笔记')));
+      expect(limited.disclosure, isNot(contains('笔记')));
+      expect(limited.content, contains('Private Book'));
+      Future<void> denied(ReadingAnalysisRequest plan) => expectLater(
+        ReadingAnalysisRun(plan, active: () => true).answers().drain<void>(),
+        throwsA(isA<AiPrivacyDenied>()),
+      );
+      await denied(original);
+      await Prefs().saveAiPrivacy({AiData.notes});
+      await denied(limited);
+    },
+  );
 
   testWidgets(
     'the statistics header keeps the analysis action visible on a narrow screen',

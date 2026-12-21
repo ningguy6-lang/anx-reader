@@ -3,6 +3,7 @@ import 'dart:core';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/config/config_item.dart';
 import 'package:anx_reader/service/translate/ai.dart';
 import 'package:anx_reader/service/translate/deepl.dart';
@@ -65,6 +66,29 @@ TranslateService getTranslateService(String name) {
 /// Base class for all translation service providers.
 /// Subclasses must implement [service], [label], [translate], and [translateStream].
 abstract class TranslateServiceProvider {
+  // Only a fresh provider rendering the fixed settings sample gets this flag.
+  // Reader input and context can never be passed to that instance.
+  bool _sample = false;
+  bool get isSample => _sample;
+  String? _bookKey;
+  String? get bookKey => _bookKey;
+  bool _fullText = false;
+
+  // Each call to TranslateService.provider creates a fresh provider.
+  TranslateServiceProvider forBook(String? key, {bool fullText = false}) {
+    _bookKey = key;
+    _fullText = fullText;
+    _sample = false;
+    return this;
+  }
+
+  bool get canTranslate => isSample || Prefs().aiPrivacy.permits(
+    AiData.bookText, bookKey, _fullText ? AiExtra.context : null,
+  );
+  void checkBookAccess() {
+    if (!canTranslate) throw const AiPrivacyDenied(AiData.bookText);
+  }
+
   /// The service enum value this provider corresponds to.
   TranslateService get service;
 
@@ -128,6 +152,8 @@ abstract class TranslateServiceProvider {
 
         throw Exception(
             'Translation returned no valid result: ${lastResult ?? 'No result'}');
+      } on AiPrivacyDenied {
+        rethrow;
       } catch (e) {
         if (attempt < maxRetries) {
           AnxLog.warning(
@@ -192,13 +218,24 @@ abstract class TranslateServiceProvider {
 // Helper functions (use service.provider instead of TranslateFactory)
 // ============================================================================
 
+const translationSample = 'Hello, world!';
+
+Widget testTranslation(TranslateService service) {
+  final provider = service.provider.._sample = true;
+  return provider.translate(
+    translationSample,
+    Prefs().translateFrom,
+    Prefs().translateTo,
+  );
+}
+
 Widget translateText(String text,
-    {TranslateService? service, String? contextText}) {
+    {TranslateService? service, String? contextText, String? bookKey}) {
   service ??= Prefs().translateService;
   final from = Prefs().translateFrom;
   final to = Prefs().translateTo;
 
-  return service.provider.translate(
+  return service.provider.forBook(bookKey).translate(
     text,
     from,
     to,

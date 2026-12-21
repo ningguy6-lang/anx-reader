@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:anx_reader/service/tts/models/tts_role.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
 import 'package:anx_reader/service/tts/tts_service.dart';
 import 'package:anx_reader/service/tts/tts_service_provider.dart';
@@ -19,6 +20,10 @@ class CloudTts extends TtsServiceProvider {
 
   @override
   final TtsService service;
+  @override
+  bool get supportsDialogue => service == TtsService.elevenlabs;
+  @override
+  bool get supportsVoicePrompt => service == TtsService.doubao;
   final DeviceStore _store;
   final http.Client Function() client;
   String? _key;
@@ -150,8 +155,11 @@ class CloudTts extends TtsServiceProvider {
     String text,
     String? voice,
     double rate,
-    double pitch,
-  ) async {
+    double pitch, {
+    bool preview = false,
+    TtsRoleRequest? role,
+    String? bookKey,
+  }) async {
     final revision = _revision;
     final key = _key ?? await _store.read();
     if (revision != _revision || key == null || key.isEmpty) {
@@ -175,6 +183,10 @@ class CloudTts extends TtsServiceProvider {
           'req_params': {
             'text': text,
             'speaker': speaker,
+            if (role != null && role.parts.first.prompt.isNotEmpty)
+              'additions': jsonEncode({
+                'context_texts': [role.parts.first.prompt],
+              }),
             'audio_params': {
               'format': 'mp3',
               'sample_rate': 24000,
@@ -203,18 +215,30 @@ class CloudTts extends TtsServiceProvider {
           },
         };
       case TtsService.elevenlabs:
-        url =
-            'https://api.elevenlabs.io/v1/text-to-speech/$speaker?output_format=mp3_44100_128';
         headers = {'xi-api-key': key, 'accept': 'audio/mpeg'};
-        body = {
-          'text': text,
-          'model_id': 'eleven_multilingual_v2',
-          'voice_settings': {'speed': speed.clamp(0.7, 1.2)},
-        };
+        if (role != null && role.parts.length > 1) {
+          url = 'https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128';
+          body = {
+            'model_id': 'eleven_v3',
+            'inputs': [
+              for (final part in role.parts)
+                {'text': part.text, 'voice_id': resolveVoice(part.voice)},
+            ],
+          };
+        } else {
+          url =
+              'https://api.elevenlabs.io/v1/text-to-speech/$speaker?output_format=mp3_44100_128';
+          body = {
+            'text': text,
+            'model_id': 'eleven_multilingual_v2',
+            'voice_settings': {'speed': speed.clamp(0.7, 1.2)},
+          };
+        }
       default:
         throw StateError('Unsupported service');
     }
 
+    checkNarrationAccess(preview, role, bookKey);
     final transport = client();
     try {
       final request = http.Request('POST', Uri.parse(url))

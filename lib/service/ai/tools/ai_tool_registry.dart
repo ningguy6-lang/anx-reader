@@ -1,5 +1,5 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/providers/current_reading.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/ai/tools/apply_book_tags_tool.dart';
 import 'package:anx_reader/service/ai/tools/book_content_search_tool.dart';
 import 'package:anx_reader/service/ai/tools/books_tags_list_tool.dart';
@@ -26,21 +26,24 @@ import 'package:langchain_core/tools.dart';
 
 /// Context object shared by AI tools so builders don't need long constructors.
 class AiToolContext {
-  AiToolContext({required this.ref, this.cancelled});
+  AiToolContext({required this.ref, required this.privacy, this.cancelled});
+  final AiPrivacy privacy;
   final bool Function()? cancelled;
 
   final WidgetRef ref;
 
-  late final NotesRepository notesRepository = NotesRepository();
-  late final BooksRepository booksRepository = BooksRepository();
+  late final NotesRepository notesRepository = NotesRepository(privacy);
+  late final BooksRepository booksRepository = BooksRepository(privacy);
   late final BookContentSearchRepository bookContentSearchRepository =
-      BookContentSearchRepository(booksRepository: booksRepository, ref: ref,cancelled:cancelled);
+      BookContentSearchRepository(
+        booksRepository: booksRepository,
+        ref: ref,
+        cancelled: cancelled,
+      );
   late final GroupsRepository groupsRepository = GroupsRepository();
   late final ReadingHistoryRepository readingHistoryRepository =
-      ReadingHistoryRepository();
+      ReadingHistoryRepository(privacy);
   late final TagRepository tagRepository = TagRepository();
-
-  bool get isReading => ref.read(currentReadingProvider).isReading;
 }
 
 class AiToolDefinition {
@@ -109,11 +112,8 @@ class AiToolRegistry {
     return filtered;
   }
 
-  static List<Tool> buildTools(
-    AiToolContext context,
-    List<String> enabledIds,
-  ) {
-    final enabled = enabledIds.toSet();
+  static List<Tool> buildTools(AiToolContext context, List<String> enabledIds) {
+    final enabled = enabledIds.where(context.privacy.allowsTool).toSet();
     return _definitions
         .where((def) => enabled.contains(def.id))
         .map((def) => def.build(context))

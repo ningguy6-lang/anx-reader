@@ -1,12 +1,9 @@
 import 'package:anx_reader/dao/reading_time.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart' show FutureProvider;
+import 'package:anx_reader/dao/reading_time_edits.dart';
 import 'package:anx_reader/enums/chart_mode.dart';
-
-import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/statistic_data_model.dart';
-
-import '../dao/reading_time_edits.dart';
-
+import 'package:anx_reader/service/reading/local_reading_stats.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'statistic_data.g.dart';
@@ -15,117 +12,93 @@ final readingTrashProvider = FutureProvider.autoDispose<List<TimeRow>>(
   (ref) async => ReadingTrash.list(await readingTimeDao.database),
 );
 
-@riverpod
-class StatisticData extends _$StatisticData {
-  int _generation = 0;
-  Future<void> _updateState({
-    ChartMode? mode,
-    bool? isSelectingDay,
-    DateTime? date,
-  }) async {
-    final currentState = state.value!;
-    final newMode = mode ?? currentState.mode;
-    final newIsSelectingDay = isSelectingDay ?? currentState.isSelectingDay;
-    final newDate = date ?? currentState.date;
+final readingOverviewProvider =
+    AsyncNotifierProvider.autoDispose<
+      ReadingOverviewController,
+      ReadingOverview
+    >(ReadingOverviewController.new);
 
-    final generation = ++_generation;
-    final next = await AsyncValue.guard(
-      () => _fetchData(newMode, newIsSelectingDay, newDate),
-    );
-    if (ref.mounted && generation == _generation) state = next;
-  }
-
-  Future<void> setMode(ChartMode mode) =>
-      _updateState(mode: mode, isSelectingDay: false);
-
-  Future<void> setIsSelectingDay(bool value, DateTime date) =>
-      _updateState(isSelectingDay: value, date: date);
-
-  Future<void> setDate(DateTime date) => _updateState(date: date);
-
-  Future<void> touchMonth(int index) async {
-    final date = state.value!.date;
-    final newDate = DateTime(date.year, index + 1, 1);
-    const mode = ChartMode.month;
-    const isSelectingDay = false;
-    await _updateState(
-      date: newDate,
-      mode: mode,
-      isSelectingDay: isSelectingDay,
-    );
-  }
-
-  Future<void> touchDay(int days, int index) async {
-    bool isWeek = days == 7;
-    final date = state.value!.date;
-    final newDate = isWeek
-        ? date.subtract(Duration(days: date.weekday - 1 - index))
-        : DateTime(date.year, date.month, index + 1);
-    const isSelectingDay = true;
-    await _updateState(date: newDate, isSelectingDay: isSelectingDay);
-  }
-
-  Future<StatisticDataModel> _fetchData(
-    ChartMode mode,
-    bool isSelectingDay,
-    DateTime date,
-  ) async {
-    return StatisticDataModel(
-      mode: mode,
-      isSelectingDay: isSelectingDay,
-      date: date,
-      readingTime: await _getReadingTime(mode, date),
-      xLabels: _getxLabels(mode, date),
-      bookReadingTime: await _getBookReadingTime(isSelectingDay, mode, date),
-    );
-  }
-
-  Future<List<int>> _getReadingTime(ChartMode mode, DateTime date) {
-    final readingTimeMap = {
-      ChartMode.week: () => readingTimeDao.selectReadingTimeOfWeek(date),
-      ChartMode.month: () => readingTimeDao.selectReadingTimeOfMonth(date),
-      ChartMode.year: () => readingTimeDao.selectReadingTimeOfYear(date),
-      ChartMode.heatmap: () => Future.value([0]),
-    };
-    return readingTimeMap[mode]!();
-  }
-
-  List<String> _getxLabels(ChartMode mode, DateTime date) {
-    final labelGenerators = {
-      ChartMode.week: () => List.generate(7, (i) => '${i + 1}'),
-      ChartMode.month: () {
-        final daysInMonth = DateTime(date.year, date.month + 1, 0).day;
-        return List.generate(
-          daysInMonth,
-          (i) => (i + 1) % 5 == 0 || i == 0 ? (i + 1).toString() : '',
-        );
-      },
-      ChartMode.year: () => List.generate(12, (i) => (i + 1).toString()),
-      ChartMode.heatmap: () => [''],
-    };
-    return labelGenerators[mode]!();
-  }
-
-  Future<List<Map<Book, int>>> _getBookReadingTime(
-    bool isSelectingDay,
-    ChartMode mode,
-    DateTime date,
-  ) {
-    return readingTimeDao.forPeriod(
-      TimePeriod.forView(date, mode, isSelectingDay),
-    );
-  }
-
-  Future<void> refreshPeriod() async {
-    if (state.hasValue) await _updateState();
-  }
+class ReadingOverviewController extends AsyncNotifier<ReadingOverview> {
+  Future<LocalReadingHistory> load() async =>
+      LocalReadingHistory.load(await readingTimeDao.database);
 
   @override
-  FutureOr<StatisticDataModel> build() async {
-    _generation++;
-    const initialMode = ChartMode.week;
-    final initialDate = DateTime.now();
+  Future<ReadingOverview> build() async {
+    ++_generation;
+    final history = await load();
+    return history.view(history.initialMode, history.today);
+  }
 
-    return _fetchData(initialMode, false, initialDate);
+  // Navigation is synchronous within a single snapshot. A late database
+  // refresh must use the latest selection, not the one at refresh start.
+  int _generation = 0;
+  Future<void> reload() async {
+    final generation = ++_generation;
+    final result = await AsyncValue.guard(() async {
+      final history = await load();
+      final chart = state.value?.chart;
+      return history.view(
+        chart?.mode ?? history.initialMode,
+        chart?.date ?? history.today,
+        single: chart?.isSelectingDay ?? false,
+      );
+    });
+    if (ref.mounted && generation == _generation) state = result;
+  }
+
+  void select({ChartMode? mode, DateTime? date, bool single = false}) {
+    final view = state.asData?.value;
+    if (view == null) return;
+    final history = view.history;
+    final day = readingDay(date ?? view.chart.date);
+    if (day.isAfter(history.today)) return;
+    state = AsyncData(
+      history.view(mode ?? view.chart.mode, day, single: single),
+    );
+  }
+
+  void shift(int by) {
+    final view = state.asData?.value;
+    if (view == null) return;
+    final start = view.frameStart;
+    final day = switch (view.chart.mode) {
+      ChartMode.week => start.add(Duration(days: 7 * by)),
+      ChartMode.month => DateTime.utc(start.year, start.month + by),
+      ChartMode.year => DateTime.utc(start.year + by),
+      ChartMode.heatmap => null,
+    };
+    if (day == null || day.isAfter(view.history.today)) return;
+    select(date: day);
+  }
+
+  void openBucket(int index) {
+    final view = state.asData?.value;
+    if (view == null) return;
+    if (view.chart.mode == ChartMode.year) {
+      select(
+        mode: ChartMode.month,
+        date: DateTime.utc(view.chart.date.year, index + 1),
+      );
+    } else {
+      final day = view.frameStart.add(Duration(days: index));
+      select(
+        date: day,
+        single: !view.chart.isSelectingDay || view.chart.date != day,
+      );
+    }
+  }
+}
+
+/// Compatibility for the existing custom cards and AI period picker. No
+/// additional local metrics, note details or goal settings are attached.
+@riverpod
+class StatisticData extends _$StatisticData {
+  @override
+  FutureOr<StatisticDataModel> build() {
+    final overview = ref.watch(readingOverviewProvider);
+    if (overview.hasValue) return overview.requireValue.chart;
+    return ref
+        .watch(readingOverviewProvider.future)
+        .then((value) => value.chart);
   }
 }

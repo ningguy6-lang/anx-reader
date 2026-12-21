@@ -5,11 +5,12 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/models/chapter_split_presets.dart';
 import 'package:anx_reader/service/convert_to_epub/create_epub.dart';
 import 'package:anx_reader/service/convert_to_epub/section.dart';
+import 'package:anx_reader/service/local_library/files.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:charset/charset.dart';
 import 'package:path/path.dart' as path;
 
-String readFileWithEncoding(File file) {
+String readFileWithEncoding(List<int> bytes) {
   bool checkGarbled(String content) {
     final garbledPattern = RegExp(
       r'Õ|Ê|�|Ç|³|¾|Ð|Ó|Î|Á|É|�|Ã|Ä|Å|Æ|Ë|Ì|Í|Ï|Ò|Ó|Ô|Õ|Ö|Ù|Ú|Û|Ü|Ý|à|á|â|ã|ä|å|æ|è|é|ê|ë|ì|í|î|ï|ð|ñ|ò|ó|ô|õ|ö|ù|ú|û|ü|ý|ÿ|\x00-\x1F\x7F|｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ|€|�',
@@ -36,7 +37,7 @@ String readFileWithEncoding(File file) {
   for (final entry in decoder.entries) {
     try {
       AnxLog.info('Convert: Reading file with encoding: ${entry.key}');
-      final content = entry.value(file.readAsBytesSync());
+      final content = entry.value(bytes);
       if (!checkGarbled(content)) {
         return content;
       }
@@ -141,7 +142,7 @@ Future<File> convertFromTxt(File file, {Directory? workspace}) async {
       RegExp(r'(?<=作者：).*').firstMatch(filename)?.group(0) ?? 'Unknown';
 
   // read file
-  String content = readFileWithEncoding(file);
+  String content = readFileWithEncoding(await file.contentBytes());
   content = _normalizeLineBreaks(content);
 
   // content = content.replaceAll(RegExp(r'(\n*|^)(\s|　)+'), '\n');

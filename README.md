@@ -6,7 +6,7 @@ Anx Reader Vault is a fork of [Anx Reader](https://github.com/Anxcye/anx-reader)
 
 The `develop` branch currently contains **1.15.0+6358**. [Windows x64 installer](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64-Setup.exe) · [Windows portable ZIP](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64.zip) · [All downloads and checksums](https://github.com/ningguy6-lang/anx-reader/releases). The iOS package requires your own signing. [Change history](assets/CHANGELOG.md) · [MIT license](LICENSE)
 
-> **Upgrading a Mac test build?** This version opens the bookshelf immediately and starts with a new Keychain item. Keep your service credentials and original vault password. If you need an older automatic backup, restore and export it from the previous build before upgrading. [Mac upgrade notes](docs/troubleshooting.md#upgrading-on-macos)
+> **Upgrading a Mac test build?** Keep your original library password. Recovery points using the current Keychain item can be linked to it. For earlier test builds with a separate Keychain item, restore and export the backups you need before upgrading. [Mac upgrade notes](docs/troubleshooting.md#upgrading-on-macos)
 
 ## Get started
 
@@ -18,22 +18,25 @@ The `develop` branch currently contains **1.15.0+6358**. [Windows x64 installer]
 
 | Task | How it works |
 | --- | --- |
+| [Library password](docs/vault-storage.md#一个密码管理书库) | Use one password for local library encryption, cloud sync and encrypted backups. Local encryption and remembering the password are separate options in Sync. Both are off by default. |
 | [Encrypted sync](docs/vault-storage.md) | Use WebDAV, Amazon S3, an S3-compatible service, Cloudflare R2, Backblaze B2 or Azure Blob. Remove the local file to free space while keeping its cloud copy. |
 | [Local backups](docs/vault-storage.md#本地导出和导入) | Export downloaded books as a ZIP or an encrypted backup. Merge an import or confirm before replacing the local library. |
 | [Import from Anx Reader](docs/vault-storage.md#导入原版-anx-reader-云端数据) | Preview an original WebDAV library and merge selected books, annotations and reading progress. The source stays unchanged. |
 | [Automatic backups](docs/vault-storage.md#备份时间) | Schedule cloud sync and encrypted local backups independently. Save changes immediately, after a delay, at intervals or when opening and closing a book. |
 | [Cloud history](docs/vault-storage.md#云端版本历史) | Retain versions by age or count. Preview missing books and notes and choose which books to restore. |
 | Reading and organization | Import fonts for the interface, all books or a single book. Use horizontal scrolling for vertical text. Edit tags, select a cover image or generate one with AI. |
+| [AI privacy](docs/ai-and-voice.md#ai-隐私) | Choose data types, uses and per-book allowlists or blocklists in **Settings → AI privacy**. Permissions start off and stay on this device. Before adding a feature, read the [privacy integration guide](docs/ai-privacy.md). |
 | [Translation and Q&A](docs/ai-and-voice.md) | Translate a selection or add it to a question. Translate as you read with optional lookahead, chapter context and examples from the book. |
 | [Citations and reports](docs/reading-evidence.md) | Jump back to a quote in the same file version. Review coverage for a section, PDF page or entire book. Export Markdown and JSON. |
-| [Read aloud](docs/ai-and-voice.md) | Automatically continue into the next section or stop at the end of the current one. Choose system TTS, Aliyun, Azure, OpenAI, Doubao 2.0, MiniMax or ElevenLabs. |
+| [Read aloud](docs/ai-and-voice.md) | Listen with the screen off, use character voices, set a sleep timer for 1–120 minutes, and choose whether to continue into the next section. Choose system TTS, Aliyun, Azure, OpenAI, Doubao 2.0, MiniMax or ElevenLabs. |
 | Dictation | Choose Doubao or DeepSeek. Doubao supports recorded speech, live transcription and existing audio files. |
 | [AI model settings](docs/ai-and-voice.md) | Set reasoning effort and tool approvals per model. Turn on web search separately. Choose a default image model and adjust size, quality and format before generating a cover. |
 | Reading time | Review the book and date range before deleting time entries. Recover them from Recently Deleted for seven days. |
-| Reading statistics | Customize the analysis prompt, decide whether to include titles and progress, and review the data before sending. |
+| [Reading statistics](docs/reading-statistics.md) | Track daily goals, time and annotation trends. Compare periods and break down time by book, author, group or weekday. Saved layouts are available in **My cards**. |
+| AI reading analysis | Customize the analysis prompt, decide whether to include titles and progress, and review the data before sending. |
 | PDF conversion | Configure Marker or Datalab, then use the PDF’s **More** menu. The service receives the full PDF. The reflowable EPUB appears as a separate book. |
 
-Vault encryption covers sync. AI, online narration, transcription and conversion services receive the content needed for those requests and may charge for it. Detailed feature guides are in Chinese.
+Sync data is always encrypted. Local encryption also covers the app’s book files, covers and library database. AI, online narration, transcription and conversion services receive the content needed for those requests and may charge for it. Detailed feature guides are in Chinese.
 
 ## Build and install
 

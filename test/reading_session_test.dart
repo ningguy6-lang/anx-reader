@@ -1,7 +1,10 @@
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:anx_reader/service/ai/ai_history.dart';
@@ -13,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:langchain_core/chat_models.dart';
+import 'ai_permissions.dart';
 
 const provider = AiProvider(
   id: 'demo',
@@ -72,7 +76,7 @@ void main() {
         provider,
         grants: {
           if (whole) ReadingGrant.book else ReadingGrant.chapter,
-          if (notes) ReadingGrant.notes,
+          if (notes) ReadingGrant.localReportNotes,
         },
         active: () => true,
         rpm: 0,
@@ -83,6 +87,10 @@ void main() {
   ]);
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues({
+      'aiPrivacy': privacyFixture({AiExtra.chapters}),
+    });
+    await Prefs().initPrefs();
     root = await Directory.systemTemp.createTemp('editions-');
     a = File('${root.path}/a.epub');
     b = File('${root.path}/b.epub');

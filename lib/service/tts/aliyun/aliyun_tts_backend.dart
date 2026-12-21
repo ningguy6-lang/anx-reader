@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/tts/aliyun/aliyun_voices.dart';
+import 'package:anx_reader/service/tts/models/tts_role.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
 import 'package:anx_reader/service/tts/tts_service.dart';
 import 'package:anx_reader/service/tts/tts_service_provider.dart';
@@ -126,12 +127,20 @@ class AliyunTtsProvider extends TtsServiceProvider {
 
   @override
   Future<Uint8List> speak(
-      String text, String? voice, double rate, double pitch) async {
+    String text,
+    String? voice,
+    double rate,
+    double pitch, {
+    bool preview = false,
+    TtsRoleRequest? role,
+    String? bookKey,
+  }) async {
     final config = getConfig();
     final String? appkey = config['appkey']?.toString().trim();
     final String? accessKeyId = config['accessKeyId']?.toString().trim();
-    final String? accessKeySecret =
-        config['accessKeySecret']?.toString().trim();
+    final String? accessKeySecret = config['accessKeySecret']
+        ?.toString()
+        .trim();
     final String url = config['url']?.toString().trim() ?? _defaultUrl;
 
     if (appkey == null || appkey.isEmpty) {
@@ -146,11 +155,10 @@ class AliyunTtsProvider extends TtsServiceProvider {
 
     final token = await _ensureToken(accessKeyId, accessKeySecret);
     final resolvedVoice = resolveVoice(voice);
+    checkNarrationAccess(preview, role, bookKey);
     final response = await http.post(
       Uri.parse(url),
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
         'appkey': appkey,
         'token': token,
@@ -180,7 +188,9 @@ class AliyunTtsProvider extends TtsServiceProvider {
   }
 
   Future<String> _ensureToken(
-      String accessKeyId, String accessKeySecret) async {
+    String accessKeyId,
+    String accessKeySecret,
+  ) async {
     final nowSec = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
     final expireTime = _tokenExpireTimeSec ?? 0;
     if (_cachedToken != null &&
@@ -226,14 +236,16 @@ class AliyunTtsProvider extends TtsServiceProvider {
     final signedQuery = 'Signature=$signature&$queryString';
     final url = Uri.parse('https://$_tokenHost/?$signedQuery');
 
-    final response = await http.get(url, headers: {
-      'Accept': 'application/json',
-    });
+    final response = await http.get(
+      url,
+      headers: {'Accept': 'application/json'},
+    );
 
     final responseBody = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (response.statusCode != 200) {
       throw Exception(
-          'Aliyun token request failed: ${response.statusCode} $responseBody');
+        'Aliyun token request failed: ${response.statusCode} $responseBody',
+      );
     }
 
     final data = jsonDecode(responseBody) as Map<String, dynamic>;
@@ -241,8 +253,9 @@ class AliyunTtsProvider extends TtsServiceProvider {
     if (tokenObj is Map<String, dynamic>) {
       final token = tokenObj['Id']?.toString();
       final expire = tokenObj['ExpireTime'];
-      final expireTime =
-          expire is int ? expire : int.tryParse(expire?.toString() ?? '');
+      final expireTime = expire is int
+          ? expire
+          : int.tryParse(expire?.toString() ?? '');
       if (token != null && token.isNotEmpty && expireTime != null) {
         _cachedToken = token;
         _tokenExpireTimeSec = expireTime;

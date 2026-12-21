@@ -1,5 +1,6 @@
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,6 +22,7 @@ class ReaderHandle {
   }
 
   EpubPlayerState? get player => _active ? playerKey.currentState : null;
+  String? get privacyKey => player?.widget.book.privacyKey;
   ReadingPageState? get page => _active ? pageKey.currentState : null;
 }
 

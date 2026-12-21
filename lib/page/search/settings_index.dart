@@ -3,6 +3,8 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/font_model.dart';
 import 'package:anx_reader/page/iap_page.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/page/settings_page/developer/developer_options_page.dart';
 import 'package:anx_reader/page/settings_page/reading_layout.dart';
 import 'package:anx_reader/page/settings_page/search_engines.dart';
@@ -313,7 +315,8 @@ List<SettingLink> settingsIndex(BuildContext context) {
           anchor: '云存储服务',
           hint: 'WebDAV、S3、Azure',
         );
-        add('加密密码', '书库密码 保险库密码 秘钥 密钥 修改同步密码 解锁');
+        add('书库主密码', '加密密码 书库密码 保险库密码 秘钥 密钥 统一密码 解锁 主密钥');
+        add('本地书库加密', '本机加密 原书 封面 数据库 解密 离线保护 文件加密 SQLCipher');
         add('在此设备上记住密码', '保存密钥 记住密码 自动解锁 钥匙串 keychain');
         add('自动同步', '自动备份 多设备同步 后台同步 auto');
         add('立即同步', '手动同步 刷新书架 同步书架');
@@ -325,6 +328,7 @@ List<SettingLink> settingsIndex(BuildContext context) {
         add('转换 API Key', '转换密钥 Datalab token Marker');
         add('上传前再次提醒', '上传提醒 转换提醒 PDF上传 授权 重新提示');
       case SettingsArea.narrate:
+        add(l.ttsRoles, '听书 多角色 对话 配音 旁白 分角色朗读 多人朗读 TTS character voices');
         add(l.ttsAutoNextChapter, '听书 连播 自动续播 朗读 下一节 小节 自动下一章 autoplay');
         add(l.allowMixing, '混音 一起播放 音频共存 背景音乐');
         add(
@@ -346,6 +350,31 @@ List<SettingLink> settingsIndex(BuildContext context) {
           l.translationServiceConfiguration,
           '翻译密钥 接口 词典 ${TranslateService.activeValues.map((s) => s.getLabel(context)).join(" ")}',
         );
+      case SettingsArea.privacy:
+        for (final use in AiExtra.values.where(
+          (e) => AiData.library.contains(e.data),
+        )) {
+          add(
+            l.extraLabel(use),
+            'AI隐私 扩展权限 扩展用途 ${l.dataLabel(use.data)} privacy',
+          );
+        }
+        add(
+          l.dataLabel(AiData.promptTemplate),
+          '生成提示词 AI生成提示词 提示词权限 generate prompt',
+        );
+        add(
+          l.dataLabel(AiData.bookText),
+          'AI隐私 权限 原书 正文 选文 翻译 摘要 隐私设置 图书名单 黑名单 白名单 细分权限 privacy text allowlist blocklist',
+        );
+        add(
+          l.dataLabel(AiData.notes),
+          'AI隐私 隐私分级 权限 笔记 划线 批注 黑名单 白名单 细分权限 privacy notes allowlist blocklist',
+        );
+        add(
+          l.dataLabel(AiData.readingInfo),
+          'AI隐私 权限 阅读记录 阅读历史 阅读时长 进度 书架信息 黑名单 白名单 细分权限 privacy history allowlist blocklist',
+        );
       case SettingsArea.ai:
         const providers = AiProviderListPage();
         add(l.aiDefaultImageModel, '封面绘图 生图模型 图片生成 文生图 AI封面 image model');
@@ -363,10 +392,6 @@ List<SettingLink> settingsIndex(BuildContext context) {
             'API密钥 apikey APIkey轮换 添加密钥 多密钥 令牌 token',
           ),
           (l.settingsAiProviderTestConnection, '测试连通性 测试模型 测试连接'),
-          (
-            l.settingsAiProviderProtocol,
-            '自定义OpenAI 自定义Claude 自定义接口 兼容协议 自定义供应商 Anthropic',
-          ),
         ]) {
           add(
             '${l.settingsAi} · $name',
@@ -375,6 +400,11 @@ List<SettingLink> settingsIndex(BuildContext context) {
             hint: '选择供应商后配置',
           );
         }
+        add(
+          '${l.settingsAi} · ${l.settingsAiProviderProtocol}',
+          '接口类型 协议类型 Completions Responses Messages 自定义OpenAI 自定义Claude 自定义接口 兼容协议 自定义供应商 Anthropic',
+          anchor: l.settingsAiProviderProtocol,
+        );
         add(
           l.aiWebSearch,
           '联网搜索 网页搜索 联网问答 网络检索 web search',
@@ -411,7 +441,10 @@ List<SettingLink> settingsIndex(BuildContext context) {
           );
         }
         add(l.settingsAiUserPrompts, '自定义提示词 快捷提示词 我的指令 用户提示词 快捷提问 prompts');
-        add(l.settingsAiTools, '工具调用 智能体 工具权限 工具授权 默认批准 撤销授权 agent tools approvals');
+        add(
+          l.settingsAiTools,
+          '工具调用 智能体 工具权限 工具授权 默认批准 撤销授权 agent tools approvals',
+        );
         for (final tool in AiToolRegistry.definitions) {
           add(tool.displayName(l), 'AI工具 ${tool.id}');
         }

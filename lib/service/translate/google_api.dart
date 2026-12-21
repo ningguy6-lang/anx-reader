@@ -2,6 +2,7 @@ import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/config/config_item.dart';
 import 'package:anx_reader/service/translate/index.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -63,6 +64,7 @@ class GoogleApiTranslateProvider extends TranslateServiceProvider {
 
       final uri = Uri.parse(_urlGoogleApi).replace(queryParameters: params);
 
+      checkBookAccess();
       final response = await Dio().post(uri.toString());
 
       if (response.statusCode == 200) {
@@ -77,6 +79,8 @@ class GoogleApiTranslateProvider extends TranslateServiceProvider {
       } else {
         yield* Stream.error(Exception('Google API Error: ${response.data}'));
       }
+    } on AiPrivacyDenied {
+      rethrow;
     } catch (e) {
       AnxLog.severe("Translate Google API Error");
       yield* Stream.error(Exception(e));

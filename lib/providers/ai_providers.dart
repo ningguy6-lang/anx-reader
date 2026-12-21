@@ -165,10 +165,11 @@ class AiProviders extends _$AiProviders {
       createdAt: provider.createdAt ?? now,
     );
     await CustomAiKeys.device.save(updated);
+    // Editing a gateway (including a format switch in chat) keeps its place.
     state = [
-      updated,
+      if (!state.any((p) => p.id == updated.id)) updated,
       for (final p in state)
-        if (p.id != updated.id) p,
+        p.id == updated.id ? updated : p,
     ];
     Prefs().saveAiProviders(state);
   }

@@ -39,6 +39,8 @@ import 'package:anx_reader/models/user_prompt.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
 import 'package:anx_reader/models/window_info.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
+import 'package:anx_reader/service/tts/models/tts_role.dart';
 import 'package:anx_reader/service/translate/index.dart';
 import 'package:anx_reader/service/voice/shortcut.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
@@ -60,9 +62,16 @@ const String _prefsBackupEntryValueKey = 'value';
 
 const _analysisReminderKey = 'readingAnalysisApprovedScope';
 const _toolApprovalsKey = 'chatToolApprovals';
-const Set<String> _prefsImportSkipKeys = {
+const _aiPrivacyKey = 'aiPrivacy';
+const _ttsRoleModesKey = 'ttsRoleModes';
+const _localConsentKeys = {
+  _ttsRoleModesKey,
+  _aiPrivacyKey,
   _toolApprovalsKey,
   _analysisReminderKey,
+};
+const Set<String> _prefsImportSkipKeys = {
+  ..._localConsentKeys,
   'iapPurchaseStatus',
   'iapLastCheckTime',
 };
@@ -110,6 +119,7 @@ class Prefs extends _PreferencesBase
   });
   Future<void> _initialize() async {
     prefs = await SharedPreferences.getInstance();
+    _aiPrivacy = AiPrivacy.fromPreference(prefs.get(_aiPrivacyKey));
     saveBeginDate();
     notifyListeners();
   }
@@ -157,6 +167,26 @@ class Prefs extends _PreferencesBase
   set developerOptionsEnabled(bool value) {
     prefs.setBool("developerOptionsEnabled", value);
     notifyListeners();
+  }
+
+  // A personal reference for local charts. Changing it never edits history.
+  int get readingGoalMinutes {
+    final raw = prefs.get('readingGoalMinutes');
+    return raw is int && raw >= 0 && raw <= 1440 ? raw : 0;
+  }
+
+  Future<bool> saveReadingGoal(int minutes) async {
+    if (minutes < 0 || minutes > 1440) return false;
+    try {
+      if (await prefs.setInt('readingGoalMinutes', minutes)) {
+        notifyListeners();
+        return true;
+      }
+    } catch (_) {}
+    try {
+      await prefs.reload();
+    } catch (_) {}
+    return false;
   }
 
   List<StatisticsDashboardTileType> get statisticsDashboardTiles {

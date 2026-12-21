@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:anx_reader/models/book.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/book_player/book_search.dart';
 import 'package:anx_reader/page/home_page.dart';
 import 'package:anx_reader/page/reader_handle.dart';
@@ -19,10 +20,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 class BookContentSearchRepository {
   BookContentSearchRepository({
     required this.ref,
-    BooksRepository? booksRepository,
+    required BooksRepository booksRepository,
     this.cancelled,
     Duration? searchTimeout,
-  }) : _booksRepository = booksRepository ?? const BooksRepository(),
+  }) : _booksRepository = booksRepository,
        _searchTimeout = searchTimeout ?? const Duration(minutes: 2);
 
   final WidgetRef ref;
@@ -38,6 +39,11 @@ class BookContentSearchRepository {
     if (keyword.isEmpty) throw ArgumentError('keyword must not be empty');
     final watch = Stopwatch()..start();
     final book = await _resolveBook(input.bookId);
+    _booksRepository.privacy.require(
+      AiData.bookText,
+      bookKey: book.privacyKey,
+      extra: AiExtra.chapters,
+    );
     final maxResults = input.resolvedMaxResults(),
         maxSnippets = input.resolvedMaxSnippets();
     final maxCharacters = input.resolvedMaxCharacters();
@@ -63,7 +69,7 @@ class BookContentSearchRepository {
           valid?.call() == true &&
           identical(player, handle?.player) &&
           ref.read(currentReadingProvider).book?.id == book.id &&
-          player.widget.book.id == book.id;
+          player.widget.book.privacyKey == book.privacyKey;
       if (player == null || !current()) {
         throw StateError('请先在 Windows 阅读器中打开所选书籍。');
       }
@@ -100,7 +106,7 @@ class BookContentSearchRepository {
     Future<BookSearchResult> Function(EpubWebViewController, bool Function())
     run,
   ) async {
-    final path = Uri.encodeComponent(book.fileFullPath);
+    final path = Server().readers.add(File(book.fileFullPath));
     final url = generateUrl(
       'http://127.0.0.1:${Server().port}/book/$path',
       '',
@@ -143,6 +149,7 @@ class BookContentSearchRepository {
       }
       throw StateError('Search cancelled');
     } finally {
+      Server().readers.remove(path);
       await view.dispose();
     }
   }

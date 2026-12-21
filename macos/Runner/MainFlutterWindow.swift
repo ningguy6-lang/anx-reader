@@ -122,6 +122,18 @@ private final class VoiceMenuShortcut: NSObject, FlutterStreamHandler {
 class MainFlutterWindow: NSWindow, FlutterStreamHandler {
   private var closeBook: FlutterEventSink?
   private lazy var voiceShortcut = VoiceMenuShortcut(window: self)
+  private var narrationActivity: NSObjectProtocol?
+
+  // Keep the speech loop running between utterances without keeping the display on.
+  private func setNarrating(_ playing: Bool) {
+    if playing && narrationActivity == nil {
+      narrationActivity = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiated, .idleSystemSleepDisabled], reason: "Reading aloud")
+    } else if !playing, let activity = narrationActivity {
+      ProcessInfo.processInfo.endActivity(activity)
+      narrationActivity = nil
+    }
+  }
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     closeBook = events
@@ -152,6 +164,14 @@ class MainFlutterWindow: NSWindow, FlutterStreamHandler {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    FlutterMethodChannel(name: "anx/tts", binaryMessenger: flutterViewController.engine.binaryMessenger)
+      .setMethodCallHandler { [weak self] call, result in
+        guard call.method == "playing", let playing = call.arguments as? Bool else {
+          return result(FlutterMethodNotImplemented)
+        }
+        self?.setNarrating(playing)
+        result(nil)
+      }
     let syncLog = OSLog(subsystem: "com.anxcye.anxReader.vaultNative", category: "Sync")
     FlutterMethodChannel(name: "anx/sync-diagnostics", binaryMessenger: flutterViewController.engine.binaryMessenger)
       .setMethodCallHandler { call, result in

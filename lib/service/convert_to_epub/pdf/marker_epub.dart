@@ -186,7 +186,12 @@ class MarkerEpub {
     _hasContent = false;
   }
 
-  void write(Map<String, dynamic> result, File output, DateTime modified) {
+  void write(
+    Map<String, dynamic> result,
+    File output,
+    DateTime modified, {
+    AbstractFileHandle? stream,
+  }) {
     final markup = result['output'] ?? result['html'];
     if (result['success'] == false ||
         markup is! String ||
@@ -196,7 +201,9 @@ class MarkerEpub {
     }
     _images = result['images'] as Map? ?? const {};
     final body = html.parse(markup).body;
-    final target = OutputFileStream(output.path);
+    final target = stream == null
+        ? OutputFileStream(output.path)
+        : OutputFileStream.withFileHandle(stream);
     try {
       // Use a stable timestamp and identifier so repeats can be deduplicated.
       _zip.startEncode(target, modified: modified);

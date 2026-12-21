@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/utils/log/common.dart';
+import 'package:anx_reader/service/local_library/files.dart';
 import 'package:archive/archive.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
@@ -28,7 +29,7 @@ Future<EpubMetadata> readEpubMetadata(File file) async {
   }
 
   try {
-    final archive = ZipDecoder().decodeBytes(await file.readAsBytes());
+    final archive = ZipDecoder().decodeBytes(await file.contentBytes());
     final container = archive.findFile('META-INF/container.xml');
     if (container == null) {
       throw const FormatException('Missing EPUB container.xml');

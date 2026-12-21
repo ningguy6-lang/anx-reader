@@ -87,9 +87,10 @@ class AssistantChat {
     );
   }
 
-  Future<String> ask(String question, String? excerpt) async {
+  Future<String> ask(String question, String? excerpt, {String? bookKey}) async {
     final job = ReadingJob(
       provider,
+      bookKey: bookKey,
       grants: {ReadingGrant.voice, if (excerpt != null) ReadingGrant.selection},
       active: () => !_closed,
     );
@@ -126,8 +127,9 @@ class AssistantChat {
   Future<WebAnswer> askWeb(
     String question,
     String? excerpt,
-    SearchMode mode,
-  ) async {
+    SearchMode mode, {
+    String? bookKey,
+  }) async {
     if (_closed) throw StateError('Closed');
     final user = ChatMessage.humanText(
       jsonEncode({
@@ -145,6 +147,7 @@ class AssistantChat {
       ],
       request: ReadingJob(
         provider,
+        bookKey: bookKey,
         grants: {
           ReadingGrant.web,
           ReadingGrant.voice,

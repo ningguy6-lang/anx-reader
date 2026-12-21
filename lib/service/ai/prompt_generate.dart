@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/ai_prompts.dart';
+import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:langchain_core/chat_models.dart';
 import 'package:langchain_core/prompts.dart';
 
@@ -10,11 +11,24 @@ class PromptTemplatePayload {
     required this.template,
     required this.variables,
     required this.identifier,
+    this.includesContext = false,
   });
 
   final ChatPromptTemplate template;
   final Map<String, dynamic> variables;
   final AiPrompts identifier;
+  final bool includesContext;
+
+  ReadingGrant get grant => switch (identifier) {
+    AiPrompts.test => ReadingGrant.input,
+    AiPrompts.translate =>
+      includesContext ? ReadingGrant.context : ReadingGrant.selection,
+    AiPrompts.fullTextTranslate => ReadingGrant.visible,
+    AiPrompts.summaryThePreviousContent => ReadingGrant.context,
+    AiPrompts.summaryTheChapter => ReadingGrant.chapter,
+    AiPrompts.summaryTheBook || AiPrompts.mindmap => ReadingGrant.book,
+    AiPrompts.readingAnalysis => ReadingGrant.statistics,
+  };
 
   List<ChatMessage> buildMessages() {
     try {
@@ -160,6 +174,7 @@ PromptTemplatePayload _translationPrompt(
     template: template,
     variables: {'request': request},
     identifier: identifier,
+    includesContext: values['contextText']!.isNotEmpty,
   );
 }
 

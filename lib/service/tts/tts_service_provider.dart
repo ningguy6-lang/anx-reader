@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/config/service_provider.dart';
+import 'package:anx_reader/service/tts/models/tts_role.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
 import 'package:flutter/widgets.dart';
 
@@ -24,6 +26,8 @@ abstract class _TtsService {}
 ///   - [getConfigItems]: Configuration items.
 ///   - [getConfig] / [saveConfig]: Configuration management.
 abstract class TtsServiceProvider extends ServiceProvider<dynamic> {
+  bool get supportsDialogue => false;
+  bool get supportsVoicePrompt => false;
   String get serviceId => service.toString().split('.').last;
 
   /// The display label for this service.
@@ -34,8 +38,35 @@ abstract class TtsServiceProvider extends ServiceProvider<dynamic> {
   /// Only required for online TTS services.
   /// System TTS doesn't use this method.
   Future<Uint8List> speak(
-      String text, String? voice, double rate, double pitch) async {
+    String text,
+    String? voice,
+    double rate,
+    double pitch, {
+    bool preview = false,
+    TtsRoleRequest? role,
+    String? bookKey,
+  }) async {
     throw UnimplementedError('speak() not implemented for $service');
+  }
+
+  /// Settings previews contain the user's test input. Narration, including
+  /// look-ahead, always requires book text access at the point of dispatch.
+  void checkNarrationAccess(
+    bool preview, [
+    TtsRoleRequest? role,
+    String? bookKey,
+  ]) {
+    if (role != null && !role.active()) throw StateError('Narration cancelled');
+    // A role preview uses a fixed sample, but the direction may come from
+    // the book. Check its grant again after any delayed credential lookup.
+    if (!preview ||
+        (role != null && role.parts.any((p) => p.prompt.isNotEmpty))) {
+      Prefs().aiPrivacy.require(
+        AiData.bookText,
+        bookKey: bookKey,
+        extra: AiExtra.narration,
+      );
+    }
   }
 
   /// Get available voices for this TTS service.
@@ -48,7 +79,8 @@ abstract class TtsServiceProvider extends ServiceProvider<dynamic> {
   /// Only needed for online TTS services.
   TtsVoice convertVoiceModel(dynamic voiceData) {
     throw UnimplementedError(
-        'convertVoiceModel() not implemented for $service');
+      'convertVoiceModel() not implemented for $service',
+    );
   }
 
   /// Get the currently selected voice for this service.

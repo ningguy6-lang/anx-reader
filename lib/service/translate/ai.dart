@@ -3,6 +3,8 @@ import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/service/ai/prompt_generate.dart';
 import 'package:anx_reader/service/ai/index.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
+import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:anx_reader/service/config/config_item.dart';
 import 'package:anx_reader/service/translate/index.dart';
 import 'package:anx_reader/widgets/ai/ai_stream.dart';
@@ -41,10 +43,12 @@ class AiTranslateProvider extends TranslateServiceProvider {
             contextText: contextText,
           );
 
-    return AiStream(
-      prompt: prompt,
-      regenerate: true,
-    );
+    if (isSample) {
+      return convertStreamToWidget(
+        aiGenerateStream(prompt.buildMessages(), grant: ReadingGrant.input),
+      );
+    }
+    return AiStream(prompt: prompt, bookKey: bookKey, regenerate: true);
   }
 
   @override
@@ -71,10 +75,15 @@ class AiTranslateProvider extends TranslateServiceProvider {
 
       final messages = payload.buildMessages();
 
-      await for (final result
-          in aiGenerateStream(messages, regenerate: false)) {
+      await for (final result in aiGenerateStream(
+        messages,
+        grant: payload.grant,
+        bookKey: bookKey,
+      )) {
         yield result;
       }
+    } on AiPrivacyDenied {
+      rethrow;
     } catch (e) {
       yield L10n.of(navigatorKey.currentContext!).translateError + e.toString();
     }
@@ -87,8 +96,8 @@ class AiTranslateProvider extends TranslateServiceProvider {
         key: 'tip',
         label: 'Tip',
         type: ConfigItemType.tip,
-        defaultValue:
-            L10n.of(navigatorKey.currentContext!).settingsTranslateAiTip,
+        defaultValue: L10n.of(navigatorKey.currentContext!)
+            .settingsTranslateAiTip,
       ),
     ];
   }

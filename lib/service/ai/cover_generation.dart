@@ -14,6 +14,7 @@ import 'package:langchain_core/chat_models.dart';
 import 'ai_services.dart';
 import 'cover_options.dart';
 import 'model_gateway.dart';
+import 'privacy.dart';
 
 /// Resolve only the wire format and destination. The user selects the model
 /// and the provider decides whether that model supports image generation.
@@ -28,7 +29,7 @@ class CoverDestination {
       uri?.host == 'ark.cn-beijing.volces.com' ? '1664x2496' : '1024x1536';
 
   static Uri _endpoint(AiProvider account) {
-    if (account.protocol != AiProtocol.openai) {
+    if (!account.protocol.usesBearer) {
       throw const CoverError('当前生图接口使用 OpenAI 兼容协议，无法通过所选协议发送。');
     }
     final url = Uri.tryParse(account.url.trim());
@@ -105,6 +106,8 @@ class CoverGeneration {
 
   Future<PreparedCover> generate({
     required String prompt,
+    bool includesBookInfo = true,
+    String? bookKey,
     required String model,
     required bool Function() active,
     CoverOptions options = const CoverOptions(),
@@ -121,7 +124,11 @@ class CoverGeneration {
     final recipient = destination.recipient(model.trim());
     final job = _job = ReadingJob(
       recipient,
-      grants: const [ReadingGrant.input],
+      bookKey: bookKey,
+      grants: {
+        ReadingGrant.input,
+        if (includesBookInfo) ReadingGrant.bookInfo,
+      },
       active: active,
     );
     final transport = _connect();
@@ -165,6 +172,8 @@ class CoverGeneration {
       final cover = await PreparedCover.fromBytes(bytes);
       job.require(ReadingGrant.input);
       return cover;
+    } on AiPrivacyDenied {
+      rethrow;
     } on CoverError {
       rethrow;
     } on TimeoutException {

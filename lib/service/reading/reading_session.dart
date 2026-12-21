@@ -1,3 +1,4 @@
+import 'package:anx_reader/service/local_library/files.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -126,7 +127,7 @@ class ReadingSession implements SourceReader {
   Future<String> version() async {
     _check();
     final hash = await (_hash ??= sha256
-        .bind(file.openRead())
+        .bind(file.openContent())
         .first
         .then((v) => v.toString()));
     _check();

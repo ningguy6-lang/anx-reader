@@ -1,4 +1,5 @@
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
+import 'package:anx_reader/widgets/reading_page/tts_role_control.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/tts_providers.dart';
@@ -351,6 +352,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
         SettingsSection(
           title: Text(L10n.of(context).settingsNarrateTtsService),
           tiles: [
+            const CustomSettingsTile(child: TtsRoleControl()),
             SettingsTile.switchTile(
               title: Text(L10n.of(context).ttsAutoNextChapter),
               initialValue: Prefs().ttsAutoNextChapter,

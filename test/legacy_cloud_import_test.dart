@@ -17,7 +17,7 @@ void main() {
   databaseFactory = databaseFactoryFfi;
 
   test(
-    'reject paths outside original books or covers and insecure endpoints',
+    'reject paths outside original books or covers and HTTP for saved accounts',
     () {
       for (final name in [
         'file/../pwd.epub',
@@ -45,6 +45,107 @@ void main() {
         () => LegacyWebDav('https://example.invalid?token=x', 'u', 'p'),
         throwsA(isA<VaultFailure>()),
       );
+    },
+  );
+
+  test('temporary HTTP needs fresh consent for LAN and public hosts', () async {
+    final prompts = <String>[];
+    Future<LegacyWebDav?> open(String url, {bool? answer = true}) =>
+        LegacyWebDav.openTemporary(
+          url,
+          'reader',
+          'temporary',
+          confirmHttp: (origin) async {
+            prompts.add(origin);
+            return answer;
+          },
+        );
+
+    for (final url in [
+      'ftp://example.org',
+      'http://',
+      'http://user:password@example.org',
+      'http://example.org?token=x',
+      'http://example.org#fragment',
+    ]) {
+      await expectLater(open(url), throwsA(isA<VaultFailure>()));
+    }
+    (await open('https://example.org/dav'))!.close();
+    expect(prompts, isEmpty);
+    for (final origin in [
+      'http://192.168.1.2:8080',
+      'http://[fd00::1]',
+      'http://example.org',
+      'http://dav.jianguoyun.com',
+    ]) {
+      final url = ' ${origin.replaceFirst('http:', 'HTTP:')}/ ';
+      (await open(url))!.close();
+      expect(await open(url, answer: false), isNull);
+      expect(await open(url, answer: null), isNull);
+      expect(prompts, [origin, origin, origin]);
+      prompts.clear();
+    }
+  });
+
+  test(
+    'confirmed HTTP reads a shelf and follows only same-origin HTTP downloads',
+    () async {
+      final tmp = await Directory.systemTemp.createTemp('original-http-');
+      addTearDown(() => tmp.delete(recursive: true));
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final origin = 'http://127.0.0.1:${server.port}';
+      final calls = <String>[];
+      var location = 'download.txt';
+      server.listen((request) async {
+        final path = request.uri.path;
+        calls.add('${request.method} $path');
+        expect(request.headers.value('authorization'), isNotEmpty);
+        await request.drain<void>();
+        final response = request.response;
+        if (request.method == 'PROPFIND') {
+          response.statusCode = 207;
+          response.write(
+            '<multistatus><response><href>/dav/anx/database7.db</href></response></multistatus>',
+          );
+        } else if (path.endsWith('/book.txt')) {
+          response.statusCode = 302;
+          response.headers.set('location', location);
+        } else {
+          response.write('sample');
+        }
+        await response.close();
+      });
+      var prompts = 0;
+      final source = (await LegacyWebDav.openTemporary(
+        '$origin/dav/anx/',
+        'reader',
+        'temporary',
+        confirmHttp: (target) async {
+          prompts++;
+          expect(target, origin);
+          expect(calls, isEmpty);
+          return true;
+        },
+      ))!;
+      addTearDown(source.close);
+      expect(await source.databases(), ['database7.db']);
+      final target = File('${tmp.path}/book.txt');
+      Future<bool> download() =>
+          source.asset('file/book.txt', target, cover: false);
+      expect(await download(), isTrue);
+      expect(await target.readAsString(), 'sample');
+      location = 'http://localhost:${server.port}/other';
+      await expectLater(download(), throwsA(isA<VaultFailure>()));
+      source.close();
+      await expectLater(download(), throwsA(isA<VaultFailure>()));
+      expect(prompts, 1);
+      expect(calls, [
+        'PROPFIND /dav/anx/',
+        'GET /dav/anx/data/file/book.txt',
+        'GET /dav/anx/data/file/download.txt',
+        'GET /dav/anx/data/file/book.txt',
+      ]);
     },
   );
 

@@ -1,16 +1,25 @@
+import 'package:anx_reader/service/local_library/files.dart';
+
 import 'dart:async';
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/reader_handle.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/tts/online_tts.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
+import 'package:anx_reader/service/tts/models/tts_role.dart';
+import 'package:anx_reader/service/tts/narration_tts.dart';
 import 'package:anx_reader/service/tts/tts_factory.dart';
+import 'package:anx_reader/service/tts/tts_role_book.dart';
 import 'package:anx_reader/service/tts/tts_audio_focus.dart';
+import 'package:anx_reader/service/tts/tts_sleep_timer.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 
 class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
@@ -24,9 +33,25 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   TtsHandler._internal() {
     _session = _initAudioSession();
+    if (Platform.isMacOS) {
+      playbackState
+          .map((state) => state.playing)
+          .distinct()
+          .listen(_keepMacAwake);
+    }
   }
 
-  BaseTts get tts => _ttsFactory.current;
+  NarrationTts get tts => _ttsFactory.current;
+  late final sleepTimer = TtsSleepTimer(stop);
+
+  Future<void> _keepMacAwake(bool playing) async {
+    try {
+      await const MethodChannel('anx/tts')
+          .invokeMethod<void>('playing', playing);
+    } on MissingPluginException {
+      // A host without power management can still play audio.
+    }
+  }
 
   Future<String> Function()? _getCurrentText;
   Future<String> Function()? _getNextText;
@@ -39,6 +64,7 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _reader = null;
     _getCurrentText = _getNextText = _getPrevText = null;
     OnlineTts().readerPreview = null;
+    tts.clearRoleContext();
     unawaited(stop());
   }
 
@@ -52,8 +78,26 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _reader = reader;
     final current = reader.capture();
     bool valid() => identical(reader, _reader) && current();
-    OnlineTts().readerPreview = () async =>
-        valid() ? await reader.player?.ttsPrepare() : null;
+    final bookKey = reader.privacyKey;
+    tts.narrationBookKey = bookKey;
+    tts.roleBook = bookKey == null
+        ? null
+        : TtsRoleBook(reader.bookId, bookKey, tts.backend.serviceId);
+    tts.canContinue = () => valid() && !sleepTimer.expireIfDue();
+    tts.rolePreview = () async =>
+        valid() ? await reader.player?.ttsRolePreview() ?? const [] : const [];
+    tts.rolePositions = () =>
+        valid() ? reader.player?.ttsRolePositions ?? const [] : const [];
+    tts.onRoleFallback = () {
+      if (!valid()) return;
+      final context = reader.player?.context;
+      if (context != null) {
+        SmartDialog.showToast(L10n.of(context).ttsRoleFallback);
+      }
+    };
+    OnlineTts().readerPreview = () async => valid() && !sleepTimer.expireIfDue()
+        ? await reader.player?.ttsPrepare()
+        : null;
     Future<String> fetch(Future<String> Function() get) async {
       if (!valid()) return '';
       final text = await get();
@@ -67,7 +111,19 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       if (!valid()) return;
       final context = reader.player?.context;
       if (context != null) {
-        SmartDialog.showToast(L10n.of(context).ttsPlaybackFailed);
+        final l = L10n.of(context);
+        SmartDialog.showToast(
+          (tts is OnlineTts ||
+                      Prefs().ttsRoleMode(Prefs().ttsService) ==
+                          TtsRoleMode.assisted) &&
+                  !Prefs().aiPrivacy.permits(
+                    AiData.bookText,
+                    tts.narrationBookKey,
+                    AiExtra.narration,
+                  )
+              ? l.privacyBlocked(AiData.bookText)
+              : l.ttsPlaybackFailed,
+        );
       }
     };
     tts.onPlaybackEnded = () {
@@ -76,7 +132,7 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       _reader?.player?.ttsStop();
     };
     await tts.init(() => fetch(getCurrentText), () async {
-      if (!valid()) return "";
+      if (!valid() || sleepTimer.expireIfDue()) return "";
       final text = await getNextText();
       if (!valid()) return "";
       if (tts.isPlaying && text.isNotEmpty) _updateChapter();
@@ -139,6 +195,7 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
             mediaItem.value?.album == state.book.title)) {
       return;
     }
+    final cover = File(state.book.coverFullPath);
     final item = MediaItem(
       id: state.chapterTitle,
       title: state.chapterTitle,
@@ -146,7 +203,7 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       artist: state.book.author,
       // Use -1 to tell system not to render a progress bar.
       duration: const Duration(milliseconds: -1),
-      artUri: Uri.tryParse('file://${state.book.coverFullPath}'),
+      artUri: !cover.protectedContent && cover.existsSync() ? cover.uri : null,
     );
 
     // Ensure system receives queue + active index for control center metadata.
@@ -157,21 +214,70 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   @override
   Future<void> play() => _play();
 
+  Future<void> chooseSpeaker(
+    TtsSpeaking turn,
+    Future<String?> Function(List<TtsSpeakerChoice>) choose,
+  ) async {
+    final engine = tts;
+    final reader = _reader;
+    if (reader == null || !identical(engine.currentSpeaker.value, turn)) return;
+    final valid = reader.capture();
+    final playing = engine.isPlaying;
+    final command = _command + (playing ? 1 : 0);
+    bool current() =>
+        command == _command &&
+        identical(_reader, reader) &&
+        valid() &&
+        identical(tts, engine) &&
+        !sleepTimer.expireIfDue();
+    if (playing) await pause();
+    if (!current() || !identical(engine.currentSpeaker.value, turn)) return;
+    final name = await choose(engine.speakers);
+    if (!current() || !identical(engine.currentSpeaker.value, turn)) return;
+    if (name == null) {
+      if (playing) await _play();
+      return;
+    }
+    if (await engine.correctSpeaker(turn, name) && current()) await _play();
+  }
+
   Future<void> playSection(Future<String> Function() move) async {
-    await stop();
-    final command = _command;
-    final text = await move();
-    if (command == _command && text.isNotEmpty) await _play(text);
+    if (sleepTimer.expireIfDue()) return;
+    // A skip is part of the same session. Keep audio focus, the Android
+    // foreground service and the sleep deadline while moving the cursor.
+    final command = ++_command;
+    try {
+      await tts.stop();
+      if (command != _command) return;
+      final text = await move();
+      if (command != _command) return;
+      if (text.isEmpty) {
+        _idle();
+        _reader?.player?.ttsStop();
+      } else {
+        await _play(text);
+      }
+    } catch (_) {
+      if (command == _command) {
+        _idle();
+        _reader?.player?.ttsStop();
+        tts.onPlaybackError?.call();
+      }
+    }
   }
 
   Future<void> _play([String? start]) async {
-    if (tts.isPlaying || _reader?.player == null) return;
-    final command = ++_command;
-    if (!await _focus.acquire() ||
-        command != _command ||
-        _reader?.player == null) {
+    if (sleepTimer.expireIfDue() || tts.isPlaying || _reader?.player == null) {
       return;
     }
+    final command = ++_command;
+    final granted = await _focus.acquire();
+    if (command != _command || sleepTimer.expireIfDue()) return;
+    if (!granted || _reader?.player == null) {
+      _idle();
+      return;
+    }
+    _reader?.page?.releaseScreen();
     _updateChapter();
     playbackState.add(
       playbackState.value.copyWith(
@@ -216,6 +322,7 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   void _idle() {
+    sleepTimer.cancel();
     unawaited(_focus.release());
     playbackState.add(
       playbackState.value.copyWith(
@@ -229,11 +336,13 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> stop() async {
-    _command++;
+    final command = ++_command;
     _idle();
     final reader = _reader;
     await tts.stop();
-    if (identical(reader, _reader)) reader?.player?.ttsStop();
+    if (command == _command && identical(reader, _reader)) {
+      reader?.player?.ttsStop();
+    }
   }
 
   @override

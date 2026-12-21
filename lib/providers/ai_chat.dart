@@ -23,12 +23,14 @@ class ChatDelivery {
     this.provider, {
     this.mode = SearchMode.off,
     List<String> tools = const [],
-    this.selection = false,
+    required this.selection,
+    this.bookKey,
     this.reader,
     List<SourceRange> quotes = const [],
   }) : tools = List.unmodifiable(tools),
        quotes = List.unmodifiable(quotes) {
-    if ((quotes.isNotEmpty && (!selection || reader == null)) ||
+    if ((!selection && bookKey != null) ||
+        (quotes.isNotEmpty && (!selection || reader == null)) ||
         !provider.canSend ||
         (tools.isNotEmpty && (selection || mode != SearchMode.off))) {
       throw StateError('发送范围或模型无效');
@@ -37,6 +39,7 @@ class ChatDelivery {
   final AiProvider provider;
   final SearchMode mode;
   final bool selection;
+  final String? bookKey;
   final SourceReader? reader;
   final List<SourceRange> quotes;
   final List<String> tools;
@@ -46,6 +49,9 @@ class ChatDelivery {
   String get scopeDescription {
     if (tools.isNotEmpty) {
       return '不附聊天历史 · 可回传所选工具的结果';
+    }
+    if (selection) {
+      return '发送本次输入和选文，不附历史${mode == SearchMode.off ? '' : ' · 联网搜索'}';
     }
     return '仅发送本次输入，不附历史 · 不读取书库'
         '${mode == SearchMode.off ? '' : ' · 联网搜索'}';
@@ -101,19 +107,13 @@ class AiChat extends _$AiChat {
     WidgetRef? widgetRef,
     bool isRegenerate, {
     HostedSearch? search,
-    ChatDelivery? delivery,
+    required ChatDelivery delivery,
     Object? owner,
   }) {
-    final provider =
-        delivery?.provider ??
-        search?.provider ??
-        widgetRef?.read(aiProvidersProvider.notifier).getSelectedProvider();
-    if (provider == null || message.trim().isEmpty) {
+    if (message.trim().isEmpty) {
       return Stream.error(StateError('请检查输入、服务和模型'));
     }
-    final plan =
-        delivery ??
-        ChatDelivery(provider, mode: search?.mode ?? SearchMode.off);
+    final plan = delivery;
     if (search != null &&
         (search.provider != plan.provider || search.mode != plan.mode)) {
       return Stream.error(StateError('接收方与预览不一致'));
@@ -128,7 +128,7 @@ class AiChat extends _$AiChat {
       search ??
           (plan.mode == SearchMode.off
               ? null
-              : HostedSearch(provider, plan.mode)),
+              : HostedSearch(plan.provider, plan.mode)),
       owner,
     );
     final id = _currentSessionId ??= const Uuid().v4();
@@ -158,6 +158,7 @@ class AiChat extends _$AiChat {
     final grant = plan.selection ? ReadingGrant.selection : ReadingGrant.input;
     final job = ReadingJob(
       provider,
+      bookKey: plan.bookKey,
       grants: {
         grant,
         if (plan.tools.isNotEmpty) ReadingGrant.tools,
@@ -204,6 +205,7 @@ class AiChat extends _$AiChat {
       isCurrent: active,
     );
     try {
+      job.require(grant);
       for (final q in quotes) {
         if (!await plan.reader!.matches(q)) throw StateError('引文版本不匹配');
         if (!active()) return;

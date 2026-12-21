@@ -8,6 +8,7 @@ import 'package:anx_reader/service/vault/device_store.dart';
 import 'package:anx_reader/service/vault/library.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/service/vault/transport.dart';
+import 'package:anx_reader/service/vault/vault_cipher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,7 +19,12 @@ import 'local_backup_test.dart' show library, addBook, overwrite, merge;
 import 'vault_session_test.dart' show TestStore;
 
 class _Recorder extends LocalHistory {
-  _Recorder() : super(() async => throw StateError('fixture'), TestStore());
+  _Recorder()
+    : super(
+        () async => throw StateError('fixture'),
+        TestStore(),
+        master: () => throw StateError('fixture'),
+      );
   Completer<void>? hold;
   bool fail = false;
   int runs = 0;
@@ -215,6 +221,7 @@ void main() {
             );
           },
         );
+        await seed.setRemember(true);
         await seed.synchronize(
           endpoint: const VaultAccount.webdav(
             address: 'https://example.test/',
@@ -335,6 +342,7 @@ void main() {
     late LocalBackup books;
     late TestStore keys;
     late LocalHistory history;
+    late VaultCipher key;
     late DateTime time;
     setUp(() async {
       tmp = await Directory.systemTemp.createTemp('auto-backup-');
@@ -343,10 +351,13 @@ void main() {
       await addBook(books, 'private-title');
       await addBook(books, 'not-downloaded', missing: true);
       keys = TestStore();
+      key = await VaultCipher.temporary();
+      addTearDown(key.dispose);
       time = DateTime.utc(2026, 1, 1);
       history = LocalHistory(
         () async => books,
         keys,
+        master: key.copy,
         clock: () => time = time.add(const Duration(minutes: 1)),
       );
     });
@@ -356,47 +367,45 @@ void main() {
             .whereType<File>()
             .where((e) => e.path.contains('/send-'))
             .toList();
-    test(
-      'fresh Mac key starts isolated history without touching previous backups',
-      () async {
-        await history.capture(3);
-        final oldPoint = (await history.list()).single;
-        final messenger =
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        const auth = MethodChannel('anx/credentials');
-        const local = MethodChannel('anx/history-device');
-        var attempts = 0;
-        String? record;
-        messenger.setMockMethodCallHandler(auth, (call) async {
-          expect(call.method, 'open');
-          attempts++;
-          return true;
-        });
-        messenger.setMockMethodCallHandler(local, (call) async {
-          if (call.method == 'read') return record;
-          expect(call.method, 'write');
-          record = call.arguments as String;
-          return null;
-        });
-        addTearDown(() {
-          messenger.setMockMethodCallHandler(auth, null);
-          messenger.setMockMethodCallHandler(local, null);
-        });
-        expect(await SystemDeviceStore.openSession(), isTrue);
-        final mac = LocalHistory(
-          () async => books,
-          const SystemDeviceStore.localHistory(),
-        );
-        expect(await mac.list(), isEmpty);
-        expect((await mac.capture(3)).created, isTrue);
-        expect((await mac.list()).single.id, isNot(oldPoint.id));
-        expect((await history.list()).single.id, oldPoint.id);
-        expect(record, isNot(keys.data));
-        expect(await SystemDeviceStore.openSession(), isTrue);
-        expect(attempts, 1);
-      },
-      skip: !Platform.isMacOS,
-    );
+    test('Mac history uses the master in its own folder without creating another device secret', () async {
+      await history.capture(3);
+      final oldPoint = (await history.list()).single;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const auth = MethodChannel('anx/credentials');
+      const local = MethodChannel('anx/history-device');
+      var attempts = 0;
+      String? record;
+      messenger.setMockMethodCallHandler(auth, (call) async {
+        expect(call.method, 'open');
+        attempts++;
+        return true;
+      });
+      messenger.setMockMethodCallHandler(local, (call) async {
+        if (call.method == 'read') return record;
+        expect(call.method, 'write');
+        record = call.arguments as String;
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(auth, null);
+        messenger.setMockMethodCallHandler(local, null);
+      });
+      expect(await SystemDeviceStore.openSession(), isTrue);
+      final mac = LocalHistory(
+        () async => books,
+        const SystemDeviceStore.localHistory(),
+        master: key.copy,
+      );
+      expect(await mac.list(), isEmpty);
+      expect((await mac.capture(3)).created, isTrue);
+      expect((await mac.list()).single.id, isNot(oldPoint.id));
+      expect((await history.list()).single.id, oldPoint.id);
+      expect(record, isNull);
+      expect(keys.data, isNull);
+      expect(await SystemDeviceStore.openSession(), isTrue);
+      expect(attempts, 1);
+    }, skip: !Platform.isMacOS);
 
     test('unchanged content reuses encrypted originals across restarts, trims only old versions and restores', () async {
       expect(await history.list(), isEmpty);
@@ -410,13 +419,13 @@ void main() {
         await books.db.update('tb_books', {'reading_percentage': i / 10});
         expect((await history.capture(3)).created, true);
       }
-      final restarted = LocalHistory(() async => books, keys);
+      final restarted = LocalHistory(() async => books, keys, master: key.copy);
       final versions = await restarted.list();
       expect(versions, hasLength(3));
       expect(versions.first.info.books, 1);
       expect(versions.first.info.skipped, 1);
       expect(await bodies().single.readAsBytes(), bytes);
-      expect(keys.writes, 1);
+      expect(keys.writes, 0);
       await expectLater(
         restarted.restore(first.id, overwrite),
         throwsA(isA<VaultFailure>()),
@@ -459,9 +468,15 @@ void main() {
         throwsA(isA<VaultFailure>()),
       );
       expect(await books.db.query('tb_books'), hasLength(2));
-      keys.data = null;
-      await expectLater(history.capture(5), throwsA(isA<VaultFailure>()));
-      expect(keys.writes, 1);
+      final otherKey = await VaultCipher.temporary();
+      addTearDown(otherKey.dispose);
+      final locked = LocalHistory(
+        () async => books,
+        keys,
+        master: otherKey.copy,
+      );
+      await expectLater(locked.capture(5), throwsA(isA<VaultFailure>()));
+      expect(keys.writes, 0);
       expect(await bodies().single.readAsBytes(), data);
     });
     test('emptying shelf retains a recoverable copy and unused blobs expire only with their last reference', () async {

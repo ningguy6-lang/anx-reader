@@ -2,9 +2,12 @@ import 'package:anx_reader/utils/platform_utils.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/service/tts/narration_tts.dart';
+import 'package:anx_reader/service/tts/models/tts_role.dart';
+import 'package:anx_reader/service/tts/tts_roles.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
 import 'package:anx_reader/service/tts/tts_service.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
 class SystemTts extends NarrationTts {
@@ -17,6 +20,11 @@ class SystemTts extends NarrationTts {
   SystemTts._internal();
 
   final FlutterTts flutterTts = FlutterTts();
+  @override
+  final backend = SystemTtsProvider();
+  final _roleVoices = <String, String>{};
+  String _roleNarrator = '';
+  Object? _sample;
 
   bool get isLinux => AnxPlatform.isLinux;
 
@@ -47,7 +55,69 @@ class SystemTts extends NarrationTts {
     await flutterTts.setVolume(volume);
     await flutterTts.setSpeechRate(rate);
     await flutterTts.setPitch(pitch);
-    await _applyVoice(SystemTtsProvider().getSelectedVoice());
+    final selected = backend.getSelectedVoice();
+    if (selected.isEmpty &&
+        _roleVoices.isNotEmpty &&
+        (AnxPlatform.isAndroid || AnxPlatform.isIOS)) {
+      await _ignoreMissingPlugin(() => flutterTts.clearVoice());
+    } else {
+      await _applyVoice(selected.isEmpty ? _roleNarrator : selected);
+    }
+  }
+
+  @override
+  Future<TtsCast> createCast() async {
+    final voices = await getVoices();
+    var narrator = backend.getSelectedVoice();
+    if (narrator.isEmpty && AnxPlatform.isAndroid) {
+      final voice = await _ignoreMissingPlugin(
+        () => flutterTts.getDefaultVoice,
+      );
+      if (voice is Map && voice['name'] is String) narrator = voice['name'];
+    }
+    if (narrator.isEmpty) {
+      final language =
+          WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+      narrator =
+          voices
+              .where((v) => v.locale.split('-').first == language)
+              .firstOrNull
+              ?.shortName ??
+          '';
+    }
+    _roleVoices
+      ..clear()
+      ..addEntries(voices.map((v) => MapEntry(v.shortName, v.locale)));
+    _roleNarrator = narrator;
+    // With an unknown device voice, preserve the default language and use pitch.
+    return TtsCast(
+      narrator,
+      _roleVoices.containsKey(narrator) ? voices : const [],
+    );
+  }
+
+  @override
+  Future<void> playRoles(
+    TtsRoleLine line,
+    TtsRoleLine? next,
+    bool Function() active,
+  ) async {
+    // flutter_tts owns one native output channel. Wait for utterance completion
+    // before changing its voice, even when several actors share a sentence.
+    for (final (index, part) in line.parts.indexed) {
+      if (!active()) return;
+      final locale = _roleVoices[part.voice];
+      if (locale != null) {
+        await flutterTts.setVoice({'name': part.voice!, 'locale': locale});
+      }
+      if (!active()) return;
+      await flutterTts.setPitch(part.pitchFor(pitch));
+      if (!active()) return;
+      await flutterTts.setSpeechRate(part.rateFor(rate));
+      if (!active()) return;
+      announceSpeaker(line, index);
+      await playSentence(part.text, active);
+    }
   }
 
   /// Apply the voice by shortName
@@ -76,6 +146,33 @@ class SystemTts extends NarrationTts {
       // Fallback: try to set voice directly (some platforms support this)
       // Ignore errors if voice not found
     }
+  }
+
+  @override
+  Future<void> previewRole(TtsRolePart sample) async {
+    if (_sample != null) await stopRolePreview();
+    if (isPlaying) return;
+    final token = _sample = Object();
+    bool active() => _sample == token && !isPlaying;
+    try {
+      await createCast();
+      if (!active()) return;
+      if (sample.voice != null && !_roleVoices.containsKey(sample.voice)) {
+        throw StateError('Voice unavailable');
+      }
+      await preparePlayback();
+      if (!active()) return;
+      await playRoles(TtsRoleLine(sample.text, [sample]), null, active);
+    } finally {
+      if (_sample == token) _sample = null;
+    }
+  }
+
+  @override
+  Future<void> stopRolePreview() async {
+    if (_sample == null) return;
+    _sample = null;
+    await cancelPlayback();
   }
 
   Future<void> speakWithVoice(String content, String? voiceShortName) async {

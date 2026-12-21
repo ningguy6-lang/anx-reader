@@ -1,6 +1,8 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/settings_page/advanced.dart';
 import 'package:anx_reader/page/settings_page/ai.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/page/settings_page/appearance.dart';
 import 'package:anx_reader/page/settings_page/conversion.dart';
 import 'package:anx_reader/page/settings_page/narrate.dart';
@@ -24,6 +26,7 @@ enum SettingsArea {
   narrate(EvaIcons.headphones, NarrateSettings()),
   translate(Icons.translate_outlined, TranslateSetting()),
   ai(Icons.auto_awesome, AISettings()),
+  privacy(Icons.lock_outline, AiPrivacySettings()),
   voice(Icons.mic_none_rounded, VoiceSettings()),
   storage(Icons.storage_outlined, StorageSettings()),
   advanced(Icons.shield_outlined, AdvancedSetting());
@@ -44,6 +47,7 @@ enum SettingsArea {
     narrate => l.settingsNarrate,
     translate => l.settingsTranslate,
     ai => l.settingsAi,
+    privacy => l.privacyTitle,
     voice => l.voiceSettingsArea,
     storage => l.storage,
     advanced => l.settingsAdvanced,
@@ -64,13 +68,14 @@ enum SettingsArea {
     ],
     sync => [
       VaultSession.device.account?.backend.label ?? 'WebDAV / S3 / Azure',
-      l.syncVaultName,
+      l.localeName.startsWith('zh') ? '书库主密码' : l.syncVaultName,
       l.backupLocalName,
     ],
     conversion => ["转换服务", "上传提醒"],
     narrate => [l.settingsNarrateVoice, l.settingsNarrateVoiceModel],
     translate => [l.settingsTranslate],
     ai => [l.settingsAiServices, l.settingsAiPrompt],
+    privacy => AiData.values.map(l.dataLabel).toList(),
     voice => [
       if (VoiceSettings.shortcutLabel case final String shortcut) ...[
         "悬浮麦克风",

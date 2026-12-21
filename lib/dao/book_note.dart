@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 import 'package:anx_reader/dao/base_dao.dart';
+import 'package:anx_reader/dao/book_id_filter.dart';
 import 'package:anx_reader/models/book_note.dart';
 
 class BookNoteDao extends BaseDao {
@@ -212,6 +213,9 @@ class BookNoteDao extends BaseDao {
 
   Future<List<BookNote>> searchBookNotesAdvanced({
     String? keyword,
+    Set<int>? allowedBooks,
+    Set<int>? quoteBooks,
+    bool matchChapters = true,
     int? bookId,
     DateTime? from,
     DateTime? to,
@@ -228,10 +232,16 @@ class BookNoteDao extends BaseDao {
       where.add("type IN ('${filterTypes.join("', '")}')");
     }
 
+    if (allowedBooks != null) where.add(bookIdFilter(allowedBooks));
+    final quoted = bookIdFilter(quoteBooks);
+    if (quoteBooks != null) {
+      where.add("($quoted OR trim(coalesce(reader_note, '')) <> '')");
+    }
     if (query != null && query.isNotEmpty) {
-      where.add('(content LIKE ? OR reader_note LIKE ? OR chapter LIKE ?)');
       final pattern = '%$query%';
-      whereArgs.addAll([pattern, pattern, pattern]);
+      final text = matchChapters ? '(content LIKE ? OR chapter LIKE ?)' : 'content LIKE ?';
+      where.add('(reader_note LIKE ? OR ($quoted AND $text))');
+      whereArgs.addAll([pattern, pattern, if (matchChapters) pattern]);
     }
 
     if (bookId != null) {

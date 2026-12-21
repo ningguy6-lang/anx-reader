@@ -70,6 +70,85 @@ void main() {
   const zhipuBase = 'https://open.bigmodel.cn/api/paas/v4';
   const zhipuChat = '$zhipuBase/chat/completions';
 
+  testWidgets(
+    'Zhipu stays between DeepSeek and OpenRouter before and after setup',
+    (tester) async {
+      Prefs().saveAiProviders([]);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final registry = container.read(aiProvidersProvider.notifier);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            locale: Locale('zh'),
+            localizationsDelegates: L10n.localizationsDelegates,
+            supportedLocales: L10n.supportedLocales,
+            home: AiProviderListPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      void checkRow(String title, {required bool configured}) {
+        expect(find.bySubtype<FilledButton>(), findsNWidgets(2));
+        final row = find.widgetWithText(ListTile, title);
+        expect(row, findsOneWidget);
+        final titles = tester
+            .widgetList<ListTile>(find.byType(ListTile))
+            .map((tile) => (tile.title as Text).data)
+            .skipWhile((name) => name != 'DeepSeek')
+            .take(3);
+        expect(titles, ['DeepSeek', title, 'OpenRouter']);
+        Finder withinRow(Finder target) =>
+            find.descendant(of: row, matching: target);
+        expect(
+          withinRow(find.image(const AssetImage('assets/images/zhipu.png'))),
+          findsOneWidget,
+        );
+        expect(withinRow(find.text(zhipuChat)), findsOneWidget);
+        expect(
+          withinRow(find.text('未配置有效的 API Key')),
+          configured ? findsNothing : findsOneWidget,
+        );
+        expect(
+          withinRow(find.byType(Switch)),
+          configured ? findsOneWidget : findsNothing,
+        );
+      }
+
+      checkRow('智谱', configured: false);
+      expect(registry.getProviderById(zhipuPreset.id), isNull);
+      expect(store.writes, 0);
+      await registry.saveCustom(
+        zhipuPreset.copyWith(
+          title: '我的智谱',
+          logoAsset: null,
+          model: 'glm-4-flash',
+          apiKeys: alice.apiKeys,
+        ),
+      );
+      registry.refresh();
+      await tester.pumpAndSettle();
+      checkRow('我的智谱', configured: true);
+      expect(find.text('智谱'), findsNothing);
+      expect(find.text(zhipuChat), findsOneWidget);
+      await tester.tap(find.text('我的智谱'));
+      await tester.pumpAndSettle();
+      expect(find.text('glm-4-flash'), findsOneWidget);
+      expect(find.text('已保存在本机，留空沿用原密钥'), findsOneWidget);
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      checkRow('我的智谱', configured: true);
+      expect(store.writes, 1);
+
+      await registry.deleteProvider(zhipuPreset.id);
+      await tester.pumpAndSettle();
+      checkRow('智谱', configured: false);
+      expect(store.data, isNull);
+    },
+  );
+
   test(
     'custom full URLs are opaque even when they use the official domain',
     () {
@@ -134,7 +213,7 @@ void main() {
         expect(
           await aiGenerateStream([
             ChatMessage.humanText('test'),
-          ], recipient: profile).last,
+          ], grant: ReadingGrant.input, recipient: profile).last,
           'ack',
         );
       },
@@ -307,7 +386,7 @@ void main() {
             await expectLater(
               aiGenerateStream([
                 ChatMessage.humanText('question'),
-              ], recipient: provider).last,
+              ], grant: ReadingGrant.input, recipient: provider).last,
               throwsA(
                 isA<AiRequestFailure>()
                     .having((e) => e.problem, 'type', problem)
@@ -408,7 +487,7 @@ void main() {
         expect(
           await aiGenerateStream([
             ChatMessage.humanText('test'),
-          ], recipient: p).last,
+          ], grant: ReadingGrant.input, recipient: p).last,
           'ok',
         );
       },
@@ -448,7 +527,7 @@ void main() {
         await expectLater(
           aiGenerateStream([
             ChatMessage.humanText('test'),
-          ], recipient: _profile(AiProtocol.openai, zhipuChat)).last,
+          ], grant: ReadingGrant.input, recipient: _profile(AiProtocol.openai, zhipuChat)).last,
           throwsA(
             isA<AiRequestFailure>().having(
               (e) => e.problem,
@@ -546,7 +625,7 @@ void main() {
               expect(
                 await aiGenerateStream([
                   ChatMessage.humanText('hello'),
-                ], recipient: p).last,
+                ], grant: ReadingGrant.input, recipient: p).last,
                 'ack',
               );
             },

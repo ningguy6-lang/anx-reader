@@ -1,9 +1,11 @@
 import 'package:anx_reader/providers/chapter_content_bridge.dart';
 import 'package:anx_reader/providers/current_reading.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class ChapterContentRepository {
-  const ChapterContentRepository();
+  const ChapterContentRepository(this.privacy);
+  final AiPrivacy privacy;
 
   static const int _minLimit = 500;
   static const int _maxLimit = 12000;
@@ -26,7 +28,15 @@ class ChapterContentRepository {
     if (!ref.read(currentReadingProvider).isReading) {
       throw StateError('No active reading session.');
     }
-    final source = ref.read(chapterContentBridgeProvider)?.source;
+    final bridge = ref.read(chapterContentBridgeProvider);
+    final key = bridge?.bookKey;
+    privacy.require(AiData.bookText, bookKey: key, extra: AiExtra.chapters);
+    privacy.require(AiData.readingInfo, bookKey: key, extra: AiExtra.activity);
+    if (key != null &&
+        ref.read(currentReadingProvider).book?.privacyKey != key) {
+      throw StateError('Reader changed');
+    }
+    final source = bridge?.source;
     final limit = _resolveLimit(maxCharacters) ?? _maxLimit;
     if (source == null) {
       final text = href == null

@@ -1,3 +1,4 @@
+import 'package:anx_reader/service/local_library/files.dart';
 import 'package:anx_reader/service/library_files.dart';
 
 import 'dart:io';
@@ -14,6 +15,7 @@ import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
 import 'package:anx_reader/service/md5_service.dart';
 import 'package:anx_reader/service/book.dart';
 import 'package:anx_reader/service/vault/session.dart';
+import 'package:anx_reader/service/vault/transport.dart' show token;
 import 'package:anx_reader/widgets/bookshelf/vault_book_actions.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/share_file.dart';
@@ -161,7 +163,7 @@ class BookBottomSheet extends ConsumerWidget {
       int newSize = await newFileObj.length();
       int oldSize = 0;
       if (await File(book.fileFullPath).exists()) {
-        oldSize = await File(book.fileFullPath).length();
+        oldSize = await File(book.fileFullPath).contentLength();
       }
 
       bool? confirm = await SmartDialog.show(
@@ -205,13 +207,20 @@ class BookBottomSheet extends ConsumerWidget {
 
       if (confirm != true) return;
 
+      Directory? workspace;
       try {
         String extension = p.extension(newFile.name);
         File fileToProcess = newFileObj;
 
         // Convert TXT to EPUB if needed
         if (extension.toLowerCase() == '.txt') {
-          fileToProcess = await convertFromTxt(newFileObj);
+          workspace = await LibraryObjects.current?.root.createTemp(
+            '.anx-import-',
+          );
+          fileToProcess = await convertFromTxt(
+            newFileObj,
+            workspace: workspace,
+          );
           extension = '.epub';
         }
 
@@ -222,12 +231,14 @@ class BookBottomSheet extends ConsumerWidget {
                 .replaceAll('\n', '')
                 .replaceAll('\r', '')
                 .trim();
-        String newFileName = '$nameWithoutExtension$extension';
+        final newFileName = LibraryObjects.current == null
+            ? '$nameWithoutExtension$extension'
+            : '${token()}$extension';
         String newRelativePath = 'file/$newFileName';
         String newDestPath = getBasePath(newRelativePath);
 
         // Copy new file
-        await fileToProcess.copy(newDestPath);
+        await fileToProcess.copyContent(File(newDestPath));
 
         // Calculate MD5
         String? newMd5 = await MD5Service.calculateFileMd5(newDestPath);
@@ -267,6 +278,10 @@ class BookBottomSheet extends ConsumerWidget {
         AnxToast.show(
           L10n.of(context).bookBottomSheetReplaceFailed(e.toString()),
         );
+      } finally {
+        if (workspace != null && await workspace.exists()) {
+          await workspace.delete(recursive: true);
+        }
       }
     }
 

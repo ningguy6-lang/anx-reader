@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/enums/ai_prompts.dart';
 import 'package:anx_reader/enums/translation_mode.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -112,11 +113,13 @@ class ReadingTranslationController extends ChangeNotifier {
   Future<void> configure(BuildContext context, WidgetRef ref) async {
     if (_closed || _editing) return;
     _editing = true;
+    final bookKey = ReaderScope.of(context)?.privacyKey;
     dismiss();
     try {
       final choice = await showDialog<ReadingTranslationChoice>(
         context: context,
         builder: (_) => ReadingTranslationDialog(
+          bookKey: bookKey,
           initial: _session?.options ?? ReadingTranslationOptions.load(bookId),
           active: active,
           paused: _paused,
@@ -143,10 +146,12 @@ class ReadingTranslationController extends ChangeNotifier {
         _busy = false;
         _session = ReadingTranslationSession(
           options,
+          bookKey: bookKey,
           model: options.ai
               ? TranslationModelSession(
                   choice.provider!,
                   ref.read(selectionModelProvider),
+                  bookKey: bookKey,
                 )
               : null,
           lookup: lookup,

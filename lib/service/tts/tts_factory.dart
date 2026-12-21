@@ -1,9 +1,10 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
+import 'package:anx_reader/service/tts/narration_tts.dart';
 import 'package:anx_reader/service/tts/online_tts.dart';
 import 'package:anx_reader/service/tts/system_tts.dart';
 import 'package:anx_reader/service/tts/tts_service.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 class TtsFactory {
   static final TtsFactory _instance = TtsFactory._internal();
@@ -14,14 +15,14 @@ class TtsFactory {
 
   TtsFactory._internal();
 
-  BaseTts? _currentTts;
+  NarrationTts? _currentTts;
 
-  BaseTts get current {
+  NarrationTts get current {
     _currentTts ??= createTts();
     return _currentTts!;
   }
 
-  BaseTts createTts() {
+  NarrationTts createTts() {
     TtsService service = getTtsService(Prefs().ttsService);
     return service == TtsService.system ? SystemTts() : OnlineTts();
   }

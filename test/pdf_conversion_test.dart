@@ -3,17 +3,24 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:anx_reader/dao/database.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/service/convert_to_epub/pdf/config.dart';
 import 'package:anx_reader/service/convert_to_epub/pdf/conversion_client.dart';
 import 'package:anx_reader/service/convert_to_epub/pdf/convert_from_pdf.dart';
 import 'package:anx_reader/service/convert_to_epub/pdf/marker_epub.dart';
+import 'package:anx_reader/service/local_library/files.dart';
+import 'package:anx_reader/service/vault/vault_cipher.dart';
 import 'package:archive/archive_io.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:xml/xml.dart';
+
+import 'ai_permissions.dart';
 
 const _png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -75,6 +82,10 @@ void main() {
   late List<String> progress;
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues({
+      'aiPrivacy': privacyFixture({AiExtra.pdf}),
+    });
+    await Prefs().initPrefs();
     sqfliteFfiInit();
     db = await databaseFactoryFfiNoIsolate.openDatabase(inMemoryDatabasePath);
     await db.execute(createBookSQL);
@@ -149,6 +160,23 @@ void main() {
     expect(root.listSync(), hasLength(2));
     expect(progress, isNot(contains('commit')));
   }
+
+  test(
+    'book privacy blocks conversion before uploading any PDF bytes',
+    () async {
+      await Prefs().saveAiBookRule(
+        AiData.bookText,
+        AiBookRule(blacklist: {source.privacyKey}, uses: {AiExtra.pdf}),
+      );
+      await expectLater(convert(), throwsA(isA<AiPrivacyDenied>()));
+      await Prefs().saveAiBookRule(AiData.bookText, const AiBookRule.basic());
+      await expectLater(convert(), throwsA(isA<AiPrivacyDenied>()));
+      await Prefs().saveAiPrivacy({});
+      await expectLater(convert(), throwsA(isA<AiPrivacyDenied>()));
+      expect(paths, isEmpty);
+      await checkUntouched();
+    },
+  );
 
   test('Marker multipart sends only the PDF and generates a readable standalone EPUB with safe XHTML', () async {
     final before = await db.query('tb_books');
@@ -230,6 +258,24 @@ void main() {
     expect(books.listSync(), hasLength(2));
     expect(covers.listSync(), hasLength(2));
     expect(root.listSync(), hasLength(2));
+  });
+
+  test('protected PDF and artwork stay sealed after streaming a conversion and validating its EPUB', () async {
+    final objects=LibraryObjects(root,await VaultCipher.temporary(),await VaultCipher.temporary());
+    LibraryObjects.current=objects;
+    addTearDown(objects.dispose);
+    await pdf.storeBytes(utf8.encode(_pdf));
+    await File('${covers.path}/source.png').storeBytes(base64Decode(_png));
+    expect(await convert(),isTrue);
+    expect(bodies.single,contains(_pdf));
+    final row=(await db.query('tb_books',orderBy:'id')).last;
+    final file=File('${root.path}/${row['file_path']}');
+    final art=File('${root.path}/${row['cover_path']}');
+    expect(await file.contentBytes(4),[80,75,3,4]);
+    expect(await file.length(),greaterThan(await file.contentLength()));
+    expect(await art.contentBytes(),base64Decode(_png));
+    expect(await art.length(),greaterThan(await art.contentLength()));
+    expect(root.listSync(),hasLength(2));
   });
 
   test('generic endpoint streams the unmodified EPUB and respects a concurrent folder move', () async {
@@ -324,6 +370,16 @@ void main() {
       await checkUntouched();
     },
   );
+
+  test('revoking book text cancels an in-flight PDF transfer', () async {
+    reply = (response) async {
+      await Prefs().saveAiPrivacy({});
+      response.write(jsonEncode(_marker));
+    };
+    await expectLater(convert(), throwsA(isA<AiPrivacyDenied>()));
+    expect(cancel.isCancelled, isTrue);
+    await checkUntouched();
+  });
 
   test('cancel while waiting for the service prevents import', () async {
     reply = (response) async {

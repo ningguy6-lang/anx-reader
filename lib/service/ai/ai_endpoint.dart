@@ -9,6 +9,18 @@ class AiEndpoint {
   final Uri models;
   final String sdkBase;
 
+  /// Change only a recognized route on explicit user selection. A proxy's
+  /// arbitrary full URL (including its query) is otherwise opaque.
+  static String changeProtocol(String input, AiProtocol from, AiProtocol to) {
+    if (from == to || from.suffix.isEmpty || to.suffix.isEmpty) return input;
+    final uri = Uri.tryParse(input.trim());
+    if (uri == null || uri.host.isEmpty) return input;
+    final path = uri.path.replaceFirst(RegExp(r'/+$'), '');
+    if (!path.endsWith(from.suffix)) return input;
+    final prefix = path.substring(0, path.length - from.suffix.length);
+    return uri.replace(path: '$prefix${to.suffix}').toString();
+  }
+
   static AiEndpoint parse(
     String input,
     AiProtocol protocol, {
@@ -35,16 +47,16 @@ class AiEndpoint {
       throw const FormatException('请将密钥单独填入 API Key，不要放进地址。');
     }
     if (protocol == AiProtocol.gemini) {
-      throw const FormatException('请选择 OpenAI 或 Claude 协议。');
+      throw const FormatException('请选择 Completions、Responses 或 Messages 接口。');
     }
     final claude = protocol == AiProtocol.claude;
-    final suffix = claude ? '/messages' : '/chat/completions';
+    final suffix = protocol.suffix;
     var path = uri.path.replaceFirst(RegExp(r'/+$'), '');
-    if (!exact && path.endsWith(claude ? '/chat/completions' : '/messages')) {
-      throw const FormatException('地址和所选协议不一致，请核对接口类型。');
-    }
-    if (!exact && path.endsWith('/responses')) {
-      throw const FormatException('此处使用 Chat Completions 或 Messages，请核对接口地址。');
+    if (!exact &&
+        AiProtocol.chatFormats.any(
+          (other) => other != protocol && path.endsWith(other.suffix),
+        )) {
+      throw FormatException('地址与 ${protocol.label} 不一致，请核对接口类型或使用基础地址。');
     }
 
     final Uri request;
@@ -63,8 +75,7 @@ class AiEndpoint {
         ? path.substring(0, path.length - suffix.length)
         : path.substring(0, path.lastIndexOf('/').clamp(0, path.length));
     final models = uri.replace(path: '$basePath/models');
-    // The OpenAI SDK appends /chat/completions, Anthropic appends
-    // /v1/messages. Keep any preceding proxy path, including /openai.
+    // Anthropic appends /v1/messages. Keep any preceding proxy path.
     final sdkPath = claude
         ? basePath.replaceFirst(RegExp(r'/v1$'), '')
         : basePath;

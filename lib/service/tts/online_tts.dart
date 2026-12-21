@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
+import 'package:anx_reader/service/tts/models/tts_role.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
 import 'package:anx_reader/service/tts/narration_tts.dart';
 import 'package:anx_reader/service/tts/tts_service.dart';
@@ -24,12 +25,15 @@ class OnlineTts extends NarrationTts {
   final TtsServiceProvider Function() _provider;
 
   AudioPlayer? _player;
+  OnlineTts? _sample;
   Completer<void>? _completion;
   Completer<void>? _paused;
   int _resumeId = 0;
   StreamSubscription<void>? _subscription;
+  @override
   TtsServiceProvider get backend => _provider();
   (String, Future<Uint8List?>)? _pending;
+  final _clips = <TtsRolePart, Future<Uint8List?>>{};
   int _settings = 0;
 
   @override
@@ -43,6 +47,7 @@ class OnlineTts extends NarrationTts {
     Prefs().ttsPitch = value;
     _settings++;
     _pending = null;
+    _clips.clear();
   }
 
   @override
@@ -50,6 +55,7 @@ class OnlineTts extends NarrationTts {
     Prefs().ttsRate = value;
     _settings++;
     _pending = null;
+    _clips.clear();
   }
 
   @override
@@ -96,9 +102,26 @@ class OnlineTts extends NarrationTts {
     _completion = null;
   }
 
-  Future<Uint8List> _fetch(String text, [String? voice]) async {
-    final bytes = await backend
-        .speak(text, voice, rate, pitch)
+  Future<Uint8List> _fetch(
+    String text, {
+    String? voice,
+    bool preview = false,
+    TtsRoleRequest? role,
+  }) async {
+    final service = backend;
+    final bookKey = narrationBookKey;
+    service.checkNarrationAccess(preview, role, bookKey);
+    final part = role?.parts.length == 1 ? role?.parts.first : null;
+    final bytes = await service
+        .speak(
+          text,
+          voice,
+          part?.rateFor(rate) ?? rate,
+          part?.pitchFor(pitch) ?? pitch,
+          preview: preview,
+          role: role,
+          bookKey: bookKey,
+        )
         .timeout(const Duration(seconds: 45));
     if (bytes.isEmpty) throw StateError('Empty speech');
     return bytes;
@@ -147,14 +170,88 @@ class OnlineTts extends NarrationTts {
     if (_paused != null) await _paused!.future;
     if (!active()) return;
     if (bytes == null) throw StateError('Speech request failed');
+    await _playBytes(bytes, active, preview: true);
+  }
+
+  @override
+  Future<void> waitForResume() async {
+    while (_paused != null) {
+      await _paused!.future;
+    }
+  }
+
+  Future<void> _playBytes(
+    Uint8List bytes,
+    bool Function() active, {
+    bool preview = false,
+  }) async {
     final completion = _completion = Completer<void>();
     await Future.wait<void>([
       completion.future,
       _player!.play(BytesSource(bytes, mimeType: 'audio/mpeg')).then((_) {
-        if (active()) unawaited(_prefetch(active, _settings, completion));
+        if (preview && active()) {
+          unawaited(_prefetch(active, _settings, completion));
+        }
       }),
     ], eagerError: true);
-    if (_paused != null) await _paused!.future;
+    await waitForResume();
+  }
+
+  Future<Uint8List?> _synthesize(
+    List<TtsRolePart> parts,
+    bool Function() active,
+  ) async {
+    try {
+      return await _fetch(
+        parts.map((p) => p.text).join(),
+        voice: parts.first.voice,
+        role: TtsRoleRequest(parts, active),
+      );
+    } catch (_) {
+      // A speculative failure only affects playback if that clip is reached.
+      return null;
+    }
+  }
+
+  @override
+  Future<void> playRoles(
+    TtsRoleLine line,
+    TtsRoleLine? next,
+    bool Function() active,
+  ) async {
+    // Native dialogue returns one MP3 with no speaker timestamps. In a book
+    // keep separate playback boundaries so a tap can target the audible turn.
+    final direct =
+        roleBook == null &&
+        backend.supportsDialogue &&
+        Prefs().ttsRoleMode(backend.serviceId) == TtsRoleMode.direct;
+    List<List<TtsRolePart>> clips(TtsRoleLine value) =>
+        direct && value.text.length <= 2000 && value.parts.length <= 48
+        ? [value.parts]
+        : [
+            for (final part in value.parts) [part],
+          ];
+    final current = clips(line);
+    final window = [...current, if (next != null) ...clips(next)];
+    // Queue by occurrence, not by text. Two identical replies can belong to
+    // different speakers. Never synthesize beyond the next reader sentence.
+    _clips.removeWhere((part, _) => !line.parts.contains(part));
+    for (var i = 0; i < current.length; i++) {
+      await waitForResume();
+      if (!active()) return;
+      for (final parts in window.skip(i).take(3)) {
+        if (!active()) return;
+        _clips.putIfAbsent(parts.first, () => _synthesize(parts, active));
+      }
+      final bytes = await _clips.remove(current[i].first);
+      if (!active()) return;
+      await waitForResume();
+      if (!active()) return;
+      if (bytes == null) throw StateError('Role synthesis failed');
+      announceSpeaker(line, i);
+      await _playBytes(bytes, active);
+      if (!active()) return;
+    }
   }
 
   @override
@@ -169,7 +266,15 @@ class OnlineTts extends NarrationTts {
   @override
   Future<void> resume() async {
     final paused = _paused;
-    if (paused == null || isPlaying) return;
+    if (isPlaying) return;
+    if (_sample != null) {
+      await stopRolePreview();
+      if (isPlaying || _paused != paused) return;
+    }
+    if (paused == null) {
+      if (ttsStateNotifier.value == TtsStateEnum.paused) await super.resume();
+      return;
+    }
     final request = ++_resumeId;
     updateTtsState(TtsStateEnum.playing);
     try {
@@ -192,6 +297,7 @@ class OnlineTts extends NarrationTts {
     _paused?.complete();
     _paused = null;
     _pending = null;
+    _clips.clear();
     _finish();
     final player = _player;
     final subscription = _subscription;
@@ -201,11 +307,49 @@ class OnlineTts extends NarrationTts {
     await player?.dispose();
   }
 
+  @override
+  Future<void> previewRole(TtsRolePart sample) async {
+    if (_sample != null) await stopRolePreview();
+    if (isPlaying) return;
+    final service = backend;
+    // A paused book can have an audio clip and prefetched replies pending.
+    // Use a separate player so auditioning a draft never consumes either.
+    final output = _sample = OnlineTts.withPlayer(
+      _createPlayer,
+      () async => null,
+      () => service,
+    )..narrationBookKey = narrationBookKey;
+    bool active() =>
+        _sample == output &&
+        !isPlaying &&
+        service.serviceId == backend.serviceId;
+    try {
+      await output._preparePlayer(narrating: false);
+      if (!active()) return;
+      final bytes = await output._fetch(
+        sample.text,
+        voice: sample.voice,
+        preview: true,
+        role: TtsRoleRequest([sample], active),
+      );
+      if (active()) await output._playBytes(bytes, active);
+    } finally {
+      if (_sample == output) await stopRolePreview();
+    }
+  }
+
+  @override
+  Future<void> stopRolePreview() async {
+    final output = _sample;
+    _sample = null;
+    await output?.cancelPlayback();
+  }
+
   Future<void> speakWithVoice(String content, String? voice) async {
     await stop();
     await _preparePlayer(narrating: false);
     final player = _player;
-    final bytes = await _fetch(content, voice);
+    final bytes = await _fetch(content, voice: voice, preview: true);
     if (player == _player) {
       await player?.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
     }

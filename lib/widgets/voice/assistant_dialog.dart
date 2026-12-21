@@ -5,6 +5,8 @@ import 'package:anx_reader/service/ai/hosted_search.dart';
 import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/widgets/ai/web_search.dart';
 import 'package:anx_reader/page/reader_handle.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
 import 'package:anx_reader/page/settings_page/voice.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
@@ -32,6 +34,7 @@ Future<void> openVoiceAssistant(BuildContext context, {String? excerpt}) {
     builder: (_) {
       final dialog = VoiceAssistantDialog(
         excerpt: selection,
+        bookKey: handle?.privacyKey,
         includeExcerpt: excerpt != null,
       );
       return handle == null
@@ -45,11 +48,12 @@ class VoiceAssistantDialog extends ConsumerStatefulWidget {
   const VoiceAssistantDialog({
     super.key,
     this.excerpt,
+    this.bookKey,
     this.includeExcerpt = false,
     this.store = VoiceConfig.device,
     this.startListening = true,
   });
-  final String? excerpt;
+  final String? excerpt, bookKey;
   final bool includeExcerpt;
   final DeviceStore store;
   final bool startListening;
@@ -65,7 +69,8 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
   AssistantChat? _chat;
   bool _recording = false;
   bool _busy = false;
-  late bool _include = widget.includeExcerpt;
+  late bool _include =
+      widget.includeExcerpt && Prefs().aiPrivacy.permits(AiData.bookText, widget.bookKey);
   String? _error;
   String? _lastQuestion;
   String? _answer;
@@ -177,10 +182,10 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
       final mode = chat.provider.searchMode(_searchChoice);
       final excerpt = _include ? widget.excerpt : null;
       final result = mode == SearchMode.off
-          ? await chat.ask(question, excerpt)
+          ? await chat.ask(question, excerpt, bookKey: widget.bookKey)
           : null;
       if (result == null) {
-        _webAnswer = await chat.askWeb(question, excerpt, mode);
+        _webAnswer = await chat.askWeb(question, excerpt, mode, bookKey: widget.bookKey);
       }
       if (!mounted) return;
       if (chat.providerId case final String id) {
@@ -196,6 +201,8 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
             ? '暂不支持这项调整或数值超出范围，未更改设置。'
             : result;
       }
+    } on AiPrivacyDenied catch (error) {
+      if (mounted) _error = L10n.of(context).privacyBlocked(error.data);
     } on SearchFailure catch (error) {
       if (mounted) _error = webSearchError(L10n.of(context), error);
     } catch (_) {
@@ -308,22 +315,28 @@ class _VoiceAssistantDialogState extends ConsumerState<VoiceAssistantDialog> {
                           ),
                         if (widget.excerpt case final String excerpt
                             when excerpt.isNotEmpty)
-                          CheckboxListTile(
-                            contentPadding: EdgeInsets.zero,
-                            controlAffinity: ListTileControlAffinity.leading,
-                            title: const Text('提问时附上选文'),
-                            subtitle: Text(
-                              excerpt,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+                          if (!Prefs().aiPrivacy.permits(AiData.bookText, widget.bookKey))
+                            AiPrivacyNotice(
+                              AiData.bookText,
+                              onReturn: () => setState(() => _include = false),
+                            )
+                          else
+                            CheckboxListTile(
+                              contentPadding: EdgeInsets.zero,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              title: const Text('提问时附上选文'),
+                              subtitle: Text(
+                                excerpt,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              value: _include,
+                              onChanged: _busy
+                                  ? null
+                                  : (value) {
+                                      setState(() => _include = value!);
+                                    },
                             ),
-                            value: _include,
-                            onChanged: _busy
-                                ? null
-                                : (value) {
-                                    setState(() => _include = value!);
-                                  },
-                          ),
                         const SizedBox(height: 16),
                         if (_recording)
                           RecordingPane(

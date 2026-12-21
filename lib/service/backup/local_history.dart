@@ -25,12 +25,17 @@ class _LocalPoint {
   );
 }
 
-/// App-private recovery points. Portable exports use a separate, user-chosen
-/// password. Neither the cloud account nor a WebDAV connection is required.
+/// App-private recovery points. The master key opens these offline too.
 class LocalHistory {
-  LocalHistory(this.source, this.store, {this.clock = DateTime.now});
+  LocalHistory(
+    this.source,
+    this.store, {
+    this.clock = DateTime.now,
+    required this.master,
+  });
   final LocalSource source;
   final DeviceStore store;
+  final VaultCipher Function() master;
   final DateTime Function() clock;
   static const _prefix = 'point-';
   static const _limit = 128 * 1024 * 1024;
@@ -43,6 +48,73 @@ class LocalHistory {
         ? 'local-history-mac-v3'
         : 'local-history-v1';
     return Directory(p.join(b.root.path, folder));
+  }
+
+  /// Bind an existing device archive only after authenticating every point.
+  /// A new archive uses the history subkey directly, with an empty proof.
+  Future<VaultCipher> _historyCipher(Directory dir, List<File> points) async {
+    const context = 'local-history/1/key';
+    final key = master();
+    final record = File(p.join(dir.path, 'library-key.v1'));
+    VaultCipher? old;
+    try {
+      if (await record.exists()) {
+        check(await record.length() <= 72, _broken);
+        final bytes = await vaultFrame(
+          key.call,
+          context,
+          await record.readAsBytes(),
+        );
+        try {
+          if (bytes.isEmpty) return key.copy();
+          check(bytes.length == 32, _broken);
+          return await VaultCipher.create(bytes as Uint8List);
+        } finally {
+          bytes.fillRange(0, bytes.length, 0);
+        }
+      }
+      final saved = points.isEmpty ? null : await store.read();
+      check(saved != null || points.isEmpty, _missing);
+      final bytes = saved == null ? Uint8List(0) : base64.decode(saved);
+      final tmp = File('${record.path}.${token()}.tmp');
+      try {
+        if (points.isNotEmpty) {
+          old = await VaultCipher.create(bytes);
+          for (final point in points) {
+            check(await point.length() <= _limit + 40, _broken);
+            final id = p.basename(point.path).substring(_prefix.length);
+            await vaultFrame(
+              old.call,
+              'local-history/1/$id',
+              await point.readAsBytes(),
+            );
+          }
+        }
+        await tmp.writeAsBytes(
+          await vaultFrame(key.call, context, bytes, seal: true),
+          flush: true,
+        );
+        final verified = await vaultFrame(
+          key.call,
+          context,
+          await tmp.readAsBytes(),
+        );
+        try {
+          check(same(verified, bytes), _broken);
+        } finally {
+          verified.fillRange(0, verified.length, 0);
+        }
+        await tmp.rename(record.path);
+        if (old != null) await store.delete();
+        return (old ?? key).copy();
+      } finally {
+        bytes.fillRange(0, bytes.length, 0);
+        if (await tmp.exists()) await tmp.delete();
+      }
+    } finally {
+      old?.dispose();
+      key.dispose();
+    }
   }
 
   Future<T> _use<T>(
@@ -70,15 +142,9 @@ class LocalHistory {
           .toList();
       if (files.isEmpty && ifEmpty != null) return ifEmpty();
       try {
-        final saved = await store.read();
-        check(saved != null || (create && files.isEmpty), _missing);
-        final bytes = saved == null ? randomBytes(32) : base64.decode(saved);
-        try {
-          if (saved == null) await store.write(base64.encode(bytes));
-          cipher = await VaultCipher.create(bytes);
-        } finally {
-          bytes.fillRange(0, bytes.length, 0);
-        }
+        cipher = await _historyCipher(dir, files);
+      } on VaultFailure {
+        rethrow;
       } catch (_) {
         throw VaultFailure(_missing);
       }
@@ -159,7 +225,7 @@ class LocalHistory {
         final hash = catalog.digest(e.key);
         if (blobs.containsKey(hash)) continue;
         final key = 'book/$hash';
-        final size = await e.value.length();
+        final size = await e.value.contentLength();
         for (final point in points) {
           final old = point.blobs[hash] as Json?;
           if (old == null) continue;
@@ -173,7 +239,7 @@ class LocalHistory {
           }
         }
         if (blobs.containsKey(hash)) continue;
-        final entry = await cache.stage(key, size, e.value.openRead());
+        final entry = await cache.stage(key, size, e.value.openContent());
         final id = entry['id'] as String;
         staged.add(id);
         final stored = File(p.join(dir.path, 'send-$id'));
@@ -260,9 +326,11 @@ class LocalHistory {
         final name = entry.key, hash = entry.value as String;
         final info = point.blobs[hash] as Json;
         final book = BookObject('book/$hash', info['size'], info);
-        final file = File(p.join(work.path, '${token()}${p.extension(name)}'));
+        final file = File(
+          p.join(work.path, 'object-${token()}${p.extension(name)}'),
+        );
         try {
-          await cache.stagedPlain(book).pipe(file.openWrite());
+          await file.storeContent(book.size, cache.stagedPlain(book));
           check(await _hash(file) == hash, _broken);
         } on FileSystemException {
           throw VaultFailure('无法还原备份文件，请检查剩余空间或尝试其他版本。');

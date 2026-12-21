@@ -8,6 +8,8 @@ import 'package:anx_reader/enums/ai_prompts.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/models/statistic_data_model.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:anx_reader/service/ai/reading_analysis.dart';
@@ -41,6 +43,15 @@ class ReadingAnalysisDialog extends ConsumerStatefulWidget {
 class _AnalysisState extends ConsumerState<ReadingAnalysisDialog> {
   static const _identifier = AiPrompts.readingAnalysis;
   final _prompt = TextEditingController(text: Prefs().getAiPrompt(_identifier));
+  late Future<ReadingStatistics> _statistics = widget.statistics;
+  void _reload(ReadingStatistics data) {
+    setState(() {
+      _statistics = readingTimeDao.database.then(
+        (db) => ReadingStatistics.load(db, data.period),
+      );
+    });
+  }
+
   bool _includeBooks = false;
   bool _confirming = false;
   bool _leaving = false;
@@ -70,9 +81,11 @@ class _AnalysisState extends ConsumerState<ReadingAnalysisDialog> {
       _confirming = true;
       _notice = '';
     });
+    bool allowed() => request.allowed;
     bool unchanged() =>
         mounted &&
         !_leaving &&
+        allowed() &&
         ModelGateway.resolve(providers: ref.read(aiProvidersProvider)) ==
             request.provider;
 
@@ -87,7 +100,9 @@ class _AnalysisState extends ConsumerState<ReadingAnalysisDialog> {
       }
       if (!mounted || _leaving) return;
       if (!unchanged()) {
-        setState(() => _notice = '接收模型已变更，请核对后重新发送。');
+        setState(
+          () => _notice = allowed() ? '接收模型已变更，请核对后重新发送。' : '隐私设置已变更，请核对后重新发送。',
+        );
         return;
       }
     } catch (_) {
@@ -116,6 +131,10 @@ class _AnalysisState extends ConsumerState<ReadingAnalysisDialog> {
         ref
             .read(aiProvidersProvider.notifier)
             .advanceKeyIndex(request.provider.id, sent: request.provider);
+      }
+    } on AiPrivacyDenied catch (error) {
+      if (mounted && _run == run) {
+        setState(() => _notice = L10n.of(context).privacyBlocked(error.data));
       }
     } catch (_) {
       if (run.job.current) {
@@ -180,14 +199,21 @@ class _AnalysisState extends ConsumerState<ReadingAnalysisDialog> {
               if (result == null)
                 Expanded(
                   child: FutureBuilder<ReadingStatistics>(
-                    future: widget.statistics,
+                    future: _statistics,
                     builder: (context, snapshot) {
                       if (snapshot.hasError) {
                         return const Center(child: Text('读取统计失败，请关闭后重试。'));
                       }
                       final data = snapshot.data;
-                      if (data == null) {
+                      if (data == null || snapshot.connectionState != ConnectionState.done) {
                         return const Center(child: CircularProgressIndicator());
+                      }
+                      final privacy = Prefs().aiPrivacy;
+                      if (!privacy.available(AiData.readingInfo, AiExtra.activity)) {
+                        return Center(child: AiPrivacyNotice(AiData.readingInfo, onReturn: () => _reload(data)));
+                      }
+                      if (!data.compatible(privacy)) {
+                        return Center(child: TextButton(onPressed: () => _reload(data), child: const Text('隐私设置已变更，重新统计')));
                       }
                       if (data.seconds == 0) {
                         return Center(
@@ -214,6 +240,7 @@ class _AnalysisState extends ConsumerState<ReadingAnalysisDialog> {
   }
 
   Widget _form(ReadingStatistics data, AiProvider? provider) {
+    final privacy = Prefs().aiPrivacy;
     final theme = Theme.of(context);
     final prompt = _prompt.text.trim();
     final ready = provider != null && provider.canSend;
@@ -264,8 +291,11 @@ class _AnalysisState extends ConsumerState<ReadingAnalysisDialog> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          '阅读 ${data.days} 天  ·  ${data.bookCount} 本书  ·  ${data.notes} 条笔记和标注',
+                          '阅读 ${data.days} 天  ·  ${data.bookCount} 本书'
+                          '${privacy.available(AiData.notes, AiExtra.counts) ? "  ·  ${data.notes} 条笔记和标注" : ""}',
                         ),
+                        if (privacy.rule(AiData.readingInfo).filtered || privacy.rule(AiData.notes).filtered)
+                          const Text('仅统计隐私设置允许的图书和笔记'),
                       ],
                     ),
                   ),

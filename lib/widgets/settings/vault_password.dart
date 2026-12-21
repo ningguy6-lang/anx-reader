@@ -10,10 +10,17 @@ class VaultPasswordField extends StatefulWidget {
     this.enabled = true,
     this.onEdit,
     this.last = false,
+    this.label = '加密密码',
+    this.autofocus = false,
+    this.onSubmit,
+    this.showRules = true,
   });
   final TextEditingController controller;
   final TextEditingController? match;
   final bool enabled, last;
+  final String label;
+  final bool autofocus, showRules;
+  final VoidCallback? onSubmit;
   final VoidCallback? onEdit;
   @override
   State<VaultPasswordField> createState() => _VaultPasswordFieldState();
@@ -25,9 +32,13 @@ class _VaultPasswordFieldState extends State<VaultPasswordField> {
   @override
   Widget build(BuildContext context) {
     final confirm = widget.match != null;
-    final label = confirm ? '确认加密密码' : '加密密码';
+    final label = confirm ? '确认${widget.label}' : widget.label;
     return TextFormField(
       controller: widget.controller,
+      autofocus: widget.autofocus,
+      onFieldSubmitted: (_) {
+        if (widget.enabled && (confirm || widget.last)) widget.onSubmit?.call();
+      },
       enabled: widget.enabled,
       obscureText: !show,
       autocorrect: false,
@@ -54,12 +65,14 @@ class _VaultPasswordFieldState extends State<VaultPasswordField> {
       validator: (input) {
         final value = input ?? '';
         if (!confirm) return passwordError(value);
-        if (value.isEmpty) return '请再次输入加密密码';
-        return value == widget.match!.text ? null : '两次输入的加密密码不一致';
+        if (value.isEmpty) return '请再次输入${widget.label}';
+        return value == widget.match!.text ? null : '两次输入的${widget.label}不一致';
       },
       decoration: InputDecoration(
         labelText: label,
-        helperText: confirm ? null : '12 到 128 位，仅限英文字母、数字和英文半角符号，不含空格',
+        helperText: confirm || !widget.showRules
+            ? null
+            : '12 到 128 位，仅限英文字母、数字和英文半角符号，不含空格',
         helperMaxLines: 2,
         errorMaxLines: 2,
         border: const OutlineInputBorder(),

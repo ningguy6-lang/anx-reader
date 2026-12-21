@@ -1,3 +1,4 @@
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -16,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'ai_permissions.dart';
 
 const model = AiProvider(
   id: 'fake',
@@ -65,7 +67,11 @@ void main() {
   late SelectionModel generate;
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({'locale': 'zh-CN', 'aiRpm': 0});
+    SharedPreferences.setMockInitialValues({
+      'locale': 'zh-CN',
+      'aiRpm': 0,
+      'aiPrivacy': privacyFixture({AiExtra.context}),
+    });
     await Prefs().initPrefs();
     Prefs().saveAiProviders([model]);
     Prefs().selectedAiService = model.id;

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/widgets/bookshelf/vault_book_actions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -195,12 +197,49 @@ void main() {
       final fields = find.byType(TextField);
       expect(fields, findsNWidgets(3));
       expect(tester.widget<TextField>(fields.last).obscureText, isTrue);
-      await tester.enterText(fields.first, 'http://invalid.example');
+      await tester.enterText(fields.first, 'ftp://invalid.example');
       await tester.enterText(fields.at(1), 'name');
       await tester.enterText(fields.last, 'temporary');
       await tester.tap(find.text('读取原版书架'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('请填写原版的 HTTPS'), findsOneWidget);
+      expect(find.textContaining('https:// 或 http://'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.enterText(fields.first, 'http://invalid.example:8080/dav');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('文件本身的加密状态不变'), findsOneWidget);
+      var attempts = 0;
+      await HttpOverrides.runZoned(
+        () async {
+          for (final action in ['取消', '本次使用 HTTP']) {
+            await tester.tap(find.text('读取原版书架'));
+            await tester.pumpAndSettle();
+            final dialog = find.byType(AlertDialog);
+            expect(dialog, findsOneWidget);
+            expect(
+              find.textContaining('http://invalid.example:8080\n'),
+              findsOneWidget,
+            );
+            expect(find.textContaining('已加密的文件仍是密文'), findsOneWidget);
+            expect(find.textContaining('原版书库中未加密的内容'), findsOneWidget);
+            expect(find.textContaining('公网建议使用 HTTPS'), findsOneWidget);
+            expect(find.textContaining('正在查找原版书库'), findsNothing);
+            expect(attempts, 0);
+            await tester.tap(
+              find.descendant(of: dialog, matching: find.text(action)),
+            );
+            await tester.pumpAndSettle();
+            expect(dialog, findsNothing);
+            expect(attempts, action == '取消' ? 0 : 1);
+          }
+        },
+        createHttpClient: (_) {
+          attempts++;
+          throw const SocketException('test connection stopped');
+        },
+      );
+      await tester.enterText(fields.first, 'https://invalid.example/dav');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('文件本身的加密状态不变'), findsNothing);
       expect(session.account, isNull);
       expect(session.busy, isFalse);
       await tester.pageBack();
@@ -278,12 +317,19 @@ void main() {
         ),
       ),
     );
-    for (final label in ['WebDAV 地址', '用户名', 'WebDAV 密码', '加密密码', '确认加密密码']) {
+    expect(find.text('本地书库加密'), findsOneWidget);
+    expect(find.text('WebDAV 地址'), findsNothing);
+    await tester.tap(find.text('连接云存储'));
+    await tester.pumpAndSettle();
+    for (final label in ['WebDAV 地址', '用户名', 'WebDAV 密码', '确认书库主密码']) {
       expect(find.text(label), findsOneWidget);
     }
     expect(find.text('在此设备上记住密码'), findsOneWidget);
-    expect(session.remember, isTrue);
+    expect(session.remember, isFalse);
     expect(find.text('自动同步'), findsOneWidget);
+    await tester.tap(find.text('在此设备上记住密码'));
+    await tester.pumpAndSettle();
+    expect(session.remember, isTrue);
     await tester.tap(find.text('在此设备上记住密码'));
     await tester.pumpAndSettle();
     expect(session.remember, isFalse);
@@ -304,7 +350,7 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(find.textContaining('至少需要 12'), findsOneWidget);
-    expect(find.text('请再次输入加密密码'), findsOneWidget);
+    expect(find.text('请再次输入书库主密码'), findsOneWidget);
     await tester.enterText(fields.first, 'a' * 129);
     await tester.pumpAndSettle();
     expect(find.textContaining('最多允许 128'), findsOneWidget);
@@ -342,14 +388,15 @@ void main() {
     await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
-    expect(find.text('两次输入的加密密码不一致'), findsOneWidget);
+    expect(find.text('两次输入的书库主密码不一致'), findsOneWidget);
     expect(find.textContaining('请填写 WebDAV'), findsNothing);
     await tester.enterText(fields.last, good);
     await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(find.textContaining('请填写 WebDAV'), findsOneWidget);
-    await tester.tap(find.byTooltip('显示加密密码'));
+    await tester.ensureVisible(find.byTooltip('显示书库主密码'));
+    await tester.tap(find.byTooltip('显示书库主密码'));
     await tester.pumpAndSettle();
     expect(tester.widget<EditableText>(editable.first).obscureText, isFalse);
     expect(tester.widget<EditableText>(editable.last).obscureText, isTrue);
@@ -379,6 +426,9 @@ void main() {
           home: Scaffold(body: SyncSetting(session: session)),
         ),
       );
+      await tester.ensureVisible(find.text('连接云存储'));
+      await tester.tap(find.text('连接云存储'));
+      await tester.pumpAndSettle();
       final picker = find.byType(DropdownButton<VaultBackend>);
       Future<void> choose(VaultBackend backend) async {
         await tester.ensureVisible(picker);
@@ -466,6 +516,7 @@ void main() {
             );
           },
         );
+        await seed.setRemember(true);
         await seed.synchronize(
           endpoint: const VaultAccount.webdav(
             address: 'https://example.test/',
@@ -498,7 +549,8 @@ void main() {
       await tester.tap(find.text('锁定并清除本机保存的密钥'));
       await tester.pumpAndSettle();
       expect(store.data, isNull);
-      expect(find.byType(TextFormField), findsNWidgets(2));
+      expect(find.byType(TextFormField), findsNothing);
+      expect(find.text('连接云存储'), findsOneWidget);
       expect(find.text('reader'), findsNothing);
       expect(restored.unlocked, isFalse);
     },

@@ -34,7 +34,11 @@ Future<void> showSyncStatusBottomSheet(
                     ? vault.message
                     : vault.unlocked
                     ? '书架、封面、笔记和进度会一起同步。原书按需下载。'
-                    : '请在同步设置中连接或解锁书库。',
+                    : vault.hasMaster
+                    ? '书库主密码已解锁。连接云存储后即可同步。'
+                    : vault.configured
+                    ? '请在同步设置中解锁书库并连接云存储。'
+                    : '已有云端书库请使用原加密密码。连接云存储后即可同步。',
               ),
               const SizedBox(height: 16),
               if (vault.unlocked || vault.busy)

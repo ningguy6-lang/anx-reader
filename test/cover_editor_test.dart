@@ -29,7 +29,9 @@ void main() {
   late List<http.Request> sent;
   late File input;
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'aiPrivacy': ['readingInfo'],
+    });
     await Prefs().initPrefs();
     saved = [];
     sent = [];
@@ -119,6 +121,34 @@ void main() {
     expect(find.text('新封面预览'), findsOneWidget);
     expect(saved, isEmpty);
   }
+
+  testWidgets(
+    'private cover prompts omit book details and reject a stale prefill',
+    (tester) async {
+      await start(tester);
+      await press(tester, 'AI 生成');
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('cover-prompt')))
+            .controller!
+            .text,
+        contains('东风'),
+      );
+      await Prefs().saveAiPrivacy({});
+      await press(tester, '生成封面');
+      await tester.pumpAndSettle();
+      expect(sent, isEmpty);
+      expect(find.textContaining('未获授权'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await start(tester);
+      await press(tester, 'AI 生成');
+      await press(tester, '生成封面');
+      await waitPreview(tester);
+      final body = utf8.decode(sent.single.bodyBytes);
+      expect(body, isNot(contains('东风')));
+      expect(body, isNot(contains('测试作者')));
+    },
+  );
 
   testWidgets(
     'phone uses optional WebP preset and editable art direction without overwriting prompt or changing the model',

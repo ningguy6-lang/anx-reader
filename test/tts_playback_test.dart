@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/settings_page/narrate.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
 import 'package:anx_reader/service/tts/cloud_tts.dart';
 import 'package:anx_reader/service/tts/online_tts.dart';
@@ -20,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'ai_permissions.dart';
 
 class _Store implements DeviceStore {
   String? value;
@@ -78,7 +80,9 @@ class _Audio extends Fake implements AudioPlayer {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'aiPrivacy': privacyFixture({AiExtra.narration}),
+    });
     await Prefs().initPrefs();
   });
 
@@ -309,6 +313,10 @@ void main() {
         expect(requests, 0);
         await provider.saveKey('temporary-test-value');
         expect(await speak(), [1, 2, 3]);
+        await Prefs().saveAiPrivacy({});
+        await expectLater(speak(), throwsA(isA<AiPrivacyDenied>()));
+        expect(requests, 1);
+        await Prefs().saveAiPrivacy({AiData.bookText});
         expect(sent.followRedirects, isFalse);
         expect(sent.url.scheme, 'https');
         final body = jsonDecode(utf8.decode(sent.bodyBytes));

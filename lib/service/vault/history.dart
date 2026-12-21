@@ -340,11 +340,11 @@ extension VaultRecovery on Vault {
             files[key] = await _books.download(BookObject.fromEvent(event));
             recovered.add(event['id']);
           } else {
-            final file = files[key] = _file('recover-${token()}');
-            await _legacy(event).pipe(file.openWrite());
+            final file = files[key] = _file('recover-${token()}.anx-part');
+            await file.storeContent(event['value']['size'], _legacy(event));
             check(
-              await file.length() == event['value']['size'] &&
-                  'book/${await sha256.bind(file.openRead()).first}' == key,
+              await file.contentLength() == event['value']['size'] &&
+                  'book/${await sha256.bind(file.openContent()).first}' == key,
               '旧版原书校验失败',
             );
           }

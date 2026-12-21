@@ -1,9 +1,44 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'dart:math' as math;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/models/book.dart';
+import 'package:anx_reader/service/local_library/files.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+/// Keep Flutter's coalescing and eviction, but never give a decoder a path to
+/// ciphertext. Each replacement cover already gets a new, immutable name.
+class _ProtectedCover extends ImageProvider<_ProtectedCover> {
+  _ProtectedCover(this.file) : session = LibraryObjects.current;
+  final File file;
+  final LibraryObjects? session;
+
+  @override
+  Future<_ProtectedCover> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _ProtectedCover key,
+    ImageDecoderCallback decode,
+  ) => MultiFrameImageStreamCompleter(codec: _decode(decode), scale: 1);
+
+  Future<ui.Codec> _decode(ImageDecoderCallback decode) async {
+    final bytes = await file.contentBytes();
+    if (session != LibraryObjects.current) throw StateError('书库已锁定');
+    return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ProtectedCover &&
+      session == other.session &&
+      file.path == other.file.path;
+  @override
+  int get hashCode => Object.hash(session, file.path);
+}
 
 class BookCover extends StatelessWidget {
   const BookCover({
@@ -109,9 +144,12 @@ class BookCover extends StatelessWidget {
         );
       },
     );
-    final child = Image.file(
-      file,
-      cacheWidth: cacheWidth,
+    final child = Image(
+      image: ResizeImage.resizeIfNeeded(
+        cacheWidth,
+        null,
+        file.protectedContent ? _ProtectedCover(file) : FileImage(file),
+      ),
       fit: BoxFit.cover,
       width: double.infinity,
       height: double.infinity,

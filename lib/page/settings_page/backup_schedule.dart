@@ -1,6 +1,7 @@
 import 'package:anx_reader/service/backup/local_backup.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/service/vault/transport.dart';
+import 'package:anx_reader/widgets/settings/library_security.dart';
 import 'package:anx_reader/widgets/settings/local_backup.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:flutter/material.dart';
@@ -56,6 +57,8 @@ class BackupTimingTile extends StatelessWidget {
         subtitle: Text(
           local && !schedule.timing.enabled
               ? '已关闭 · 设置备份时间或找回本机版本'
+              : local && session.library != null && !session.hasMaster
+              ? '已暂停 · 解锁书库后继续'
               : timingSummary(schedule.timing),
         ),
         trailing: const Icon(Icons.chevron_right_rounded),
@@ -78,7 +81,13 @@ class BackupSchedulePage extends StatelessWidget {
   final bool local;
   String get title => local ? '本地自动备份' : '云端同步时机';
 
+  bool get _locked => local && session.library != null && !session.hasMaster;
+
+  Future<bool> _ready(BuildContext context) async =>
+      !_locked || await requestLibraryKey(context, session);
+
   Future<void> _history(BuildContext context) async {
+    if (!await _ready(context) || !context.mounted) return;
     String message = '';
     try {
       await session.withBackup(() async {
@@ -235,7 +244,12 @@ class BackupSchedulePage extends StatelessWidget {
                               style: theme.textTheme.titleMedium,
                             ),
                             onChanged: enabled
-                                ? (v) => edit(current.copyWith(enabled: v))
+                                ? (v) async {
+                                    if (v && !await _ready(context)) return;
+                                    if (context.mounted) {
+                                      edit(current.copyWith(enabled: v));
+                                    }
+                                  }
                                 : null,
                             value: current.enabled,
                           ),
@@ -244,6 +258,12 @@ class BackupSchedulePage extends StatelessWidget {
                             const Text('还没有选择触发条件，请在下方选择。'),
                           if (!local && !session.unlocked)
                             const Text('连接并解锁云端书库后生效。'),
+                          if (_locked && current.enabled)
+                            TextButton.icon(
+                              onPressed: enabled ? () => _ready(context) : null,
+                              icon: const Icon(Icons.lock_open_rounded),
+                              label: const Text('解锁书库以恢复自动备份'),
+                            ),
                           if (last != null)
                             Text(
                               '上次成功检查  ${_date(last)}',
@@ -261,7 +281,7 @@ class BackupSchedulePage extends StatelessWidget {
                   const SizedBox(height: 12),
                   Text(
                     local
-                        ? '开启时先备份一次。只备份已下载的书和相关记录，原书和封面没有变化时会重复使用已有副本。备份由本机安全存储保护。卸载应用或丢失设备后可能无法恢复，换机请使用本地导出。'
+                        ? '开启后先备份一次。书库主密码保护本机版本，解锁后自动备份已下载的书和相关记录。未变动的原书和封面会复用已有副本。换机请使用本地导出。'
                         : '书库有变化时才上传。启动或回到前台时也可以检查其他设备的新进度。关闭自动同步后仍可手动同步。',
                     style: theme.textTheme.bodySmall,
                   ),
@@ -272,7 +292,14 @@ class BackupSchedulePage extends StatelessWidget {
                       runSpacing: 6,
                       children: [
                         FilledButton.tonalIcon(
-                          onPressed: enabled ? session.backupNow : null,
+                          onPressed: enabled
+                              ? () async {
+                                  if (await _ready(context) &&
+                                      context.mounted) {
+                                    await session.backupNow();
+                                  }
+                                }
+                              : null,
                           icon: const Icon(Icons.save_outlined, size: 19),
                           label: const Text('立即备份'),
                         ),

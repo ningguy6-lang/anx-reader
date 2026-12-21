@@ -55,6 +55,6 @@ final AiToolDefinition chapterContentByHrefToolDefinition = AiToolDefinition(
   descriptionBuilder: (L10n l10n) => l10n.aiToolChapterContentByHrefDescription,
   build: (context) => ChapterContentByHrefTool(
     context.ref,
-    const ChapterContentRepository(),
+    ChapterContentRepository(context.privacy),
   ).tool,
 );

@@ -7,6 +7,7 @@ import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/enums/translation_mode.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
 import 'package:anx_reader/service/ai/model_gateway.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/service/ai/prompt_generate.dart';
 import 'package:anx_reader/service/translate/index.dart';
@@ -116,7 +117,7 @@ class ReadingTranslationOptions {
 /// One approved book session, with at most one paid batch in flight.
 /// The webview supplies text only. Provider, limits and permissions stay native.
 class ReadingTranslationSession {
-  ReadingTranslationSession(this.options, {this.model, this.lookup})
+  ReadingTranslationSession(this.options, {this.model, this.lookup, this.bookKey})
     : instruction = Prefs().getAiPrompt(AiPrompts.fullTextTranslate) {
     if (options.ai && !TranslationModelSession.configured(model?.provider)) {
       throw StateError('AI not configured');
@@ -128,6 +129,7 @@ class ReadingTranslationSession {
   }
 
   ReadingTranslationOptions options;
+  final String? bookKey;
   final TranslationModelSession? model;
   final Future<List<String>> Function(String term, String source)? lookup;
   final String instruction;
@@ -146,6 +148,7 @@ class ReadingTranslationSession {
     String nearby, {
     int page = 0,
   }) async {
+    Prefs().aiPrivacy.require(AiData.bookText, bookKey: bookKey, extra: AiExtra.context);
     if (page < 0 || page > options.ahead) throw StateError('未授权预译');
     final sourceGrant = page == 0 ? ReadingGrant.visible : ReadingGrant.ahead;
     if (_running || _closed) throw StateError('Inactive or busy');
@@ -159,7 +162,7 @@ class ReadingTranslationSession {
     _running = true;
     try {
       if (!options.ai) {
-        final result = await options.service.provider
+        final result = await options.service.provider.forBook(bookKey, fullText: true)
             .translateStream(
               paragraphs.single,
               options.from,

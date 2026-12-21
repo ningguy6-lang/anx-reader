@@ -41,6 +41,6 @@ final AiToolDefinition currentChapterContentToolDefinition = AiToolDefinition(
       l10n.aiToolCurrentChapterContentDescription,
   build: (context) => CurrentChapterContentTool(
     context.ref,
-    const ChapterContentRepository(),
+    ChapterContentRepository(context.privacy),
   ).tool,
 );

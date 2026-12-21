@@ -92,6 +92,7 @@ class ThinkingControl extends StatelessWidget {
     required this.selected,
     required this.onChanged,
     this.settings = false,
+    this.settingsBuilder,
     this.custom = false,
   });
   final String model;
@@ -99,6 +100,7 @@ class ThinkingControl extends StatelessWidget {
   final AiReasoningEffort selected;
   final ValueChanged<AiReasoningEffort>? onChanged;
   final bool settings;
+  final Widget Function(String value, VoidCallback pick)? settingsBuilder;
   final bool custom;
 
   @override
@@ -200,6 +202,9 @@ class ThinkingControl extends StatelessWidget {
       }
     }
 
+    if (settingsBuilder != null && onChanged != null) {
+      return settingsBuilder!(l.effortName(current), pick);
+    }
     if (settings) {
       return ListTile(
         key: const ValueKey('model-effort-settings'),

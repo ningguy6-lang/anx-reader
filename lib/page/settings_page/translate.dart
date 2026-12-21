@@ -443,7 +443,6 @@ class TranslateSettingItem extends StatefulWidget {
 
 class _TranslateSettingItemState extends State<TranslateSettingItem> {
   bool isExpanded = false;
-  static const testText = "Hello, world!";
   static const languageTextStyle = TextStyle(
     fontSize: 16,
     fontWeight: FontWeight.bold,
@@ -552,12 +551,9 @@ class _TranslateSettingItemState extends State<TranslateSettingItem> {
                                           ],
                                         ),
                                         const Divider(),
-                                        const Text(testText),
+                                        const Text(translationSample),
                                         const Icon(Icons.arrow_downward),
-                                        translateText(
-                                          testText,
-                                          service: widget.service,
-                                        ),
+                                        testTranslation(widget.service),
                                       ],
                                     ),
                                   ),

@@ -1,5 +1,8 @@
 import 'dart:io';
 
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/page/settings_page/ai.dart';
@@ -50,8 +53,11 @@ class CoverEditor extends ConsumerStatefulWidget {
 }
 
 class _CoverEditorState extends ConsumerState<CoverEditor> {
+  late final _includesBookInfo = Prefs().aiPrivacy.permits(AiData.readingInfo, widget.book.privacyKey);
   late final _prompt = TextEditingController(
-    text: coverPrompt(widget.book.title, widget.book.author),
+    text: _includesBookInfo
+        ? coverPrompt(widget.book.title, widget.book.author)
+        : '设计一张图书封面，画面铺满，正视平面设计，不要书本样机或边框。',
   );
   final _scroll = ScrollController();
   bool _ai = false, _picking = false, _saving = false, _closed = false;
@@ -156,6 +162,8 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
     try {
       final image = await request.generate(
         prompt: _prompt.text,
+        includesBookInfo: _includesBookInfo,
+        bookKey: widget.book.privacyKey,
         model: selection.model,
         options: _options,
         onPartialImage: (preview) {
@@ -173,6 +181,8 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
       _generated = image;
       _revealPreview();
       registry.advanceKeyIndex(selection.account.id, sent: selection.account);
+    } on AiPrivacyDenied catch (error) {
+      if (mounted) _error = L10n.of(context).privacyBlocked(error.data);
     } catch (error) {
       if (!_closed && _request == request) {
         _error = !active()
@@ -414,6 +424,7 @@ class _CoverEditorState extends ConsumerState<CoverEditor> {
                   });
                 },
         ),
+        if (!_includesBookInfo) Text('已按隐私设置省略书名和作者。', style: style),
         Text('只发送上方提示词和生成参数，不上传原书、旧封面或笔记。每次生成一张，服务商可能收费。', style: style),
         if (account?.id == zhipuPreset.id)
           Text('将从智谱返回的链接下载图片，下载时不携带密钥。', style: style),

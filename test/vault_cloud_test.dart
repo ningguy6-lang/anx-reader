@@ -131,6 +131,7 @@ void main() {
     }
 
     final first = make();
+    await first.setRemember(true);
     expect(
       await first.synchronize(endpoint: s3, appToken: _s3, password: _password),
       isTrue,

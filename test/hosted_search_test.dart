@@ -11,6 +11,8 @@ import 'package:anx_reader/providers/ai_chat.dart';
 import 'package:anx_reader/providers/ai_history.dart';
 import 'package:anx_reader/service/ai/ai_history.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
+import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:anx_reader/service/ai/web_answer.dart';
 import 'package:anx_reader/service/translate/index.dart';
 import 'package:anx_reader/service/translate/reading_translation.dart';
@@ -25,6 +27,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:langchain_core/chat_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'ai_permissions.dart';
 
 const ds = AiProvider(
   id: 'custom',
@@ -103,6 +107,22 @@ class _History extends AiHistoryNotifier {
   }
 }
 
+extension on HostedSearch {
+  Future<WebAnswer> askInput(List<ChatMessage> input) async {
+    final ReadingJob job;
+    try {
+      job = ReadingJob(
+        provider,
+        grants: {ReadingGrant.input, ReadingGrant.web},
+        active: () => !cancelled,
+      );
+    } on StateError {
+      throw const SearchFailure();
+    }
+    return ask(input, request: job);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Dio dio;
@@ -112,7 +132,11 @@ void main() {
   HostedSearch search(AiProvider p, SearchMode mode) =>
       HostedSearch(p, mode, client: dio);
   setUp(() async {
-    SharedPreferences.setMockInitialValues({'locale': 'zh-CN', 'aiRpm': 0});
+    SharedPreferences.setMockInitialValues({
+      'locale': 'zh-CN',
+      'aiRpm': 0,
+      'aiPrivacy': privacyFixture({AiExtra.context}),
+    });
     await Prefs().initPrefs();
     Prefs().saveAiProviders([ds]);
     Prefs().selectedAiService = ds.id;
@@ -162,7 +186,7 @@ void main() {
         final p = custom
             .copyWith(url: url)
             .chooseEffort(AiReasoningEffort.xhigh);
-        final answer = await search(p, SearchMode.configured).ask(turns);
+        final answer = await search(p, SearchMode.configured).askInput(turns);
         final request = sent.last;
         expect(request.uri.toString(), url);
         expect(request.followRedirects, isFalse);
@@ -184,11 +208,12 @@ void main() {
     () async {
       final p = custom
           .copyWith(
-            url: 'https://gateway.invalid:8080/dev/responses?version=beta',
+            protocol: AiProtocol.responses,
+            url: 'https://gateway.invalid:8080/dev/invoke?version=beta',
           )
           .chooseEffort(AiReasoningEffort.high);
       reply = responses;
-      await search(p, SearchMode.configured).ask(turns);
+      await search(p, SearchMode.configured).askInput(turns);
       expect(sent.single.uri.toString(), p.url);
       expect(sent.single.data['reasoning'], {'effort': 'high'});
       expect(sent.single.data['input'].last['content'], 'question');
@@ -211,7 +236,10 @@ void main() {
           },
         ],
       };
-      final answer = await search(claude, SearchMode.configured).ask(turns);
+      final answer = await search(
+        claude,
+        SearchMode.configured,
+      ).askInput(turns);
       expect(answer.sources.single.title, 'Example');
       final request = sent.last;
       expect(request.uri.toString(), claude.url);
@@ -236,12 +264,12 @@ void main() {
         custom.copyWith(url: 'file:///invalid'),
       ]) {
         await expectLater(
-          search(p, SearchMode.configured).ask(turns),
+          search(p, SearchMode.configured).askInput(turns),
           throwsA(isA<SearchFailure>()),
         );
       }
       await expectLater(
-        search(custom, SearchMode.off).ask(turns),
+        search(custom, SearchMode.off).askInput(turns),
         throwsA(isA<SearchFailure>()),
       );
       expect(sent, isEmpty);
@@ -261,7 +289,7 @@ void main() {
           },
         };
         try {
-          await search(custom, SearchMode.configured).ask(turns);
+          await search(custom, SearchMode.configured).askInput(turns);
           fail('Expected a rejection');
         } on SearchFailure catch (error) {
           final message = webSearchError(labels, error);
@@ -288,7 +316,7 @@ void main() {
         search(
           custom.copyWith(protocol: AiProtocol.claude),
           SearchMode.configured,
-        ).ask(turns),
+        ).askInput(turns),
         throwsA(
           isA<SearchFailure>().having(
             (e) => e.failure?.code,
@@ -304,25 +332,25 @@ void main() {
   test(
     'configured web chat preserves model effort and provider wire format',
     () async {
-      await search(ds, SearchMode.configured).ask(turns);
+      await search(ds, SearchMode.configured).askInput(turns);
       expect(sent.last.data, isNot(contains('thinking')));
       await search(
         ds.chooseEffort(AiReasoningEffort.none),
         SearchMode.configured,
-      ).ask(turns);
+      ).askInput(turns);
       expect(sent.last.data['thinking'], {'type': 'disabled'});
       expect(sent.last.data, isNot(contains('reasoning_effort')));
       await search(
         ds.chooseEffort(AiReasoningEffort.low),
         SearchMode.configured,
-      ).ask(turns);
+      ).askInput(turns);
       expect(sent.last.data['reasoning_effort'], 'low');
       expect(sent.last.data['tools'].single['type'], 'deepseek_web_search');
       reply = responses;
       await search(
         gpt.chooseEffort(AiReasoningEffort.xhigh),
         SearchMode.configured,
-      ).ask(turns);
+      ).askInput(turns);
       expect(sent.last.data['reasoning'], {'effort': 'xhigh'});
       expect(sent.last.data, isNot(contains('reasoning_effort')));
     },
@@ -330,7 +358,7 @@ void main() {
 
   test('DeepSeek ordinary vs deep use server search only, code point citations and clean history', () async {
     for (final mode in [SearchMode.standard, SearchMode.deep]) {
-      final result = await search(ds, mode).ask(turns);
+      final result = await search(ds, mode).askInput(turns);
       final request = sent.last;
       expect(request.uri.toString(), ds.url);
       expect(request.followRedirects, isFalse);
@@ -359,7 +387,7 @@ void main() {
 
   test('Responses API and dedicated OpenAI chat search are distinct; Ark uses its own endpoint', () async {
     reply = responses;
-    final result = await search(gpt, SearchMode.deep).ask(turns);
+    final result = await search(gpt, SearchMode.deep).askInput(turns);
     expect(result.sources.single.url.host, 'example.org');
     final o = sent.single;
     expect(o.uri.toString(), 'https://api.openai.com/v1/responses');
@@ -370,7 +398,7 @@ void main() {
     expect(o.data['messages'], isNull);
     expect(o.data['input'].last['content'], 'question');
     expect(o.data['reasoning'], {'effort': 'high'});
-    await search(gpt, SearchMode.standard).ask(turns);
+    await search(gpt, SearchMode.standard).askInput(turns);
     expect(sent.last.data['reasoning'], {'effort': 'low'});
     await search(
       ds.copyWith(
@@ -378,7 +406,7 @@ void main() {
         url: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
       ),
       SearchMode.standard,
-    ).ask(turns);
+    ).askInput(turns);
     expect(
       sent.last.uri.toString(),
       'https://ark.cn-beijing.volces.com/api/v3/responses',
@@ -388,7 +416,7 @@ void main() {
     await search(
       gpt.copyWith(model: 'gpt-5-search-api'),
       SearchMode.standard,
-    ).ask(turns);
+    ).askInput(turns);
     expect(sent.last.uri.path, '/v1/chat/completions');
     expect(sent.last.data['web_search_options'], isEmpty);
     expect(sent.last.data['tools'], isNull);
@@ -412,7 +440,7 @@ void main() {
           },
         ],
       };
-      final result = await search(claude, SearchMode.standard).ask(turns);
+      final result = await search(claude, SearchMode.standard).askInput(turns);
       expect(result.text, 'OK');
       expect(result.sources.single.title, 'Example');
       final o = sent.single;
@@ -431,7 +459,7 @@ void main() {
         ],
       };
       await expectLater(
-        search(claude, SearchMode.standard).ask(turns),
+        search(claude, SearchMode.standard).askInput(turns),
         throwsA(isA<SearchFailure>()),
       );
     },
@@ -466,7 +494,7 @@ void main() {
         },
       ],
     };
-    final result = await search(google, SearchMode.standard).ask(turns);
+    final result = await search(google, SearchMode.standard).askInput(turns);
     expect(result.text, '中文书');
     expect(result.markdown, startsWith('中文 [【1】]'));
     expect(result.sources.single.title, 'Source');
@@ -494,7 +522,7 @@ void main() {
           model: 'qwen-plus',
           url: 'https://$endpoint/chat/completions',
         );
-        await search(p, SearchMode.standard).ask(turns);
+        await search(p, SearchMode.standard).askInput(turns);
         final request = sent.last;
         expect(request.uri.toString(), p.url);
         if (type == null) {
@@ -522,16 +550,16 @@ void main() {
       google.copyWith(model: 'gemini-3/other'),
     ]) {
       await expectLater(
-        search(p, SearchMode.standard).ask(turns),
+        search(p, SearchMode.standard).askInput(turns),
         throwsA(isA<SearchFailure>()),
       );
     }
     await expectLater(
-      search(ds, SearchMode.off).ask(turns),
+      search(ds, SearchMode.off).askInput(turns),
       throwsA(isA<SearchFailure>()),
     );
     final job = search(ds, SearchMode.standard)..cancel();
-    await expectLater(job.ask(turns), throwsA(isA<SearchFailure>()));
+    await expectLater(job.askInput(turns), throwsA(isA<SearchFailure>()));
     expect(sent, isEmpty);
   });
   test(
@@ -571,7 +599,7 @@ void main() {
           true,
         ),
       ]) {
-        await search(p, SearchMode.deep).ask(turns);
+        await search(p, SearchMode.deep).askInput(turns);
         expect(sent.last.data[field], value);
         expect(sent.last.data['reasoning_effort'], isNull);
       }
@@ -583,7 +611,7 @@ void main() {
       status = 429;
       reply = {'error': 'fake-key'};
       await expectLater(
-        search(ds, SearchMode.deep).ask(turns),
+        search(ds, SearchMode.deep).askInput(turns),
         throwsA(
           isA<SearchFailure>()
               .having((e) => e.status, 'status', 429)
@@ -611,7 +639,10 @@ void main() {
       ),
     );
     final job = search(ds, SearchMode.standard);
-    final pending = expectLater(job.ask(turns), throwsA(isA<SearchFailure>()));
+    final pending = expectLater(
+      job.askInput(turns),
+      throwsA(isA<SearchFailure>()),
+    );
     await started.future;
     job.cancel();
     finish.complete();
@@ -627,7 +658,7 @@ void main() {
       {'calls': calls, 'reasoning_content': 'internal'},
     ];
     await expectLater(
-      search(ds, SearchMode.deep).ask(turns),
+      search(ds, SearchMode.deep).askInput(turns),
       throwsA(isA<SearchFailure>()),
     );
     calls.add({
@@ -635,7 +666,7 @@ void main() {
       'kind': 'search',
       'status': 'completed',
     });
-    final answer = await search(ds, SearchMode.deep).ask(turns);
+    final answer = await search(ds, SearchMode.deep).askInput(turns);
     expect(answer.text, 'result');
     expect(answer.markdown, isNot(contains('internal')));
   });
@@ -661,6 +692,26 @@ void main() {
     expect(result.markdown, 'plain');
     expect(() => WebAnswer.parse({'output': []}), throwsFormatException);
   });
+
+  test(
+    'web translation cannot send a selection when book access is off',
+    () async {
+      await Prefs().saveAiPrivacy({});
+      final translation = SelectionTranslation(ds, null, searchFactory: search);
+      addTearDown(translation.close);
+      await expectLater(
+        translation.translate(
+          text: 'private',
+          from: LangListEnum.auto,
+          to: LangListEnum.english,
+          scope: TranslationScope.web,
+          onText: (_) {},
+        ),
+        throwsA(isA<AiPrivacyDenied>()),
+      );
+      expect(sent, isEmpty);
+    },
+  );
 
   test('selection and reading opt in independently with no extra context, preserving JSON', () async {
     Stream<String> never(AiProvider _, List<ChatMessage> __) =>
@@ -736,6 +787,7 @@ void main() {
             'where?',
             ref,
             false,
+            delivery: ChatDelivery(ds, selection: false, mode: SearchMode.deep),
             search: search(ds, SearchMode.deep),
           )
           .toList();
@@ -758,6 +810,11 @@ void main() {
               'retry?',
               ref,
               false,
+              delivery: ChatDelivery(
+                ds,
+                selection: false,
+                mode: SearchMode.standard,
+              ),
               search: search(ds, SearchMode.standard),
             )
             .toList(),

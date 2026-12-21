@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:anx_reader/service/ai/tools/input/bookshelf_lookup_input.dart';
 import 'package:anx_reader/service/ai/tools/repository/books_repository.dart';
@@ -9,7 +10,7 @@ import 'base_tool.dart';
 
 class BookshelfLookupTool
     extends RepositoryTool<BookshelfLookupInput, Map<String, dynamic>> {
-  BookshelfLookupTool(this._repository)
+  BookshelfLookupTool(this._repository, this._privacy)
       : super(
           name: 'bookshelf_lookup',
           description:
@@ -43,6 +44,7 @@ class BookshelfLookupTool
         );
 
   final BooksRepository _repository;
+  final AiPrivacy _privacy;
 
   @override
   BookshelfLookupInput parseInput(Map<String, dynamic> json) {
@@ -62,7 +64,7 @@ class BookshelfLookupTool
       'query': input.query,
       'groupId': input.groupId,
       'includeDeleted': input.includeDeleted,
-      'results': results.map((entry) => entry.toMap()).toList(),
+      'results': results.map((entry) => entry.toMap(_privacy)).toList(),
     };
   }
 
@@ -76,5 +78,5 @@ final AiToolDefinition bookshelfLookupToolDefinition = AiToolDefinition(
   id: 'bookshelf_lookup',
   displayNameBuilder: (L10n l10n) => l10n.aiToolBookshelfLookupName,
   descriptionBuilder: (L10n l10n) => l10n.aiToolBookshelfLookupDescription,
-  build: (context) => BookshelfLookupTool(context.booksRepository).tool,
+  build: (context) => BookshelfLookupTool(context.booksRepository, context.privacy).tool,
 );

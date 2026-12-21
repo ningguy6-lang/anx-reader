@@ -1,7 +1,10 @@
+import 'package:anx_reader/service/local_library/files.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/models/book.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/book_cover.dart';
 import 'package:anx_reader/service/vault/library.dart'
     show bookFile, fileStamp, fillCloudBook;
@@ -36,13 +39,8 @@ class PdfSource {
         stat.size < 5) {
       throw _changed;
     }
-    final header = await file.open();
-    try {
-      if (!latin1.decode(await header.read(1024)).contains('%PDF-')) {
-        throw const ConversionFailure('所选文件缺少 PDF 标记，未发送文件。');
-      }
-    } finally {
-      await header.close();
+    if (!latin1.decode(await file.contentBytes(1024)).contains('%PDF-')) {
+      throw const ConversionFailure('所选文件缺少 PDF 标记，未发送文件。');
     }
     return PdfSource._(book.copyWith(), file, stat);
   }
@@ -72,7 +70,9 @@ class PdfSource {
     required ConversionProgress progress,
     required void Function() onCommit,
   }) async {
-    final work = await temp.createTemp('anx-conversion-');
+    final work = file.protectedContent
+        ? await LibraryObjects.current!.root.createTemp('.anx-import-')
+        : await temp.createTemp('anx-conversion-');
     try {
       final before = await _current(db);
       if (cancel.isCancelled) throw cancel.cancelError!;
@@ -80,8 +80,9 @@ class PdfSource {
         config,
         cancel,
         progress,
+        bookKey: before.privacyKey,
       ).run(file, work, '${before.title}（重排版）', before.author, stat.modified);
-      final digest = (await md5.bind(epub.openRead()).first).toString();
+      final digest = (await md5.bind(epub.openContent()).first).toString();
       final current = await _current(db);
       if (cancel.isCancelled) throw cancel.cancelError!;
       onCommit();
@@ -104,13 +105,13 @@ class PdfSource {
     File? image;
     bool saved = false;
     try {
-      await epub.copy(target.path);
+      await epub.copyContent(target);
       final cover = await localCover(covers, current.coverPath);
       if (cover != null) {
         final format = await coverFormat(cover);
         if (format != null) {
           image = await newCoverFile(covers, format);
-          await cover.copy(image.path);
+          await cover.copyContent(image);
         }
       }
       // The shelf uses the cover path as a Hero tag even for fallback artwork.

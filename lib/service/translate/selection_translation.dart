@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
+
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/service/ai/hosted_search.dart';
@@ -28,8 +31,17 @@ class TranslationModelSession {
   TranslationModelSession(
     this.provider,
     this._generate, {
+    this.bookKey,
     this.searchFactory = HostedSearch.new,
   });
+  final String? bookKey;
+  final _privacy = Prefs().aiPrivacy;
+  void _checkBook() {
+    if (!Prefs().aiPrivacy.stillAllows(AiData.bookText, _privacy)) {
+      throw const AiPrivacyDenied(AiData.bookText);
+    }
+  }
+
   final HostedSearch Function(AiProvider, SearchMode) searchFactory;
   HostedSearch? _search;
   WebAnswer? webAnswer;
@@ -53,6 +65,7 @@ class TranslationModelSession {
     ReadingGrant source = ReadingGrant.selection,
   }) async {
     if (_closed) throw StateError('Closed');
+    _checkBook();
     final search = _search = searchFactory(provider, SearchMode.standard);
     final answer = await search.ask(
       [
@@ -66,6 +79,7 @@ class TranslationModelSession {
       ],
       request: ReadingJob(
         provider,
+        bookKey: bookKey,
         grants: {source, ReadingGrant.web},
         active: () => !_closed && !search.cancelled,
       ),
@@ -82,13 +96,18 @@ class TranslationModelSession {
     Set<ReadingGrant> extra = const {},
   }) async {
     if (_closed) return '';
+    _checkBook();
     final job = ReadingJob(
       provider,
+      bookKey: bookKey,
       grants: {source, ...extra},
       active: () => !_closed,
     );
     final adapter = _generate;
-    if (adapter != null) await job.before(messages, source);
+    if (adapter != null) {
+      await job.before(messages, source);
+      job.require(source);
+    }
     if (_closed) return '';
     final iterator = StreamIterator(
       adapter != null
@@ -169,7 +188,12 @@ class TranslationModelSession {
 }
 
 class SelectionTranslation extends TranslationModelSession {
-  SelectionTranslation(super.provider, super._generate, {super.searchFactory});
+  SelectionTranslation(
+    super.provider,
+    super._generate, {
+    super.searchFactory,
+    super.bookKey,
+  });
 
   bool lookingUp = false;
   String? term;

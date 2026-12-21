@@ -1,3 +1,4 @@
+import 'package:anx_reader/service/local_library/files.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -21,7 +22,7 @@ Future<String> saveImageToLocal(String? imageFile, String name) async {
     final path = getBasePath(name);
 
     final file = File(path);
-    await file.writeAsBytes(pngBytes);
+    await file.storeBytes(pngBytes);
 
     return name;
   } catch (e) {

@@ -1,13 +1,10 @@
 import 'package:anx_reader/enums/chart_mode.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/models/statistic_data_model.dart';
-import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
 import 'package:anx_reader/providers/statistic_data.dart';
-import 'package:anx_reader/providers/total_reading_time.dart';
-import 'package:anx_reader/utils/date/convert_seconds.dart';
-import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_metadata.dart';
+import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
+import 'package:anx_reader/widgets/statistic/overview_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,7 +12,8 @@ class PeriodSummaryTile extends StatisticsDashboardTileBase {
   const PeriodSummaryTile();
 
   @override
-  get metadata => StatisticsDashboardTileMetadata(
+  StatisticsDashboardTileMetadata get metadata =>
+      StatisticsDashboardTileMetadata(
         type: StatisticsDashboardTileType.periodSummary,
         title: l10nLocal.tilePeriodSummaryTitle,
         description: l10nLocal.tilePeriodSummaryDescription,
@@ -26,70 +24,46 @@ class PeriodSummaryTile extends StatisticsDashboardTileBase {
 
   @override
   Widget buildCorner(BuildContext context, WidgetRef ref) {
-    final l10n = L10n.of(context);
-
-    return Consumer(builder: (context, ref, _) {
-      return AsyncSkeletonWrapper(
-          asyncValue: ref.watch(statisticDataProvider),
-          mock: StatisticDataModel.mock(),
-          builder: (data, _) {
-            final periodLabel = data.mode == ChartMode.week
-                ? l10n.statisticWeek
-                : data.mode == ChartMode.month
-                    ? l10n.statisticMonth
-                    : data.mode == ChartMode.year
-                        ? l10n.statisticYear
-                        : l10n.statisticAll;
-
-            return cornerText(
-              context,
-              periodLabel,
-            );
-          });
-    });
+    final l = L10n.of(context);
+    final view = ref.watch(readingOverviewProvider).asData?.value;
+    if (view == null) return const SizedBox.shrink();
+    final label = view.chart.isSelectingDay
+        ? l.stats('日', 'Day')
+        : switch (view.chart.mode) {
+            ChartMode.week => l.statisticWeek,
+            ChartMode.month => l.statisticMonth,
+            ChartMode.year => l.statisticYear,
+            ChartMode.heatmap => l.statisticAll,
+          };
+    return cornerText(context, label);
   }
 
   @override
-  Widget buildContent(
-    BuildContext context,
-    WidgetRef ref,
-  ) {
+  Widget buildContent(BuildContext context, WidgetRef ref) {
+    final view = ref.watch(readingOverviewProvider).asData?.value;
+    if (view == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
-
-    return AsyncSkeletonWrapper(
-        asyncValue: combineAsyncValues([
-          ref.watch(statisticDataProvider),
-          ref.watch(totalReadingTimeProvider),
-        ]),
-        mock: [
-          StatisticDataModel.mock(),
-          1,
-        ],
-        builder: (data, _) {
-          final statisticData = data[0] as StatisticDataModel;
-          final totalSeconds = data[1] as int;
-
-          final periodSeconds = statisticData.mode == ChartMode.heatmap
-              ? totalSeconds
-              : statisticData.readingTime
-                  .fold<int>(0, (sum, seconds) => sum + seconds);
-          final formatted = convertSeconds(periodSeconds);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(formatted, style: theme.textTheme.headlineSmall),
-              Text(
-                  '${(periodSeconds / totalSeconds * 100).toStringAsFixed(1)}%',
-                  style: theme.textTheme.labelMedium),
-              const Spacer(),
-              LinearProgressIndicator(
-                value: periodSeconds == 0
-                    ? 0
-                    : (periodSeconds / totalSeconds).clamp(0, 1).toDouble(),
-                minHeight: 6,
-              ),
-            ],
-          );
-        });
+    final total = view.history.lifetimeSeconds;
+    final fraction = total > 0 ? view.seconds / total : 0.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              L10n.of(context).duration(view.seconds),
+              style: theme.textTheme.headlineSmall,
+            ),
+          ),
+        ),
+        Text(
+          '${(fraction * 100).toStringAsFixed(1)}%',
+          style: theme.textTheme.labelMedium,
+        ),
+        const SizedBox(height: 6),
+        LinearProgressIndicator(value: fraction, minHeight: 6),
+      ],
+    );
   }
 }

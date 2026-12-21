@@ -11,9 +11,11 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/window_info.dart';
 import 'package:anx_reader/page/home_page.dart';
 import 'package:anx_reader/page/mac_credentials.dart';
+import 'package:anx_reader/page/library_gate.dart';
 import 'package:anx_reader/page/migration_page.dart';
 import 'package:anx_reader/service/book_player/book_player_server.dart';
 import 'package:anx_reader/service/network/http_proxy_overrides.dart';
+import 'package:anx_reader/service/local_library/protection.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
 import 'package:anx_reader/utils/get_path/macos_migration.dart';
 import 'package:anx_reader/utils/color_scheme.dart';
@@ -29,7 +31,10 @@ import 'package:anx_reader/providers/statistic_data.dart';
 import 'package:anx_reader/providers/tb_groups.dart';
 import 'package:anx_reader/providers/tags.dart';
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart'
+    show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:heroine/heroine.dart';
@@ -47,6 +52,16 @@ MigrationCheckResult? _migrationCheckResult;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(const [
+      'SQLCipher',
+    ], await rootBundle.loadString('assets/licenses/sqlcipher.txt'));
+    if (Platform.isAndroid || Platform.isLinux || Platform.isWindows) {
+      yield LicenseEntryWithLineBreaks(const [
+        'OpenSSL',
+      ], await rootBundle.loadString('assets/licenses/openssl.txt'));
+    }
+  });
   await Prefs().initPrefs();
   if (!Platform.isMacOS) {
     await CustomAiKeys.device.restoreIfNeeded(Prefs().getAiProviders());
@@ -62,8 +77,38 @@ Future<void> main() async {
     await cef.WebviewManager().initialize();
   }
 
-  // Check if migration is needed before initializing paths
-  if (AnxPlatform.isMacOS) {
+  await _prepareLibrary();
+}
+
+Future<void> _prepareLibrary() async {
+  try {
+    final library = await LibraryProtection.prepare();
+    VaultSession.device.library = library;
+    if (library.requiresUnlock) {
+      if (AnxPlatform.isDesktop) await windowManager.setPreventClose(false);
+      runApp(
+        ProviderScope(
+          child: LibraryGateApp(
+            session: VaultSession.device,
+            onReady: _startReader,
+          ),
+        ),
+      );
+      return;
+    }
+    await library.checkPlainDatabase();
+  } catch (_) {
+    if (AnxPlatform.isDesktop) await windowManager.setPreventClose(false);
+    runApp(ProviderScope(child: LibraryOpenError(retry: _prepareLibrary)));
+    return;
+  }
+  await _startReader();
+}
+
+Future<void> _startReader() async {
+  // A protected library already lives at the current location. Do not
+  // create any of its directories while a staged rename is in progress.
+  if (AnxPlatform.isMacOS && LibraryProtection.device?.configured != true) {
     _migrationCheckResult = await checkMigrationNeeded();
     _needsMigration = _migrationCheckResult?.needsMigration ?? false;
   }
@@ -106,6 +151,7 @@ Future<void> main() async {
     }
   });
 
+  if (AnxPlatform.isDesktop) await windowManager.setPreventClose(true);
   runApp(const ProviderScope(child: MyApp()));
 }
 
@@ -131,6 +177,7 @@ class _MyAppState extends ConsumerState<MyApp>
       ref.invalidate(bookListProvider);
       ref.invalidate(bookNotesControllerProvider);
       ref.invalidate(bookmarkProvider);
+      ref.invalidate(readingOverviewProvider);
       ref.invalidate(statisticDataProvider);
       ref.invalidate(readingTrashProvider);
       ref.invalidate(groupDaoProvider);
@@ -192,6 +239,7 @@ class _MyAppState extends ConsumerState<MyApp>
       () => DBHelper.close(),
       const Duration(seconds: 3),
     );
+    LibraryProtection.device?.close();
 
     final destroyed = await _shutdownStep(
       'destroy window',

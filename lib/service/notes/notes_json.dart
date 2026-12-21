@@ -1,3 +1,4 @@
+import 'package:anx_reader/service/local_library/files.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,7 +56,7 @@ class NotesJsonBookFingerprint {
     try {
       final file = File(book.fileFullPath);
       if (file.existsSync()) {
-        size = file.lengthSync();
+        size = file.displayLengthSync();
       }
     } catch (_) {
       size = null;

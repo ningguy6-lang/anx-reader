@@ -4,6 +4,7 @@ import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/service/config/config_item.dart';
 import 'package:anx_reader/service/translate/index.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -82,6 +83,7 @@ class DeepLTranslateProvider extends TranslateServiceProvider {
         'Content-Type': 'application/json',
       };
 
+      checkBookAccess();
       final response = await Dio().post(
         config['api_url'] ?? _deeplApiUrl,
         data: params,
@@ -104,6 +106,8 @@ class DeepLTranslateProvider extends TranslateServiceProvider {
         yield* Stream.error(
             Exception('Deepl returned unexpected data: ${response.data}'));
       }
+    } on AiPrivacyDenied {
+      rethrow;
     } catch (e) {
       AnxLog.severe(
           "Deepl ${L10n.of(navigatorKey.currentContext!).translateError}");

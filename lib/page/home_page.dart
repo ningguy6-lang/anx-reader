@@ -95,10 +95,11 @@ class _HomePageState extends ConsumerState<HomePage> {
     }
     InitializationCheck.check();
     loadDefaultFont();
-    if (!AnxPlatform.isMacOS || await SystemDeviceStore.openSession()) {
-      if (!mounted) return;
-      VaultSession.device.startAutomation();
-    }
+    if (AnxPlatform.isMacOS) await SystemDeviceStore.openSession();
+    if (!mounted) return;
+    // Device authorization is optional for a manually unlocked library.
+    // The session itself only activates schedules with available keys.
+    VaultSession.device.startAutomation();
 
     if (AnxPlatform.isWindows) {
       await _checkWindowsWebview();

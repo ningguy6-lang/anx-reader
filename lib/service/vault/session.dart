@@ -13,6 +13,7 @@ import '../../utils/get_path/get_base_path.dart';
 import '../backup/legacy_webdav.dart';
 import '../backup/local_backup.dart';
 import '../backup/schedule.dart';
+import '../local_library/protection.dart';
 import 'account.dart';
 import 'book_object.dart';
 import 'cloud_store.dart';
@@ -22,6 +23,7 @@ import 'key.dart';
 import 'library.dart';
 import 'transport.dart';
 import 'vault.dart';
+import 'vault_cipher.dart';
 
 export 'account.dart';
 export '../backup/schedule.dart';
@@ -147,16 +149,17 @@ class VaultSession extends ChangeNotifier {
     SyncRunner? runner,
     this.preferences,
     LocalHistory? history,
+    this.library,
     this.clock = DateTime.now,
-  }) : localHistory =
-           history ??
-           LocalHistory(
-             () async => LocalBackup(
-               await DBHelper().database,
-               await getAnxDocumentDir(),
-             ),
-             const SystemDeviceStore.localHistory(),
-           ) {
+  }) {
+    localHistory =
+        history ??
+        LocalHistory(
+          () async =>
+              LocalBackup(await DBHelper().database, await getAnxDocumentDir()),
+          const SystemDeviceStore.localHistory(),
+          master: () => master.forLibrary(LibraryPurpose.history),
+        );
     this.runner =
         runner ??
         (account, credential, cipher, previous, existing) => _sync(
@@ -176,7 +179,13 @@ class VaultSession extends ChangeNotifier {
   late final SyncRunner runner;
   final TimingPreferences? preferences;
   final DateTime Function() clock;
-  final LocalHistory localHistory;
+  late final LocalHistory localHistory;
+  LibraryProtection? library;
+  PasswordCipher? _master;
+  bool get hasMaster => _master != null;
+  bool get configured => hasMaster || (library?.configured ?? false);
+  PasswordCipher get master => _master ?? (throw VaultFailure('请先解锁书库主密码。'));
+  bool needsPassword = false;
   late final localSchedule = BackupSchedule(
     'backup.local.v1',
     BackupTiming.local,
@@ -204,11 +213,11 @@ class VaultSession extends ChangeNotifier {
   bool managingBackup = false;
   Future<void>? _loading;
   bool _closed = false;
-  bool busy = false, remember = true, paused = false;
+  bool busy = false, remember = false, paused = false;
   bool get auto => cloudSchedule.timing.enabled;
   bool _stored = false;
   String message = '';
-  static const reenter = '自动同步已暂停。书库密码可能已更换或数据校验失败，请在同步设置中重新输入加密密码。';
+  static const reenter = '自动同步已暂停。请在同步设置中重新输入书库主密码，验证云端书库。';
   VaultAccount? get account => _access?.account;
   bool get unlocked => _access != null && !paused;
   // A saved app password can only be used for its authenticated endpoint.
@@ -231,7 +240,12 @@ class VaultSession extends ChangeNotifier {
     );
   }
 
-  bool get canClear => _access != null || _stored;
+  bool get canClear =>
+      _access != null ||
+      _stored ||
+      (hasMaster && library?.requiresUnlock != true);
+  bool get canRemember =>
+      _store is! SystemDeviceStore || !SystemDeviceStore.locked;
   VoidCallback? onSynced;
   ValueChanged<String>? onPaused;
 
@@ -251,25 +265,41 @@ class VaultSession extends ChangeNotifier {
         );
         return;
       }
-      final access = await _Access.decode(record);
-      if (_closed) {
-        access.cipher.dispose();
-        return;
+      final localOnly = data['version'] == 2 && data['kind'] == 'library';
+      final access = localOnly ? null : await _Access.decode(record);
+      final cipher =
+          access?.cipher ??
+          await PasswordCipher.restore(data['derived'] as Json);
+      try {
+        if (localOnly) {
+          check(library?.configured == true);
+          await library!.verify(cipher);
+        } else {
+          // Existing authenticated cloud records use the same Argon2 profile.
+          await library?.bind(cipher);
+        }
+        if (_closed) return;
+        _master = cipher;
+        _access = access;
+      } finally {
+        if (!identical(cipher, _master)) cipher.dispose();
       }
-      _access = access;
       _stored = true;
+      // Older authenticated records predate an explicit opt-in flag.
+      remember = true;
       paused = data['paused'] == true;
       cloudSchedule.timing = cloudSchedule.timing.copyWith(
         enabled: data['auto'] == true,
       );
       if (paused) {
         message = data['pauseReason'] as String? ?? reenter;
+        needsPassword = message == reenter;
         onPaused?.call(message);
       }
     } catch (_) {
       _stored = true;
       paused = true;
-      message = '无法读取本机安全存储，请解锁设备后重试，或清除本机凭据。';
+      message = '无法读取本机安全存储。本次可手动输入书库主密码，重新连接网盘。';
     } finally {
       _finish();
     }
@@ -286,7 +316,9 @@ class VaultSession extends ChangeNotifier {
   }
 
   void _activate() {
-    localSchedule.activate(_started && !_closed);
+    localSchedule.activate(
+      _started && !_closed && (library == null || hasMaster),
+    );
     cloudSchedule.activate(_started && !_closed && unlocked);
   }
 
@@ -296,6 +328,49 @@ class VaultSession extends ChangeNotifier {
     _started = true;
     _activate();
     event(BackupTrigger.startup);
+  }
+
+  /// A password is kept only long enough to authenticate the marker. A
+  /// remembered account must prove it belongs to this same library too.
+  Future<void> unlockMaster(
+    String password, {
+    bool? save,
+    bool? protect,
+  }) async {
+    await initialize();
+    check(!busy && !_closed, '请等待当前任务完成。');
+    final local = library;
+    check(local != null, '书库尚未就绪，请稍后重试。');
+    final candidate = PasswordCipher(password);
+    busy = true;
+    notifyListeners();
+    try {
+      await local!.bind(candidate);
+      candidate.forgetPassword();
+      if (protect != null) await local.request(candidate, protect);
+      if (_closed) return;
+      final wasLocked = !hasMaster;
+      _master ??= candidate;
+      message = '';
+      if (save != null && save != remember) {
+        await _changeRemember(save);
+      } else if (wasLocked && remember) {
+        await _persist();
+      }
+      if (wasLocked && _started) {
+        _activate();
+        localSchedule.trigger(BackupTrigger.startup);
+      }
+    } finally {
+      if (!identical(candidate, _master)) candidate.dispose();
+      _finish();
+    }
+  }
+
+  Future<void> cancelLibraryChange() async {
+    final local = library;
+    check(local != null && local.mode.pending && !local.mode.committing);
+    await withBackup(() => local!.request(master, !local.mode.target));
   }
 
   void event(BackupTrigger trigger) {
@@ -346,9 +421,17 @@ class VaultSession extends ChangeNotifier {
 
   Future<void> _persist() async {
     final access = _access;
-    if (!remember || access == null) return;
+    if (!remember || !hasMaster) return;
     try {
-      await _store.write(access.encode(paused, auto, message));
+      await _store.write(
+        access?.encode(paused, auto, message) ??
+            jsonEncode({
+              'version': 2,
+              'kind': 'library',
+              'derived': master.deviceKeys(),
+              'auto': auto,
+            }),
+      );
       _stored = true;
     } catch (_) {
       // A previous record must not be reactivated after a failed replacement.
@@ -367,6 +450,7 @@ class VaultSession extends ChangeNotifier {
 
   // Opt-out must survive relaunch without retaining any account or key data.
   Future<void> _saveOptOut() async {
+    if (_stored) return; // Do not replace an unreadable record.
     try {
       await _store.write(
         jsonEncode({'version': 1, 'remember': false, 'auto': auto}),
@@ -382,22 +466,25 @@ class VaultSession extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
-      if (!value && _stored) {
-        await _store.delete();
-        _stored = false;
-      }
-      if (value && _access == null) await _store.delete();
-      remember = value;
-      message = '';
-      if (value) {
-        await _persist();
-      } else {
-        await _saveOptOut();
-      }
+      await _changeRemember(value);
     } catch (_) {
       message = '无法清除系统保存的凭据，请解锁系统安全存储后重试。';
     } finally {
       _finish();
+    }
+  }
+
+  Future<void> _changeRemember(bool value) async {
+    if (!value && _stored) {
+      await _store.delete();
+      _stored = false;
+    }
+    remember = value;
+    message = '';
+    if (value) {
+      await _persist();
+    } else {
+      await _saveOptOut();
     }
   }
 
@@ -444,16 +531,22 @@ class VaultSession extends ChangeNotifier {
     if (busy || _closed) return;
     busy = true;
     _timer?.cancel();
-    _access?.cipher.dispose();
+    // Local readers own their keys until the application exits.
+    if (library?.requiresUnlock != true) {
+      _master?.dispose();
+      _master = null;
+    }
     _access = null;
+    needsPassword = false;
     paused = true;
     notifyListeners();
     try {
       if (_stored) await _store.delete();
       _stored = false;
-      message = '已锁定并清除本机密钥。书库和云端数据未被删除。';
+      remember = false;
+      message = hasMaster ? '已断开云端连接。本地书库会在退出后锁定。' : '已锁定并清除本机密钥。书库和云端数据未被删除。';
     } catch (_) {
-      message = '内存密钥已清除，但系统凭据删除失败，请解锁设备后重试。';
+      message = '云端已断开，但系统凭据删除失败，请解锁设备后重试。';
     } finally {
       _finish();
     }
@@ -648,7 +741,7 @@ class VaultSession extends ChangeNotifier {
     final target = endpoint ?? old?.account;
     if (target == null) return false;
     final same = old != null && old.account == target;
-    if (password == null && (!unlocked || !same)) return false;
+    if (password == null && !hasMaster) return false;
     cloudSchedule.begin();
     _deferredSync = false;
     busy = true;
@@ -661,7 +754,12 @@ class VaultSession extends ChangeNotifier {
     try {
       final token = appToken ?? (same ? await old.token() : '');
       check(token.isNotEmpty, '请填写云存储访问凭据');
-      if (password != null) candidate = PasswordCipher(password);
+      if (password != null) {
+        candidate = PasswordCipher(password);
+        if (library?.configured == true) await library!.verify(candidate);
+      } else if (!same || !unlocked) {
+        candidate = master.fork();
+      }
       final cipher = candidate ?? old!.cipher;
       final result = await runner(
         target,
@@ -677,13 +775,16 @@ class VaultSession extends ChangeNotifier {
       }
       final replacing = candidate != null;
       if (replacing || appToken != null) {
+        if (replacing) await library?.bind(cipher);
         cipher.forgetPassword();
         final access = await _Access.create(target, cipher, token);
-        if (replacing) old?.cipher.dispose();
+        if (replacing) _master?.dispose();
+        _master = cipher;
         _access = access;
         candidate = null;
       }
       paused = false;
+      needsPassword = false;
       _retries = 0;
       message = result.conflicts == 0
           ? '同步完成'
@@ -700,12 +801,15 @@ class VaultSession extends ChangeNotifier {
       completed = true;
       return true;
     } on VaultUnlockFailure catch (e) {
+      needsPassword = true;
       if (same && candidate == null) {
         paused = true;
         _timer?.cancel();
         message = reenter;
         await _persist();
         onPaused?.call(message);
+      } else if (password == null && hasMaster) {
+        message = '需要验证这份云端书库，请再输入一次相同的书库主密码。';
       } else {
         message = e.reason;
       }
@@ -768,7 +872,8 @@ class VaultSession extends ChangeNotifier {
     cloudSchedule.dispose();
     cancelBookTransfer();
     _timer?.cancel();
-    _access?.cipher.dispose();
+    _master?.dispose();
+    _master = null;
     _access = null;
     onSynced = null;
     onPaused = null;

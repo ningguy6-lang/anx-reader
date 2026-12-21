@@ -1,4 +1,7 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/service/translate/index.dart';
 import 'package:flutter/foundation.dart';
@@ -22,7 +25,7 @@ abstract class WebViewTranslateProvider extends TranslateServiceProvider {
     bool isFullText = false,
   }) {
     final url = getUrl(text, from, to);
-    return SizedBox(
+    final view = SizedBox(
       height: 400,
       child: Stack(
         children: [
@@ -51,8 +54,13 @@ abstract class WebViewTranslateProvider extends TranslateServiceProvider {
                   child: IconButton(
                     icon: const Icon(Icons.open_in_new, size: 20),
                     onPressed: () {
-                      launchUrl(Uri.parse(url),
-                          mode: LaunchMode.externalApplication);
+                      if (!canTranslate) {
+                        return;
+                      }
+                      launchUrl(
+                        Uri.parse(url),
+                        mode: LaunchMode.externalApplication,
+                      );
                     },
                   ),
                 );
@@ -61,6 +69,14 @@ abstract class WebViewTranslateProvider extends TranslateServiceProvider {
           ),
         ],
       ),
+    );
+    return ListenableBuilder(
+      listenable: Prefs(),
+      builder: (context, child) =>
+          canTranslate
+          ? child!
+          : const AiPrivacyNotice(AiData.bookText),
+      child: view,
     );
   }
 

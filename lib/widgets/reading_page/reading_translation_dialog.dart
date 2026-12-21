@@ -1,3 +1,6 @@
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/enums/translation_mode.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -22,12 +25,14 @@ class ReadingTranslationDialog extends ConsumerStatefulWidget {
   const ReadingTranslationDialog({
     super.key,
     required this.initial,
+    this.bookKey,
     this.active = false,
     this.paused = false,
     this.sources = const [],
   });
 
   final ReadingTranslationOptions initial;
+  final String? bookKey;
   final bool active;
   final bool paused;
   final List<WebSource> sources;
@@ -173,6 +178,7 @@ class _ReadingTranslationDialogState
     if (_quality == ReadingQuality.web && !webAvailable) {
       _quality = ReadingQuality.standard;
     }
+    final allowed = Prefs().aiPrivacy.permits(AiData.bookText, widget.bookKey, AiExtra.context);
     final ready = !ai || TranslationModelSession.configured(provider);
     final theme = Theme.of(context);
     return AlertDialog(
@@ -183,6 +189,8 @@ class _ReadingTranslationDialogState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (!allowed)
+              AiPrivacyNotice(AiData.bookText, onReturn: () => setState(() {})),
             SegmentedButton<TranslationModeEnum>(
               showSelectedIcon: false,
               segments: [
@@ -342,7 +350,7 @@ class _ReadingTranslationDialogState
         ),
         FilledButton(
           key: const ValueKey('read-along-start'),
-          onPressed: ready ? () => _apply(provider) : null,
+          onPressed: ready && allowed ? () => _apply(provider) : null,
           child: Text(
             widget.paused
                 ? l.commonRetry

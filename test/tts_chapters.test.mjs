@@ -31,6 +31,14 @@ browserTest('TTS reads successive short sections once, skips empty sections and 
 
   const index = () => reader.view.renderer.getContents()[0].index
   check(ttsHere()?.trim() === '甲。', 'first sentence')
+  const local = await ttsReadAhead(false)
+  check(local.complete && local.sentences.length === 1 &&
+    local.sentences[0].text.trim() === '乙。', 'disabled autoplay prefetched a chapter')
+  const ahead = await ttsReadAhead(true)
+  check(ahead.complete && ahead.sentences.map(s => s.text.trim()).join('') === '乙。丙。丁。丁。戊。',
+    'wrong buffered text ' + JSON.stringify(ahead))
+  check(ahead.sentences.map(s => +!!s.startsSection).join('') === '01101', 'wrong preview boundaries')
+  check(index() === 0 && ttsCurrentDetail().text.trim() === '甲。', 'prefetch moved the reader')
   check(ttsPrepare()?.trim() === '乙。', 'preview lost the second sentence')
   check((await ttsNext(false)).trim() === '乙。', 'advance within the same section')
   check(!ttsPrepare() && !await ttsNext(false) && index() === 0, 'off must stay put')
@@ -44,6 +52,13 @@ browserTest('TTS reads successive short sections once, skips empty sections and 
   check(!await ttsNext(true), 'replayed last section')
   check((await ttsPrevSection()).trim() === '丁。', 'manual previous')
   check((await ttsNextSection()).trim() === '戊。', 'manual next')
+  check(await ttsRestorePosition(ahead.sentences[2].cfi), 'could not restore the first duplicate')
+  check(ttsCurrentDetail().cfi === ahead.sentences[2].cfi, 'first duplicate has the wrong position')
+  check((await ttsNext(false)).trim() === '丁。', 'missed the second duplicate')
+  check(ttsCurrentDetail().cfi === ahead.sentences[3].cfi &&
+    ttsCurrentDetail().cfi !== ahead.sentences[2].cfi, 'identical lines share a speaker correction')
+  check(await ttsRestorePosition(ahead.sentences[3].cfi), 'could not restore the second duplicate')
+  check((await ttsNext(true)).trim() === '戊。', 'replayed a duplicate after restore')
   const renderer = reader.view.renderer
   renderer.nextSection = undefined
   check(!await ttsNext(true), 'no chapter navigation')
@@ -67,6 +82,11 @@ if (process.env.ANX_TEST_CONVERT_EPUB === '1') {
     await import('./src/book.js')
     await ready
     await new Promise(resolve => setTimeout(resolve, 250))
+    ttsHere()
+    const ahead = await ttsReadAhead(true)
+    if (ahead.sentences.map(s => s.text.trim()).join('|') !== '测试重排 inline|链接|下一章|唯一末段') {
+      throw Error('Wrong EPUB buffer ' + JSON.stringify(ahead))
+    }
     const heard = []
     for (let text = ttsHere(); text && heard.length < 12; text = await ttsNext(true)) {
       heard.push(text.trim())
@@ -75,5 +95,8 @@ if (process.env.ANX_TEST_CONVERT_EPUB === '1') {
       throw Error('Unexpected EPUB narration ' + JSON.stringify(heard))
     }
     if (await ttsNext(true)) throw Error('EPUB restarted')
+    if (!await ttsRestorePosition(ahead.sentences[1].cfi) || (await ttsNext(true)).trim() !== '下一章') {
+      throw Error('Wrong EPUB position after restoring playback')
+    }
   }, { data })
 }

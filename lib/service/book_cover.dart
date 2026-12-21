@@ -1,3 +1,5 @@
+import 'package:anx_reader/service/local_library/files.dart';
+
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -29,30 +31,25 @@ const coverFormats = {
 // Some MOBI blobs have no declared media type and were imported with
 // the extension ".octet-stream". Do not trust a generic binary extension.
 Future<String?> coverFormat(File file) async {
-  final input = await file.open();
-  try {
-    final header = await input.read(defaultMagicNumbersMaxLength);
-    final mime = lookupMimeType('', headerBytes: header);
-    if (mime != null) {
-      if (!mime.startsWith('image/')) return null;
-      final format = '.${mime.substring(6)}';
-      return coverFormats.contains(format) ? format : null;
-    }
-    final extension = p.extension(file.path).toLowerCase();
-    return const {
-          '.bmp',
-          '.ico',
-          '.svg',
-          '.svg+xml',
-          '.avif',
-          '.heic',
-          '.heif',
-        }.contains(extension)
-        ? extension
-        : null;
-  } finally {
-    await input.close();
+  final header = await file.contentBytes(defaultMagicNumbersMaxLength);
+  final mime = lookupMimeType('', headerBytes: header);
+  if (mime != null) {
+    if (!mime.startsWith('image/')) return null;
+    final format = '.${mime.substring(6)}';
+    return coverFormats.contains(format) ? format : null;
   }
+  final extension = p.extension(file.path).toLowerCase();
+  return const {
+        '.bmp',
+        '.ico',
+        '.svg',
+        '.svg+xml',
+        '.avif',
+        '.heic',
+        '.heif',
+      }.contains(extension)
+      ? extension
+      : null;
 }
 
 // Only a direct child of the local cover directory can be a sync source.
@@ -133,11 +130,11 @@ class PreparedCover {
   static const _large = CoverError('图片过大，请选择 32 MB、4800 万像素以内的图片。');
 
   static Future<PreparedCover> fromFile(File file) async {
-    final size = await file.length();
+    final size = await file.contentLength();
     if (size <= 0) throw _invalid;
     if (size > maxBytes) throw _large;
     final bytes = BytesBuilder(copy: false);
-    await for (final chunk in file.openRead(0, size)) {
+    await for (final chunk in file.openContent(0, size)) {
       bytes.add(chunk);
     }
     return fromBytes(bytes.takeBytes());
@@ -191,7 +188,7 @@ class PreparedCover {
     bookId,
     previous,
     '.png',
-    (file) => file.writeAsBytes(png, flush: true),
+    (file) => file.storeBytes(png),
     filePath: filePath,
   );
 }
@@ -213,7 +210,7 @@ Future<String> replaceBookCover(
     bookId,
     previous,
     format!,
-    (file) => source.copy(file.path),
+    (file) => source.copyContent(file),
   );
 }
 
@@ -223,14 +220,14 @@ Future<String> _commitCover(
   int bookId,
   String previous,
   String format,
-  Future<File> Function(File) write, {
+  Future<void> Function(File) write, {
   String? filePath,
 }) async {
   final file = await newCoverFile(directory, format);
   final relative = 'cover/${p.basename(file.path)}';
   try {
     await write(file);
-    check(await file.length() > 0, '封面图片为空');
+    check(await file.contentLength() > 0, '封面图片为空');
     final count = await db.update(
       'tb_books',
       {'cover_path': relative},

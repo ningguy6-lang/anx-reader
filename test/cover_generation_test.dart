@@ -59,7 +59,9 @@ final _failure = throwsA(isA<CoverError>());
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'aiPrivacy': ['readingInfo'],
+    });
     await Prefs().initPrefs();
   });
 

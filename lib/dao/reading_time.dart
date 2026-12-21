@@ -2,6 +2,7 @@ import 'reading_time_edits.dart';
 import '../enums/chart_mode.dart';
 
 import 'package:anx_reader/dao/base_dao.dart';
+import 'package:anx_reader/dao/book_id_filter.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/reading_time.dart';
@@ -228,6 +229,7 @@ class ReadingTimeDao extends BaseDao {
   }
 
   Future<List<ReadingTime>> queryReadingHistory({
+    Set<int>? allowedBooks,
     int? bookId,
     DateTime? from,
     DateTime? to,
@@ -241,6 +243,7 @@ class ReadingTimeDao extends BaseDao {
       whereArgs.add(bookId);
     }
 
+    if (allowedBooks != null) where.add(bookIdFilter(allowedBooks));
     String? toDateTimeString(DateTime? date) => date?.toIso8601String();
 
     final fromStr = toDateTimeString(from);

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/ai_reasoning_effort.dart';
 import 'package:anx_reader/service/ai/model_gateway.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/ai/custom_ai_keys.dart';
 
 import 'vault_session_test.dart' show TestStore;
@@ -229,7 +230,10 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(355, 690));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      SharedPreferences.setMockInitialValues({'aiRpm': 0});
+      SharedPreferences.setMockInitialValues({
+        'aiRpm': 0,
+        'aiPrivacy': ['bookText'],
+      });
       await Prefs().initPrefs();
       Prefs().setShowHint(HintKey.aiDataSharingConsent, false);
       final old = CustomAiKeys.device;
@@ -349,7 +353,10 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(340, 650));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      SharedPreferences.setMockInitialValues({'aiRpm': 0});
+      SharedPreferences.setMockInitialValues({
+        'aiRpm': 0,
+        'aiPrivacy': ['bookText'],
+      });
       await Prefs().initPrefs();
       Prefs().setShowHint(HintKey.aiDataSharingConsent, false);
       final provider = alice.copyWith(
@@ -419,7 +426,10 @@ void main() {
     testWidgets(
       'chat preview and long press only draft, missing model=$missing',
       (tester) async {
-        SharedPreferences.setMockInitialValues({'aiRpm': 0});
+        SharedPreferences.setMockInitialValues({
+          'aiRpm': 0,
+          'aiPrivacy': ['bookText'],
+        });
         await Prefs().initPrefs();
         Prefs().setShowHint(HintKey.aiDataSharingConsent, false);
         Prefs().saveAiProviders([
@@ -566,7 +576,10 @@ void main() {
     late AiChat chat;
 
     setUp(() async {
-      SharedPreferences.setMockInitialValues({'aiRpm': 0});
+      SharedPreferences.setMockInitialValues({
+        'aiRpm': 0,
+        'aiPrivacy': ['bookText'],
+      });
       await Prefs().initPrefs();
       Prefs().saveAiProviders([alice, bob]);
       Prefs().selectedAiService = bob.id;
@@ -582,6 +595,44 @@ void main() {
       await container.read(aiHistoryProvider.future);
       chat = container.read(aiChatProvider.notifier);
     });
+    test('revoked drafts and tool approvals are blocked while direct input still works', () async {
+      final selection = ChatDelivery(alice, selection: true);
+      final tools = ChatDelivery(
+        alice,
+        selection: false,
+        tools: ['notes_search'],
+      );
+      await Prefs().saveAiPrivacy({});
+      final sent = <String>[];
+      await http.runWithClient(
+        () async {
+          for (final plan in [selection, tools]) {
+            await expectLater(
+              chat
+                  .sendMessageStream('private', null, false, delivery: plan)
+                  .drain<void>(),
+              throwsA(isA<AiPrivacyDenied>()),
+            );
+          }
+          expect(sent, isEmpty);
+          await chat
+              .sendMessageStream(
+                'hello',
+                null,
+                false,
+                delivery: ChatDelivery(alice, selection: false),
+              )
+              .drain<void>();
+          expect(sent.single, contains('hello'));
+          expect(sent.single, isNot(contains('private')));
+        },
+        () => MockClient((request) async {
+          sent.add(request.body);
+          return answer('ok');
+        }),
+      );
+    });
+
     test('validated selection keeps its own recipient and locator after restart and refuses a different version before send', () async {
       final file = await File('${temp.path}/first.epub')
           .writeAsString('edition-a');
@@ -683,12 +734,20 @@ void main() {
       expect(
         () => ChatDelivery(
           alice,
+          selection: false,
           mode: SearchMode.standard,
           tools: ['notes_search'],
         ),
         throwsStateError,
       );
-      expect(() => ChatDelivery(alice.copyWith(model: '')), throwsStateError);
+      expect(
+        () => ChatDelivery(alice, selection: false, bookKey: 'book'),
+        throwsStateError,
+      );
+      expect(
+        () => ChatDelivery(alice.copyWith(model: ''), selection: false),
+        throwsStateError,
+      );
     });
     for (final action in ['stop', 'clear', 'delete', 'switch']) {
       test(
@@ -704,7 +763,7 @@ void main() {
                     'queued',
                     null,
                     false,
-                    delivery: ChatDelivery(alice),
+                    delivery: ChatDelivery(alice, selection: false),
                   )
                   .toList();
               await started.future.timeout(const Duration(seconds: 2));
@@ -752,7 +811,7 @@ void main() {
                 'stream',
                 null,
                 false,
-                delivery: ChatDelivery(alice),
+                delivery: ChatDelivery(alice, selection: false),
               )
               .listen((items) {
                 if ((items.last as AIChatMessage).content.contains('PART') &&
@@ -794,7 +853,7 @@ void main() {
                   'test',
                   null,
                   false,
-                  delivery: ChatDelivery(alice),
+                  delivery: ChatDelivery(alice, selection: false),
                 )
                 .toList(),
             throwsA(anything),

@@ -2,6 +2,7 @@ import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/config/config_item.dart';
 import 'package:anx_reader/service/translate/index.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -67,6 +68,7 @@ class MicrosoftApiTranslateProvider extends TranslateServiceProvider {
         if (region.isNotEmpty) 'Ocp-Apim-Subscription-Region': region,
       };
 
+      checkBookAccess();
       final response = await Dio().post(
         uri.toString(),
         data: body,
@@ -80,6 +82,8 @@ class MicrosoftApiTranslateProvider extends TranslateServiceProvider {
       } else {
         yield* Stream.error(Exception('Microsoft API Error: ${response.data}'));
       }
+    } on AiPrivacyDenied {
+      rethrow;
     } catch (e) {
       AnxLog.severe("Translate Microsoft API Error");
       yield* Stream.error(Exception(e));

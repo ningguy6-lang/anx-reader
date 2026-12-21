@@ -8,6 +8,7 @@ Future<void> openAiProviderSettings(
   BuildContext context, {
   String? providerId,
   bool showApiKeys = false,
+  AiProtocol? initialProtocol,
 }) async {
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
@@ -16,6 +17,7 @@ Future<void> openAiProviderSettings(
           : AiProviderDetailPage(
               providerId: providerId,
               showApiKeys: showApiKeys,
+              initialProtocol: initialProtocol,
             ),
     ),
   );
@@ -30,6 +32,9 @@ class AiProviderPicker extends StatelessWidget {
     required this.onSelected,
     this.onManage,
     this.title,
+    this.showModel = true,
+    this.child,
+    this.tooltip,
   });
 
   final List<AiProvider> providers;
@@ -37,6 +42,9 @@ class AiProviderPicker extends StatelessWidget {
   final ValueChanged<String>? onSelected;
   final VoidCallback? onManage;
   final String? title;
+  final bool showModel;
+  final Widget? child;
+  final String? tooltip;
 
   String _label(AiProvider p) =>
       p.model.trim().isNotEmpty ? '${p.title} · ${p.model.trim()}' : p.title;
@@ -60,6 +68,7 @@ class AiProviderPicker extends StatelessWidget {
     final current = selected;
     final labels = L10n.of(context);
     return PopupMenuButton<String>(
+      tooltip: tooltip,
       enabled: onSelected != null,
       onSelected: onSelected,
       itemBuilder: (_) => [
@@ -80,7 +89,7 @@ class AiProviderPicker extends StatelessWidget {
             ),
           ),
         if (onManage != null) ...[
-          const PopupMenuDivider(),
+          if (providers.any((p) => p.enabled)) const PopupMenuDivider(),
           PopupMenuItem<String>(
             onTap: onManage,
             child: Row(
@@ -93,33 +102,37 @@ class AiProviderPicker extends StatelessWidget {
           ),
         ],
       ],
-      child: title != null
-          ? ListTile(
-              title: Text(title!),
-              subtitle: Text(
-                current == null
-                    ? labels.settingsAiProviderSelectModel
-                    : _label(current),
-              ),
-              trailing: const Icon(Icons.expand_more),
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _logo(current),
-                Flexible(
-                  child: Text(
+      child:
+          child ??
+          (title != null
+              ? ListTile(
+                  title: Text(title!),
+                  subtitle: Text(
                     current == null
                         ? labels.settingsAiProviderSelectModel
-                        : _label(current),
-                    style: Theme.of(context).textTheme.titleSmall,
-                    overflow: TextOverflow.ellipsis,
+                        : showModel
+                        ? _label(current)
+                        : current.title,
                   ),
-                ),
-                const SizedBox(width: 4),
-                const Icon(Icons.expand_more, size: 16),
-              ],
-            ),
+                  trailing: const Icon(Icons.expand_more),
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _logo(current),
+                    Flexible(
+                      child: Text(
+                        current == null
+                            ? labels.settingsAiProviderSelectModel
+                            : _label(current),
+                        style: Theme.of(context).textTheme.titleSmall,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.expand_more, size: 16),
+                  ],
+                )),
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
 import 'package:anx_reader/providers/ai_chat.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:anx_reader/widgets/ai/thinking.dart';
@@ -16,15 +17,31 @@ Future<ToolChoice?> showToolApproval(
   bool settings = false,
 }) async {
   final prefs = Prefs();
-  final saved = prefs.approvedChatTools(provider);
-  final allowed = prefs.enabledAiToolIds;
-  final choices = (once ?? saved).where(allowed.contains).toSet();
+  final choices = (once ?? prefs.approvedChatTools(provider))
+      .where(prefs.availableAiToolIds.contains)
+      .toSet();
   final l = L10n.of(context);
   final zh = l.chinese;
   final result = await showDialog<ToolChoice>(
     context: context,
     builder: (dialog) => StatefulBuilder(
       builder: (context, update) {
+        final saved = prefs.approvedChatTools(provider);
+        final allowed = prefs.availableAiToolIds;
+        final enabled = prefs.enabledAiToolIds.toSet();
+
+        Future<void> review(String id) async {
+          // Keep the dialog and its unsaved choices. Visiting privacy never
+          // selects an unlocked tool or submits the chat draft.
+          await openAiPrivacy(context, tools: [id]);
+          if (!context.mounted) return;
+          final remaining = prefs.approvedChatTools(provider);
+          update(() {
+            choices.retainAll(prefs.availableAiToolIds);
+            choices.removeAll(saved.where((id) => !remaining.contains(id)));
+          });
+        }
+
         void finish({bool once = false, bool revoke = false}) {
           Navigator.pop<ToolChoice>(dialog, (
             once: once,
@@ -46,7 +63,7 @@ Future<ToolChoice?> showToolApproval(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  ChatDelivery(provider).recipient,
+                  ChatDelivery(provider, selection: false).recipient,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 8),
@@ -62,25 +79,25 @@ Future<ToolChoice?> showToolApproval(
                     icon: const Icon(Icons.undo),
                     label: Text(zh ? '撤销默认批准' : 'Revoke defaults'),
                   ),
-                if (allowed.isEmpty)
+                if (enabled.isEmpty)
                   Text(
                     zh
                         ? '请先在 AI 设置中启用工具'
                         : 'Enable tools in AI settings first.',
                   ),
                 if (allowed.isNotEmpty)
-                  Row(
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 4,
                     children: [
-                      Expanded(
-                        child: Text(
-                          zh
-                              ? '已选 ${choices.length} 项'
-                              : '${choices.length} selected',
-                        ),
+                      Text(
+                        zh
+                            ? '已选 ${choices.length} 项'
+                            : '${choices.length} selected',
                       ),
                       TextButton(
                         onPressed: () => update(() => choices.addAll(allowed)),
-                        child: Text(zh ? '全选' : 'All'),
+                        child: Text(zh ? '全选可用' : 'All available'),
                       ),
                       TextButton(
                         onPressed: () => update(choices.clear),
@@ -89,22 +106,37 @@ Future<ToolChoice?> showToolApproval(
                     ],
                   ),
                 for (final def in AiToolRegistry.definitions.where(
-                  (d) => allowed.contains(d.id),
+                  (d) => enabled.contains(d.id),
                 ))
-                  CheckboxListTile(
-                    key: ValueKey('tool-${def.id}'),
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(def.displayName(l)),
-                    subtitle: Text(def.description(l)),
-                    value: choices.contains(def.id),
-                    onChanged: (v) => update(() {
-                      if (v == true) {
-                        choices.add(def.id);
-                      } else {
-                        choices.remove(def.id);
-                      }
-                    }),
-                  ),
+                  if (!allowed.contains(def.id))
+                    ListTile(
+                      key: ValueKey('tool-locked-${def.id}'),
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(def.displayName(l)),
+                      subtitle: Text(
+                        l.toolBlockMessage(prefs.aiPrivacy.toolBlocks(def.id)),
+                      ),
+                      trailing: const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 20,
+                      ),
+                      onTap: () => review(def.id),
+                    )
+                  else
+                    CheckboxListTile(
+                      key: ValueKey('tool-${def.id}'),
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(def.displayName(l)),
+                      subtitle: Text(def.description(l)),
+                      value: choices.contains(def.id),
+                      onChanged: (v) => update(() {
+                        if (v == true) {
+                          choices.add(def.id);
+                        } else {
+                          choices.remove(def.id);
+                        }
+                      }),
+                    ),
               ],
             ),
           ),
@@ -133,7 +165,8 @@ Future<ToolChoice?> showToolApproval(
       },
     ),
   );
-  if (result == null || !context.mounted || !isCurrent()) return null;
+  if (!context.mounted || !isCurrent()) return null;
+  if (result == null) return null;
   if (!result.once && !await prefs.saveChatTools(provider, result.ids)) {
     if (context.mounted) {
       ScaffoldMessenger.of(context)

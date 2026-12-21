@@ -1,7 +1,10 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/ai/ai_request_failure.dart';
 
 String aiRequestError(L10n labels, Object error) {
+  if (error is AiPrivacyDenied) return labels.privacyBlocked(error.data);
   final failure = AiRequestFailure.classify(error);
   final message = switch (failure.problem) {
     AiProblem.address => labels.aiBadAddress,

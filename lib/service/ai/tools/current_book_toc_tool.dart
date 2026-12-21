@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/toc_item.dart';
 import 'package:anx_reader/providers/book_toc.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/providers/current_reading.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,19 +11,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'base_tool.dart';
 
 class CurrentBookTocTool extends RepositoryTool<JsonMap, Map<String, dynamic>> {
-  CurrentBookTocTool(this._ref)
-      : super(
-          name: 'current_book_toc',
-          description:
-              'Gather the table of contents for the book the user is reading right now, including their current position. Use this when you need chapter structure or to navigate to a different section. Returns an isReading flag, the current location details, and the full hierarchical TOC with percentages.',
-          inputJsonSchema: const {
-            'type': 'object',
-            'properties': <String, dynamic>{},
-          },
-          timeout: const Duration(seconds: 2),
-        );
+  CurrentBookTocTool(this._ref, this._privacy)
+    : super(
+        name: 'current_book_toc',
+        description: 'Gather the table of contents for the book the user is reading right now, including their current position. Use this when you need chapter structure or to navigate to a different section. Returns an isReading flag, the current location details, and the full hierarchical TOC with percentages.',
+        inputJsonSchema: const {
+          'type': 'object',
+          'properties': <String, dynamic>{},
+        },
+        timeout: const Duration(seconds: 2),
+      );
 
   final WidgetRef _ref;
+  final AiPrivacy _privacy;
 
   @override
   JsonMap parseInput(Map<String, dynamic> json) {
@@ -33,12 +34,17 @@ class CurrentBookTocTool extends RepositoryTool<JsonMap, Map<String, dynamic>> {
   Future<Map<String, dynamic>> run(JsonMap input) async {
     final readingState = _ref.read(currentReadingProvider);
     final tocItems = _ref.read(bookTocProvider);
+    final key = _ref.read(bookTocProvider.notifier).bookKey;
+    _privacy.require(AiData.bookText, bookKey: key, extra: AiExtra.chapters);
+    _privacy.require(AiData.readingInfo, bookKey: key, extra: AiExtra.activity);
+    if (key != null && key != readingState.book?.privacyKey) {
+      throw StateError('Reader changed');
+    }
 
     if (!readingState.isReading || readingState.book == null) {
       return {
         'isReading': false,
-        'message':
-            'No active reading session is detected. A table of contents is only available while reading.',
+        'message': 'No active reading session is detected. A table of contents is only available while reading.',
         'toc': <Map<String, dynamic>>[],
       };
     }
@@ -72,5 +78,5 @@ final AiToolDefinition currentBookTocToolDefinition = AiToolDefinition(
   id: 'current_book_toc',
   displayNameBuilder: (L10n l10n) => l10n.aiToolCurrentBookTocName,
   descriptionBuilder: (L10n l10n) => l10n.aiToolCurrentBookTocDescription,
-  build: (context) => CurrentBookTocTool(context.ref).tool,
+  build: (context) => CurrentBookTocTool(context.ref, context.privacy).tool,
 );

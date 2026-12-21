@@ -1,4 +1,5 @@
 import 'package:anx_reader/dao/book.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/ai/tools/base_tool.dart';
 import 'package:anx_reader/service/ai/tools/repository/tag_repository.dart';
@@ -12,46 +13,51 @@ final booksTagsListToolDefinition = AiToolDefinition(
   id: _booksTagsListToolId,
   displayNameBuilder: (L10n l10n) => l10n.aiToolBooksTagsListName,
   descriptionBuilder: (L10n l10n) => l10n.aiToolBooksTagsListDescription,
-  build: (context) => BooksTagsListTool(context.tagRepository).tool,
+  build: (context) =>
+      BooksTagsListTool(context.tagRepository, context.privacy).tool,
 );
 
 class BooksTagsListTool
     extends RepositoryTool<Map<String, dynamic>, List<Map<String, dynamic>>> {
-  BooksTagsListTool(this._tagRepository)
-      : super(
-          name: _booksTagsListToolId,
-          description:
-              'List books with their tags. Optional bookIds array filters the result.',
-          inputJsonSchema: const {
-            'type': 'object',
-            'properties': {
-              'bookIds': {
-                'type': 'array',
-                'items': {'type': 'integer'},
-                'description': 'Optional list of book IDs to filter.',
-              }
-            }
+  BooksTagsListTool(this._tagRepository, this._privacy)
+    : super(
+        name: _booksTagsListToolId,
+        description: 'List books with their tags. Optional bookIds array filters the result.',
+        inputJsonSchema: const {
+          'type': 'object',
+          'properties': {
+            'bookIds': {
+              'type': 'array',
+              'items': {'type': 'integer'},
+              'description': 'Optional list of book IDs to filter.',
+            },
           },
-          timeout: const Duration(seconds: 8),
-        );
+        },
+        timeout: const Duration(seconds: 8),
+      );
 
   final TagRepository _tagRepository;
+  final AiPrivacy _privacy;
 
   @override
   Map<String, dynamic> parseInput(Map<String, dynamic> json) => json;
 
   @override
   Future<List<Map<String, dynamic>>> run(Map<String, dynamic> input) async {
-    final ids = (input['bookIds'] as List?)
+    final ids =
+        (input['bookIds'] as List?)
             ?.map((e) => (e as num?)?.toInt() ?? 0)
             .where((e) => e > 0)
             .toList() ??
         const [];
-    final tagMap = await _tagRepository.fetchTagsForBooks(ids);
     final books = ids.isEmpty
         ? await bookDao.selectNotDeleteBooks()
         : await bookDao.selectBooksByIds(ids);
-    final byId = {for (final b in books) b.id: b};
+    final byId = {
+      for (final b in books)
+        if (_privacy.permits(AiData.readingInfo, b.privacyKey)) b.id: b,
+    };
+    final tagMap = await _tagRepository.fetchTagsForBooks(byId.keys);
     return tagMap.entries
         .map((entry) {
           final book = byId[entry.key];
@@ -60,13 +66,13 @@ class BooksTagsListTool
             'bookId': book.id,
             'bookTitle': book.title,
             'tags': entry.value
-                .map((t) => {
-                      'id': t.id,
-                      'name': t.name,
-                      'rgb': rgbString(
-                        t.color ?? hashColor(t.name),
-                      ),
-                    })
+                .map(
+                  (t) => {
+                    'id': t.id,
+                    'name': t.name,
+                    'rgb': rgbString(t.color ?? hashColor(t.name)),
+                  },
+                )
                 .toList(),
           };
         })

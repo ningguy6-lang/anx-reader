@@ -22,6 +22,7 @@ class AiStream extends ConsumerStatefulWidget {
     super.key,
     required this.prompt,
     this.identifier,
+    this.bookKey,
     this.recipient,
     this.canCopy = true,
     this.regenerate = false,
@@ -29,7 +30,7 @@ class AiStream extends ConsumerStatefulWidget {
   });
 
   final PromptTemplatePayload prompt;
-  final String? identifier;
+  final String? identifier, bookKey;
   final AiProvider? recipient;
   final bool canCopy;
   final bool regenerate;
@@ -60,6 +61,8 @@ class AiStreamState extends ConsumerState<AiStream> {
     final messages = widget.prompt.buildMessages();
     return aiGenerateStream(
       messages,
+      grant: widget.prompt.grant,
+      bookKey: widget.bookKey,
       identifier: widget.identifier,
       recipient: widget.recipient,
       runner: _run,

@@ -138,6 +138,7 @@ class CancelableLangchainRunner {
     ChatMessage? systemMessage,
     int maxIterations = 120,
     Future<void> Function(List<ChatMessage>)? beforeCall,
+    void Function()? beforeTool,
   }) {
     final controller = StreamController<String>();
 
@@ -324,8 +325,10 @@ class CancelableLangchainRunner {
               // Give a stop from the pending-step callback priority over invocation.
               await Future<void>.delayed(Duration.zero);
               if (_cancelled) return;
+              beforeTool?.call();
               final observation = await tool.invoke(toolInput);
               if (_cancelled) return;
+              beforeTool?.call();
               final observationText = observation.toString();
               if (observationText.startsWith('{')) {
                 Object? data;

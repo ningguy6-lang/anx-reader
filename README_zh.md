@@ -6,7 +6,7 @@ Anx Reader Vault 基于 [Anx Reader](https://github.com/Anxcye/anx-reader) 开�
 
 **当前源码版本为 1.15.0+6358**，开发分支为 `develop`。[Windows x64 安装版](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64-Setup.exe) · [Windows 便携版](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64.zip) · [全部平台下载与校验值](https://github.com/ningguy6-lang/anx-reader/releases)。iOS 包需自行签名。[查看版本记录](assets/CHANGELOG.md) · [MIT 许可](LICENSE)
 
-> **Mac 测试版升级提醒**　新版直接进入书架，不迁移旧钥匙串。升级前请保存好服务凭据和原书库密码。需要保留的旧自动备份，请先在原版本恢复并单独导出。升级后按需重新配置服务。[了解本机密钥与备份的变化](docs/vault-storage.md#mac-版升级)
+> **Mac 测试版升级提醒**　已有云端书库请沿用原书库密码。当前钥匙串版本的自动备份可在验证后接入主密码。更早测试版使用的独立钥匙串和旧备份目录将保留在原处，需要时请先在对应版本恢复并导出。[升级说明](docs/vault-storage.md#mac-版升级)
 
 ## 第一次使用
 
@@ -18,6 +18,7 @@ Anx Reader Vault 基于 [Anx Reader](https://github.com/Anxcye/anx-reader) 开�
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
+| [书库主密码](docs/vault-storage.md#一个密码管理书库) | 在「同步」中用一个主密码管理本地加密、云端同步和加密备份。「本地书库加密」与「在此设备上记住密码」默认关闭，可分别开启。 |
 | [加密同步](docs/vault-storage.md) | 选择 WebDAV、Amazon S3、兼容 S3 的服务、Cloudflare R2、Backblaze B2 或 Azure Blob。用「仅删除本地文件」释放空间。 |
 | [本地备份](docs/vault-storage.md#本地导出和导入) | 在「同步 → 本地备份」导出普通 ZIP 或加密备份。导入时可合并，或二次确认后覆盖本机书库。 |
 | [从原版迁移](docs/vault-storage.md#导入原版-anx-reader-云端数据) | 在「同步」读取原版 WebDAV 书架，选择书籍、笔记和进度合并到本机。原网盘内容保持不变。 |
@@ -25,16 +26,18 @@ Anx Reader Vault 基于 [Anx Reader](https://github.com/Anxcye/anx-reader) 开�
 | [找回误删内容](docs/vault-storage.md#云端版本历史) | 在「云端版本历史」按时间或次数保留版本，预览后勾选要补回的书和笔记。 |
 | 调整阅读体验 | 导入字体，分别应用于全局阅读、单本阅读或应用界面。阅读竖排古籍时可在翻页方式中选「横向滚动」。 |
 | 整理书架 | 移动书籍、管理标签，在书籍详情中更换本地封面或用 AI 生成封面。 |
+| [AI 隐私](docs/ai-and-voice.md#ai-隐私) | 在「设置 → AI 隐私」按数据类型、用途和图书白名单或黑名单管理共享。权限默认关闭，仅在本机生效。开发新功能请先读[隐私接入规则](docs/ai-privacy.md)。 |
 | [翻译与提问](docs/ai-and-voice.md) | 选中文字后翻译或点「问这段」。开启「边读边译」后可调预译页数、前文和书内用例。 |
 | [核对引文](docs/reading-evidence.md) | 从回答跳回同一版本的原文。生成章节、PDF 单页或全书报告，查看覆盖记录，导出 Markdown 和 JSON。 |
-| [连续听书](docs/ai-and-voice.md) | 在「朗读」中开关「自动播放下一章」。可选系统 TTS、阿里云、微软 Azure、OpenAI、豆包 2.0、MiniMax 和 ElevenLabs。 |
+| [连续听书](docs/ai-and-voice.md) | 支持熄屏听书、分角色朗读、定时关闭（1–120 分钟）和自动续章。可选系统 TTS、阿里云、微软 Azure、OpenAI、豆包 2.0、MiniMax 和 ElevenLabs。可让已配置的文字模型识别人物、生成声音提示。 |
 | 语音输入 | 在「语音输入与助手」选择豆包或 DeepSeek。豆包提供录完转文字、实时转写和已有音频识别。 |
 | [聊天与生图](docs/ai-and-voice.md) | 按模型设置思考强度和默认工具权限。联网搜索单独开启。可在 AI 设置中指定默认生图模型，生成封面前调整尺寸、画质和格式。 |
+| [阅读统计](docs/reading-statistics.md) | 按周、月、年或全部记录查看阅读和标注趋势。设置每日目标，比较阅读习惯，按图书、作者和分组查看时间分布。原有卡片保留在「自选卡片」。 |
 | 管理阅读时长 | 在统计页核对书籍和日期范围后删除记录。误删后可在 7 天内从「最近删除」撤销。 |
 | 分析阅读习惯 | 在「统计 → AI 分析」编辑提示词，决定是否附上书名和进度，预览发送内容。 |
 | PDF 转 EPUB | 在「更多设置」配置 Marker 或 Datalab。长按或右键 PDF，选择「更多 → 转换为 EPUB」，重排版单独入库。 |
 
-**数据边界**　保险库加密保护同步内容。调用 AI、在线朗读、转写语音或转换 PDF 时，所选服务会收到相应的明文内容或音频，可能产生费用。[了解各功能会发送什么](docs/ai-and-voice.md)
+**数据边界**　同步内容始终加密。开启本地加密后，应用内的原书、封面和书库数据库也会加密。调用 AI、在线朗读、转写语音或转换 PDF 时，所选服务会收到相应的明文内容或音频，可能产生费用。[了解各功能会发送什么](docs/ai-and-voice.md)
 
 ## 构建与安装
 

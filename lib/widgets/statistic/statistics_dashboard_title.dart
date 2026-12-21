@@ -1,15 +1,13 @@
-import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/dashboard_tiles_provider.dart';
 import 'package:anx_reader/providers/statistic_data.dart';
-import 'package:anx_reader/providers/total_reading_time.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
-import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
-import 'package:anx_reader/widgets/highlight_digit.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
 import 'package:anx_reader/widgets/statistic/reading_analysis_dialog.dart';
+import 'package:anx_reader/models/statistic_data_model.dart';
+import 'package:anx_reader/widgets/statistic/overview_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:introduction_screen/introduction_screen.dart';
@@ -21,81 +19,124 @@ class _CurrentPageIndex extends Notifier<int> {
   void selectPage(int index) => state = index;
 }
 
-final _currentPageIndexProvider = NotifierProvider<_CurrentPageIndex, int>(_CurrentPageIndex.new);
+final _currentPageIndexProvider = NotifierProvider<_CurrentPageIndex, int>(
+  _CurrentPageIndex.new,
+);
 
-class StatisticsDashboardTitle extends ConsumerStatefulWidget {
-  const StatisticsDashboardTitle({super.key});
+class StatisticsDashboardTitle extends ConsumerWidget {
+  const StatisticsDashboardTitle({
+    super.key,
+    this.chart,
+    this.period,
+    this.showCards = false,
+    this.onToggle,
+  });
+  final StatisticDataModel? chart;
+  final Widget? period;
+  final bool showCards;
+  final VoidCallback? onToggle;
 
   @override
-  ConsumerState<ConsumerStatefulWidget> createState() =>
-      _StatisticDashboardTitleState();
-}
-
-class _StatisticDashboardTitleState
-    extends ConsumerState<StatisticsDashboardTitle> {
-  @override
-  Widget build(BuildContext context) {
-    final tilesState = ref.watch(dashboardTilesProvider);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = L10n.of(context);
+    final data = chart ?? ref.watch(statisticDataProvider).asData?.value;
+    final editing = showCards && ref.watch(dashboardTilesProvider).isEditing;
     final notifier = ref.read(dashboardTilesProvider.notifier);
-    final availableTiles = notifier.availableTiles;
-    final l10n = L10n.of(context);
-
-    void showAddTileSheet() {
-      if (availableTiles.isEmpty) return;
-      showModalBottomSheet(
-        context: context,
-        isScrollControlled: true,
-        backgroundColor: Colors.transparent,
-        builder: (context) {
-          return AddTileSheetContent();
-        },
-      );
-    }
-
-    return Row(
-      children: [
-        const Expanded(
-          child: FittedBox(
-            alignment: AlignmentDirectional.centerStart,
-            fit: BoxFit.scaleDown,
-            child: TotalReadTime(),
-          ),
-        ),
-        const SizedBox(width: 8),
-        if (EnvVar.enableAIFeature && !tilesState.isEditing)
-          Consumer(builder: (context, ref, _) {
-            final data = ref.watch(statisticDataProvider).asData?.value;
-            return FilledButton.tonalIcon(
-              icon: const Icon(Icons.auto_awesome_outlined, size: 18),
-              label: const Text('AI 分析'),
-              onPressed: data == null
-                  ? null
-                  : () => showReadingAnalysis(context, data),
-            );
-          }),
-        if (tilesState.isEditing)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                onPressed: availableTiles.isEmpty ? null : showAddTileSheet,
-                icon: const Icon(Icons.add),
-                tooltip: l10n.statisticsDashboardAddCard,
+    final label = showCards
+        ? l.stats('返回概览', 'Overview')
+        : l.stats('自选卡片', 'My cards');
+    final icon = Icon(
+      showCards ? Icons.arrow_back_rounded : Icons.dashboard_customize_outlined,
+      size: 19,
+    );
+    return LayoutBuilder(
+      builder: (context, c) {
+        final narrow = c.maxWidth < 560;
+        return Row(
+          children: [
+            Flexible(
+              fit: period == null ? FlexFit.tight : FlexFit.loose,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    showCards
+                        ? l.stats('自选卡片', 'My cards')
+                        : l.stats('阅读统计', 'Reading statistics'),
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
               ),
-              // IconButton(
-              //   onPressed: notifier.discardChanges,
-              //   icon: const Icon(Icons.close),
-              //   tooltip: 'Discard',
-              // ),
-              const SizedBox(width: 8),
-              IconButton(
-                onPressed: notifier.saveLayout,
-                icon: const Icon(Icons.save),
-                tooltip: l10n.commonSave,
-              ),
+            ),
+            if (period != null) ...[
+              const SizedBox(width: 12),
+              period!,
+              const Spacer(),
             ],
-          ),
-      ],
+            if (editing) ...[
+              IconButton(
+                tooltip: l.commonCancel,
+                onPressed: notifier.discardChanges,
+                icon: const Icon(Icons.close),
+              ),
+              IconButton(
+                tooltip: l.statisticsDashboardAddCard,
+                onPressed: notifier.availableTiles.isEmpty
+                    ? null
+                    : () => showModalBottomSheet<void>(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (_) => const AddTileSheetContent(),
+                      ),
+                icon: const Icon(Icons.add),
+              ),
+              IconButton(
+                tooltip: l.commonSave,
+                onPressed: notifier.saveLayout,
+                icon: const Icon(Icons.save_outlined),
+              ),
+            ] else ...[
+              if (showCards)
+                IconButton(
+                  key: const ValueKey('stats-edit-cards'),
+                  tooltip: l.commonEdit,
+                  onPressed: notifier.editLayout,
+                  icon: const Icon(Icons.edit_outlined, size: 19),
+                ),
+              if (onToggle != null)
+                narrow
+                    ? IconButton(
+                        icon: icon,
+                        tooltip: label,
+                        onPressed: onToggle,
+                      )
+                    : TextButton.icon(
+                        icon: icon,
+                        label: Text(label),
+                        onPressed: onToggle,
+                      ),
+              if (EnvVar.enableAIFeature) ...[
+                const SizedBox(width: 6),
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                  label: Text(l.stats('AI 分析', 'AI analysis')),
+                  style: narrow
+                      ? FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        )
+                      : null,
+                  onPressed: data == null
+                      ? null
+                      : () => showReadingAnalysis(context, data),
+                ),
+              ],
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -152,9 +193,8 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
               children: [
                 Text(
                   l10n.statisticsDashboardAddTileTitle,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                  style: Theme.of(context).textTheme.headlineSmall
+                      ?.copyWith(fontWeight: FontWeight.bold),
                 ),
                 const Spacer(),
                 IconButton(
@@ -172,28 +212,30 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
                 final dashboardTile = dashboardTileRegistry[type]!;
                 final metadata = dashboardTile.metadata;
                 return PageViewModel(
-                    titleWidget: Text(
-                      metadata.title,
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    bodyWidget: Column(
-                      children: [
-                        SizedBox(
-                            height: dashboardTile.tileSize(context).height,
-                            width: dashboardTile.tileSize(context).width,
-                            child: dashboardTile.buildTile(context, ref)),
-                        SizedBox(height: 40),
-                        Text(
-                          metadata.description,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                    decoration: PageDecoration(
-                      bodyPadding: EdgeInsets.all(0),
-                      pageMargin: EdgeInsets.all(0),
-                    ));
+                  titleWidget: Text(
+                    metadata.title,
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  bodyWidget: Column(
+                    children: [
+                      SizedBox(
+                        height: dashboardTile.tileSize(context).height,
+                        width: dashboardTile.tileSize(context).width,
+                        child: dashboardTile.buildTile(context, ref),
+                      ),
+                      SizedBox(height: 40),
+                      Text(
+                        metadata.description,
+                        style: Theme.of(context).textTheme.bodyLarge,
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                  decoration: PageDecoration(
+                    bodyPadding: EdgeInsets.all(0),
+                    pageMargin: EdgeInsets.all(0),
+                  ),
+                );
               }).toList(),
               onDone: () {
                 // Navigator.pop(context);
@@ -221,8 +263,9 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
             child: SizedBox(
               width: double.infinity,
               child: AnxButton.icon(
-                disabled:
-                    notifier.workingTiles.contains(availableTiles[validIndex]),
+                disabled: notifier.workingTiles.contains(
+                  availableTiles[validIndex],
+                ),
                 onPressed: () {
                   notifier.addTile(availableTiles[validIndex]);
                   setState(() {});
@@ -242,58 +285,5 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
         ],
       ),
     );
-  }
-}
-
-class TotalReadTime extends ConsumerWidget {
-  const TotalReadTime({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    TextStyle textStyle = const TextStyle(
-      fontSize: 30,
-      fontWeight: FontWeight.bold,
-    );
-
-    TextStyle digitStyle = const TextStyle(
-      fontSize: 24,
-      fontWeight: FontWeight.bold,
-    );
-
-    return AsyncSkeletonWrapper<int>(
-        asyncValue: ref.watch(totalReadingTimeProvider),
-        builder: (seconds, _) {
-          final hours = seconds ~/ 3600;
-          final minutes = (seconds % 3600) ~/ 60;
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  highlightDigit(
-                    context,
-                    L10n.of(context).commonHours(hours),
-                    digitStyle,
-                    textStyle,
-                  ),
-                  highlightDigit(
-                    context,
-                    L10n.of(context).commonMinutes(minutes),
-                    digitStyle,
-                    textStyle,
-                  ),
-                ],
-              ),
-              Text(
-                '${Prefs().beginDate.toString().substring(0, 10)} ${L10n.of(context).statisticToPresent}',
-                style: TextStyle(
-                  fontSize: 16,
-                  color: Colors.grey[600],
-                ),
-              )
-            ],
-          );
-        });
   }
 }

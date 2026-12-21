@@ -82,6 +82,28 @@ mixin _VoicePreferences on _PreferencesBase {
 
   bool get ttsAutoNextChapter => prefs.getBool('ttsAutoNextChapter') ?? true;
 
+  Map<String, dynamic> get _roleModes {
+    final raw = prefs.get(_ttsRoleModesKey);
+    if (raw is String) {
+      try {
+        final modes = jsonDecode(raw);
+        if (modes is Map<String, dynamic>) return modes;
+      } on FormatException {
+        // Invalid preferences must never enable extra network requests.
+      }
+    }
+    return {};
+  }
+
+  TtsRoleMode ttsRoleMode(String serviceId) =>
+      TtsRoleMode.values.asNameMap()[_roleModes[serviceId]] ?? TtsRoleMode.off;
+
+  Future<bool> saveTtsRoleMode(String serviceId, TtsRoleMode mode) =>
+      _storeText(
+        _ttsRoleModesKey,
+        jsonEncode({..._roleModes, serviceId: mode.name}),
+      );
+
   set ttsAutoNextChapter(bool enabled) {
     prefs.setBool('ttsAutoNextChapter', enabled);
     notifyListeners();

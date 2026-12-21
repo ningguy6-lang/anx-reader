@@ -52,12 +52,16 @@ void main() {
   );
 
   test(
-    'Nutstore only normalizes its own HTTPS mount and preserves subfolders',
+    'Nutstore normalizes its mount and preserves schemes and subfolders',
     () {
       for (final path in ['', '/', '/dav', '/dav/', '//dav//']) {
         expect(
           normalizeDavAddress(' https://dav.jianguoyun.com$path '),
           nutstoreRoot,
+        );
+        expect(
+          normalizeDavAddress(' http://dav.jianguoyun.com$path '),
+          'http://dav.jianguoyun.com/dav/',
         );
       }
       expect(

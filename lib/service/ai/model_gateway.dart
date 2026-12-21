@@ -12,6 +12,7 @@ import 'langchain_ai_config.dart';
 import 'ai_endpoint.dart';
 import 'ai_request_failure.dart';
 import 'custom_ai_keys.dart';
+import 'privacy.dart';
 
 /// The timestamp is reserved synchronously. Every waiter must check the
 /// sliding window again after waking, including simultaneous wakeups.
@@ -45,19 +46,27 @@ class CallWindow {
 }
 
 enum ReadingGrant {
-  input,
-  statistics,
-  selection,
-  visible,
-  ahead,
-  context,
-  examples,
-  chapter,
-  book,
-  notes,
-  web,
-  tools,
-  voice,
+  input(null, null),
+  promptTemplate(AiData.promptTemplate, AiExtra.promptRequirements),
+  statistics(AiData.readingInfo, AiExtra.activity),
+  bookInfo(AiData.readingInfo, null),
+  selection(AiData.bookText, null),
+  visible(AiData.bookText, AiExtra.context),
+  ahead(AiData.bookText, AiExtra.context),
+  context(AiData.bookText, AiExtra.context),
+  examples(AiData.bookText, AiExtra.context),
+  chapter(AiData.bookText, AiExtra.chapters),
+  book(AiData.bookText, AiExtra.chapters),
+  narration(AiData.bookText, AiExtra.narration),
+  notes(AiData.notes, AiExtra.counts),
+  localReportNotes(null, null),
+  web(null, null),
+  tools(null, null),
+  voice(null, null);
+
+  const ReadingGrant(this.data, this.extra);
+  final AiExtra? extra;
+  final AiData? data;
 }
 
 class ModelGateway {
@@ -117,6 +126,8 @@ class ReadingJob {
     AiProvider recipient, {
     required Iterable<ReadingGrant> grants,
     required this.active,
+    this.bookKey,
+    this.statisticsPrivacy,
     this.maxCalls = 1,
     this.maxCharacters = 256000,
     int? rpm,
@@ -133,19 +144,85 @@ class ReadingJob {
   final int generation, maxCalls, maxCharacters, rpm;
   final Set<ReadingGrant> grants;
   final List<String> tools;
+  final AiPrivacy privacy = Prefs().aiPrivacy;
+  final String? bookKey;
+  // Only a pre-filtered statistics snapshot may cover multiple books.
+  final AiPrivacy? statisticsPrivacy;
+  // All grants contribute, even when the actual call uses a transport grant
+  // such as web/voice or carries results from a previous tool round.
+  late final Set<AiData> _data = {
+    for (final grant in grants)
+      if (grant.data case final data?) data,
+    for (final id in tools) ...privacy.toolScope(id),
+  };
+  late final AiData? _blocked = _checkSource();
+  AiData? _checkSource() {
+    for (final grant in grants) {
+      final data = grant.data;
+      if (data == null) continue;
+      if (!privacy.available(data, grant.extra)) return data;
+      if (grant == ReadingGrant.statistics || grant == ReadingGrant.notes) {
+        final snapshot = statisticsPrivacy;
+        if (snapshot != null) {
+          if (!privacy.stillAllows(data, snapshot)) return data;
+        } else if (privacy.rule(data).filtered) {
+          return data;
+        }
+      } else if (!privacy.rule(data).accepts(bookKey)) {
+        return data;
+      }
+    }
+    for (final id in tools) {
+      if (privacy.blockedTool(id) case final data?) return data;
+    }
+    return null;
+  }
+
+  AiData? get _denied {
+    if (_blocked != null) return _blocked;
+    final now = Prefs().aiPrivacy;
+    for (final data in _data) {
+      if (!now.stillAllows(data, privacy)) return data;
+    }
+    return null;
+  }
+
+  void checkPrivacy() {
+    if (_denied case final data?) throw AiPrivacyDenied(data);
+  }
+
   final CallWindow limiter;
   final bool Function() active;
   int _used = 0, _characters = 0;
   bool _closed = false;
   int get calls => _used;
-  bool get current => !_closed && active();
+  bool get current => !_closed && active() && _denied == null;
   void cancel() => _closed = true;
   void require(ReadingGrant grant) {
-    if (!current || !grants.contains(grant)) throw StateError('请求已取消或超出授权范围');
+    checkPrivacy();
+    if (_closed || !active() || !grants.contains(grant)) {
+      throw StateError('请求已取消或超出授权范围');
+    }
   }
 
   bool _pending = false;
   void prepare(List<ChatMessage> messages, ReadingGrant grant) {
+    if (grant == ReadingGrant.localReportNotes) {
+      throw StateError('本地报告附注不能用于模型请求');
+    }
+    // A transport is not permission to send arbitrary content.
+    if (grant == ReadingGrant.web &&
+        !grants.any(
+          (g) =>
+              g == ReadingGrant.input ||
+              g == ReadingGrant.voice ||
+              g.data != null,
+        )) {
+      throw StateError('联网请求缺少数据来源');
+    }
+    if (grant == ReadingGrant.tools && tools.isEmpty) {
+      throw StateError('工具请求缺少授权工具');
+    }
     if (_pending) throw StateError('还有未发送的请求');
     require(grant);
     final size = messages.fold<int>(
@@ -168,9 +245,14 @@ class ReadingJob {
   }
 
   Future<void> _dispatch() async {
+    checkPrivacy();
     if (!_pending || !current) throw StateError('未授权的模型调用');
     _pending = false;
-    await limiter.reserve(rpm, () => current);
+    await limiter.reserve(rpm, () {
+      checkPrivacy();
+      return current;
+    });
+    checkPrivacy();
     if (!current) throw StateError('请求已取消');
   }
 }
@@ -208,6 +290,7 @@ class ModelHttpClient extends http.BaseClient {
       request.bodyBytes = utf8.encode(jsonEncode(body));
     }
     await job._dispatch();
+    job.checkPrivacy();
     if (_closed || !job.current) throw StateError('请求已取消');
     // SDKs append fixed paths. Pin custom proxies to the exact URL shown
     // to the user without following redirects or forwarding to another host.

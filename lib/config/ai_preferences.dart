@@ -1,6 +1,55 @@
 part of 'shared_preference_provider.dart';
 
 mixin _AiPreferences on _PreferencesBase {
+  AiPrivacy _aiPrivacy = const AiPrivacy.none();
+  AiPrivacy get aiPrivacy => _aiPrivacy;
+  bool _savingPrivacy = false;
+  bool get savingPrivacy => _savingPrivacy;
+
+  Future<bool> saveAiPrivacy(Set<AiData> allowed) =>
+      _savePrivacy(_aiPrivacy.withAccess(allowed));
+
+  Future<bool> savePromptGeneration(bool enable) =>
+      _savePrivacy(_aiPrivacy.withPromptGeneration(enable));
+
+  Future<bool> saveAiBookRule(AiData data, AiBookRule rule) =>
+      _savePrivacy(_aiPrivacy.withRule(data, rule));
+
+  Future<bool> saveAllAiSwitches(bool on) =>
+      _savePrivacy(_aiPrivacy.withAllSwitches(on));
+
+  Future<bool> _savePrivacy(AiPrivacy next) async {
+    if (_savingPrivacy) return false;
+    // Revoke synchronously. Never grant new access before a successful save,
+    // or restore a revoked permission in memory if the write fails.
+    // Keep the last saved rules while writing. A failed bulk enable must not
+    // leave pending extra uses that a later category switch could activate.
+    _aiPrivacy = _aiPrivacy.withAccess(
+      next.allowed.where((data) => next.stillAllows(data, _aiPrivacy)),
+    );
+    _savingPrivacy = true;
+    notifyListeners();
+    try {
+      var saved = false;
+      try {
+        saved = await prefs.setStringList(_aiPrivacyKey, next.toPreference());
+      } catch (_) {
+        // SharedPreferences may have updated its cache before failing.
+      }
+      if (saved) {
+        _aiPrivacy = next;
+      } else {
+        try {
+          await prefs.reload();
+        } catch (_) {}
+      }
+      return saved;
+    } finally {
+      _savingPrivacy = false;
+      notifyListeners();
+    }
+  }
+
   static const String _enabledAiToolsKey = 'enabledAiTools';
   static const String _userPromptsKey = 'userPrompts';
   set aiRpm(int rpm) {
@@ -162,7 +211,7 @@ mixin _AiPreferences on _PreferencesBase {
     if (!provider.canSend) return const [];
     final ids = _toolApprovals[_approvalScope(provider)];
     if (ids == null) return const [];
-    return ids.where(enabledAiToolIds.contains).toList();
+    return ids.where(availableAiToolIds.contains).toList();
   }
 
   Future<bool> saveChatTools(AiProvider provider, List<String> ids) {
@@ -171,7 +220,7 @@ mixin _AiPreferences on _PreferencesBase {
     if (ids.isEmpty) {
       approvals.remove(scope);
     } else {
-      if (!provider.canSend || !ids.every(enabledAiToolIds.contains)) {
+      if (!provider.canSend || !ids.every(availableAiToolIds.contains)) {
         return Future.value(false);
       }
       approvals[scope] = AiToolRegistry.sanitizeIds(ids);
@@ -194,6 +243,9 @@ mixin _AiPreferences on _PreferencesBase {
       approvals.isEmpty ? null : jsonEncode(approvals),
     );
   }
+
+  List<String> get availableAiToolIds =>
+      enabledAiToolIds.where(aiPrivacy.allowsTool).toList();
 
   List<String> get enabledAiToolIds {
     final stored = prefs.getStringList(_enabledAiToolsKey);
@@ -224,7 +276,7 @@ mixin _AiPreferences on _PreferencesBase {
   }
 
   bool isAiToolEnabled(String id) {
-    return enabledAiToolIds.contains(id);
+    return availableAiToolIds.contains(id);
   }
 
   void resetEnabledAiTools() {

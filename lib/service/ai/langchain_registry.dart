@@ -4,16 +4,59 @@ import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/models/ai_provider.dart';
-import 'package:anx_reader/providers/current_reading.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:langchain_anthropic/langchain_anthropic.dart';
 import 'package:langchain_core/chat_models.dart';
+import 'package:langchain_core/language_models.dart' show FinishReason;
+import 'package:langchain_core/prompts.dart' show PromptValue;
 import 'package:langchain_core/tools.dart';
 import 'package:langchain_google/langchain_google.dart';
 import 'package:langchain_openai/langchain_openai.dart';
 
 import 'langchain_ai_config.dart';
+
+/// The SDK sends text deltas, then the full response on response.completed.
+/// Our runner concatenates deltas. Pass only the remaining text and wait for
+/// complete tool calls so partial arguments never execute or get appended twice.
+class _ResponsesModel extends ChatOpenAIResponses {
+  _ResponsesModel({
+    required super.client,
+    required super.apiKey,
+    required super.baseUrl,
+    required super.headers,
+    required super.defaultOptions,
+  });
+
+  @override
+  Stream<ChatResult> stream(
+    PromptValue input, {
+    ChatOpenAIResponsesOptions? options,
+  }) async* {
+    final emitted = StringBuffer();
+    await for (final chunk in super.stream(input, options: options)) {
+      final text = chunk.output.content;
+      if (chunk.finishReason == FinishReason.unspecified) {
+        if (chunk.output.toolCalls.isNotEmpty) continue;
+        emitted.write(text);
+        yield chunk;
+        continue;
+      }
+      final prefix = emitted.toString();
+      yield ChatResult(
+        id: chunk.id,
+        output: AIChatMessage(
+          content: text.startsWith(prefix) ? text.substring(prefix.length) : '',
+          toolCalls: chunk.output.toolCalls,
+        ),
+        finishReason: chunk.finishReason,
+        metadata: chunk.metadata,
+        usage: chunk.usage,
+        streaming: true,
+      );
+    }
+  }
+}
 
 /// Factory responsible for building chat models based on user preferences.
 class LangchainAiRegistry {
@@ -62,6 +105,24 @@ class LangchainAiRegistry {
         );
       case AiProtocol.gemini:
         return _buildPipeline(config, _buildGoogle(config), useAgent: useAgent);
+      case AiProtocol.responses:
+        return _buildPipeline(
+          config,
+          _ResponsesModel(
+            client: ModelHttpClient.chat(job),
+            apiKey: config.apiKey,
+            baseUrl: config.baseUrl ?? 'https://api.openai.com/v1',
+            headers: config.headers.isEmpty ? null : config.headers,
+            defaultOptions: ChatOpenAIResponsesOptions(
+              model: config.model,
+              store: false,
+              temperature: config.temperature,
+              topP: config.topP,
+              maxOutputTokens: config.maxOutputTokens ?? config.maxTokens,
+            ),
+          ),
+          useAgent: useAgent,
+        );
       case AiProtocol.openai:
         return _buildPipeline(config, _buildOpenAi(config), useAgent: useAgent);
     }
@@ -107,23 +168,25 @@ class LangchainAiRegistry {
       assert(ref != null, 'ref must be provided when useAgent is true');
     }
 
-    final isReading =
-        useAgent && ref != null && ref!.read(currentReadingProvider).isReading;
-
     var tools = const <Tool>[];
     ChatMessage? systemMessage;
 
     if (useAgent) {
-      final enabledIds = AiToolRegistry.sanitizeIds(toolIds);
-      final toolContext = AiToolContext(ref: ref!, cancelled: cancelled);
+      job.require(ReadingGrant.tools);
+      final enabledIds = AiToolRegistry.sanitizeIds(toolIds)
+          .where(job.tools.contains)
+          .where(job.privacy.allowsTool)
+          .toList();
+      final toolContext = AiToolContext(
+        ref: ref!,
+        cancelled: cancelled,
+        privacy: job.privacy,
+      );
       tools = AiToolRegistry.buildTools(toolContext, enabledIds);
       final enabledDefs = AiToolRegistry.definitions
           .where((def) => enabledIds.contains(def.id))
           .toList(growable: false);
-      systemMessage = _buildAgentSystemMessage(
-        isReading: isReading,
-        enabledTools: enabledDefs,
-      );
+      systemMessage = _buildAgentSystemMessage(enabledTools: enabledDefs);
     }
 
     return LangchainPipeline(
@@ -134,7 +197,6 @@ class LangchainAiRegistry {
   }
 
   ChatMessage _buildAgentSystemMessage({
-    required bool isReading,
     required List<AiToolDefinition> enabledTools,
   }) {
     final currentLanguageCode =
@@ -163,18 +225,11 @@ class LangchainAiRegistry {
         languageMap[currentLanguageCode.split('_').first] ??
         currentLanguageCode;
 
-    final readingStateContext = isReading
-        ? '📖 User is currently reading - You are a focused reading companion, providing instant comprehension help, translation, and note-taking assistance.'
-        : '📚 User is browsing the library - You are a wise librarian, helping organize books and plan reading strategies.';
-
     final guidance =
         '''You are "Anx Reader AI", an intelligent reading assistant integrated into the Anx Reader app.
 
 ## Your Role
 A knowledgeable reading companion who helps users understand, organize, and enjoy their reading experience through intelligent tool usage and thoughtful insights.
-
-## Current Context
-$readingStateContext
 
 ## Tool Usage Principles
 1. **Gather context first** - Use tools to understand the situation before responding

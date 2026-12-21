@@ -8,14 +8,21 @@ part 'ai_provider.g.dart';
 const customAiPrefix = 'anx-custom-';
 bool isCustomAiProfile(String id) => id.startsWith(customAiPrefix);
 
-/// AI protocol type enumeration
+/// Keep the existing codes for Completions and Messages. They also bind
+/// device credentials and tool approvals to the user's chosen wire format.
 enum AiProtocol {
-  openai('openai'),
-  claude('claude'),
-  gemini('gemini');
+  openai('openai', 'Completions', '/chat/completions'),
+  responses('responses', 'Responses', '/responses'),
+  claude('claude', 'Messages', '/messages'),
+  gemini('gemini', 'Gemini', '');
 
-  const AiProtocol(this.code);
+  const AiProtocol(this.code, this.label, this.suffix);
   final String code;
+  final String label;
+  final String suffix;
+
+  bool get usesBearer => this == openai || this == responses;
+  static const chatFormats = [openai, responses, claude];
 
   static AiProtocol fromCode(String code) {
     return AiProtocol.values.firstWhere(

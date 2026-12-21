@@ -1,3 +1,4 @@
+import 'package:anx_reader/service/local_library/files.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
 import 'package:anx_reader/service/library_files.dart';
 import 'package:anx_reader/page/reader_handle.dart';
@@ -582,7 +583,7 @@ Future<void> saveBook(
           .toLowerCase();
       if (bytes.isNotEmpty && coverFormats.contains('.$ext')) {
         image = await newCoverFile(getCoverDir(), '.$ext');
-        await image.writeAsBytes(bytes, flush: true);
+        await image.storeBytes(bytes);
       }
     }
     final art = image == null
@@ -609,7 +610,7 @@ Future<void> saveBook(
       return;
     }
     if (session?.cancelled == true) return;
-    await file.copy(target.path);
+    await file.copyContent(target);
     if (session?.cancelled == true) return;
     saved = await db.transaction((tx) async {
       if (md5 != null) {

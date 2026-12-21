@@ -1,3 +1,5 @@
+import 'package:anx_reader/service/local_library/files.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -179,7 +181,7 @@ class Vault {
           object = await _books.stage(
             content,
             row.value['size'],
-            row.file!.openRead(),
+            row.file!.openContent(),
           );
         }
       }
@@ -544,13 +546,13 @@ class Vault {
         );
       } else {
         // Existing v1 libraries can be opened on demand without bulk migration.
-        temp = _file('old-${token()}');
+        temp = _file('old-${token()}.anx-part');
         try {
-          await _legacy(event).pipe(temp.openWrite());
+          await temp.storeContent(event['value']['size'], _legacy(event));
           check(
-            await temp.length() == event['value']['size'] &&
+            await temp.contentLength() == event['value']['size'] &&
                 event['key'] ==
-                    'book/${await sha256.bind(temp.openRead()).first}',
+                    'book/${await sha256.bind(temp.openContent()).first}',
           );
         } catch (_) {
           if (await temp.exists()) await temp.delete();
@@ -563,7 +565,7 @@ class Vault {
             FileSystemEntityType.notFound,
         '本地原书已经存在，未覆盖',
       );
-      await temp.rename(target.path);
+      await temp.moveContent(target);
     } finally {
       _busy.remove(dir.absolute.path);
     }
@@ -600,7 +602,7 @@ class Vault {
       }
       // Skipping the network check never authorizes deleting an unsynced file.
       check(
-        'book/${await sha256.bind(file.openRead()).first}' == event['key'],
+        'book/${await sha256.bind(file.openContent()).first}' == event['key'],
         '本地原书有未同步的变更，已保留文件',
       );
       await checkCurrent?.call();

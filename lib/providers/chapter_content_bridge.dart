@@ -12,11 +12,13 @@ typedef ChapterContentByHrefFetcher = Future<String> Function(
 class ChapterContentHandlers {
   const ChapterContentHandlers({
     this.source,
+    this.bookKey,
     required this.fetchCurrentChapter,
     required this.fetchChapterByHref,
   });
 
   final SourceReader? source;
+  final String? bookKey;
   final CurrentChapterContentFetcher fetchCurrentChapter;
   final ChapterContentByHrefFetcher fetchChapterByHref;
 }

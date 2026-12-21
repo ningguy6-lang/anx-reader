@@ -36,6 +36,7 @@ class ReportJob {
     ];
     if (generate != null) {
       await job.before(messages, grant);
+      job.require(grant);
       return generate!(source);
     }
     _run = CancelableLangchainRunner();
@@ -54,7 +55,7 @@ class ReportJob {
   }) async {
     final grant = whole ? ReadingGrant.book : ReadingGrant.chapter;
     job.require(grant);
-    if (notes != null) job.require(ReadingGrant.notes);
+    if (notes != null) job.require(ReadingGrant.localReportNotes);
     final version = await reader.version();
     final order = await reader.order();
     final indices = [
@@ -131,9 +132,9 @@ class ReportJob {
       }
     }
     if (notes != null) {
-      job.require(ReadingGrant.notes);
+      job.require(ReadingGrant.localReportNotes);
       for (final note in await notes!()) {
-        job.require(ReadingGrant.notes);
+        job.require(ReadingGrant.localReportNotes);
         final quote = await reader.read(cfi: note.cfi);
         if (quote.readable &&
             quote.version == version &&

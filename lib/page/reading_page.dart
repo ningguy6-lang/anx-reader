@@ -10,6 +10,7 @@ import 'package:anx_reader/service/reading/reading_session.dart';
 import 'dart:math' as math;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/reading_time.dart';
 import 'package:anx_reader/dao/theme.dart';
@@ -19,7 +20,6 @@ import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
-import 'package:anx_reader/models/ai_quick_prompt_chip.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/read_theme.dart';
 import 'package:anx_reader/page/book_detail.dart';
@@ -152,8 +152,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   @override
   void dispose() {
     _readTimeWatch.stop();
-    _awakeTimer?.cancel();
-    WakelockPlus.disable();
+    releaseScreen();
     showStatusBar();
     WidgetsBinding.instance.removeObserver(this);
     if (!widget.book.isDeleted) {
@@ -369,6 +368,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     super.didChangeAppLifecycleState(state);
     switch (state) {
       case AppLifecycleState.resumed:
+        if (widget.handle.active && !TtsHandler().sleepTimer.expireIfDue()) {
+          widget.handle.player?.ttsSyncPosition();
+        }
         if (!_readTimeWatch.isRunning) {
           _readTimeWatch.start();
         }
@@ -399,15 +401,22 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     }
   }
 
-  Future<void> setAwakeTimer(int minutes) async {
+  void releaseScreen() {
     _awakeTimer?.cancel();
     _awakeTimer = null;
-    WakelockPlus.enable();
-    _awakeTimer = Timer.periodic(Duration(minutes: minutes), (timer) {
-      WakelockPlus.disable();
-      _awakeTimer?.cancel();
-      _awakeTimer = null;
-    });
+    unawaited(WakelockPlus.disable());
+  }
+
+  void setAwakeTimer(int minutes) {
+    if (minutes <= 0) return releaseScreen();
+    // Relocations from read-aloud highlights are not user activity.
+    if (audioHandler.playbackState.value.playing ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _awakeTimer?.cancel();
+    unawaited(WakelockPlus.enable());
+    _awakeTimer = Timer(Duration(minutes: minutes), releaseScreen);
   }
 
   void resetAwakeTimer() {
@@ -560,7 +569,8 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   }
 
   Future<void> onLoadEnd() async {
-    if (Prefs().autoSummaryPreviousContent) {
+    if (Prefs().autoSummaryPreviousContent &&
+        Prefs().aiPrivacy.permits(AiData.bookText, widget.book.privacyKey, AiExtra.context)) {
       final delayLevel = Prefs().autoSummaryDelayLevel;
       final now = DateTime.now();
 
@@ -607,7 +617,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
       SmartDialog.show(
         builder: (context) => AlertDialog(
           title: Text(L10n.of(context).readingPageSummaryPreviousContent),
-          content: AiStream(prompt: prompt),
+          content: AiStream(prompt: prompt, bookKey: widget.book.privacyKey),
         ),
       );
     }
@@ -659,7 +669,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
           child: AiChatStream(
             key: aiChatKey,
             initialMessage: null,
-            quickPromptChips: _getAiQuickPromptChips(),
+            reading: true,
             trailing: _buildAiChatTrailing(context),
           ),
         ),
@@ -667,44 +677,13 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     );
   }
 
-  List<AiQuickPromptChip> _getAiQuickPromptChips() {
-    return [
-      AiQuickPromptChip(
-        icon: EvaIcons.book,
-        label: L10n.of(context).settingsAiPromptSummaryTheChapter,
-        prompt: generatePromptSummaryTheChapter().buildString(),
-      ),
-      AiQuickPromptChip(
-        icon: Icons.menu_book_rounded,
-        label: L10n.of(context).settingsAiPromptSummaryTheBook,
-        prompt: generatePromptSummaryTheBook().buildString(),
-      ),
-      AiQuickPromptChip(
-        icon: Icons.account_tree_outlined,
-        label: L10n.of(context).settingsAiPromptMindmap,
-        prompt: generatePromptMindmap().buildString(),
-      ),
-      // User custom prompts (enabled only)
-      ...Prefs().userPrompts
-          .where((p) => p.enabled)
-          .map(
-            (userPrompt) => AiQuickPromptChip(
-              icon: Icons.person_outline,
-              label: userPrompt.name,
-              prompt: userPrompt.content,
-            ),
-          ),
-    ];
-  }
-
   Future<void> showAiChat({String? content, SourceRange? quote}) async {
     if (!mounted || !widget.handle.active) return;
     final chat = aiChatKey.currentState;
     if (content != null && chat != null) {
-      chat.attachSelection(content, quote: quote);
+      chat.attachSelection(content, quote: quote, bookKey: widget.book.privacyKey);
       return;
     }
-    List<AiQuickPromptChip> quickPrompts = _getAiQuickPromptChips();
 
     // Determine display mode
     final displayMode = Prefs().aiChatDisplayMode;
@@ -743,8 +722,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
               child: AiChatStream(
                 key: aiChatKey,
                 initialMessage: content,
+                bookKey: widget.book.privacyKey,
                 initialQuote: quote,
-                quickPromptChips: quickPrompts,
+                reading: true,
               ),
             ),
           ),
@@ -763,8 +743,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
               child: AiChatStream(
                 key: aiChatKey,
                 initialMessage: content,
+                bookKey: widget.book.privacyKey,
                 initialQuote: quote,
-                quickPromptChips: quickPrompts,
+                reading: true,
                 trailing: _buildAiChatTrailing(context),
               ),
             ),
@@ -905,6 +886,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                 player.source,
                                 _book.id,
                                 player.returnToSource,
+                                bookKey: _book.privacyKey,
                               ),
                             ),
                           );

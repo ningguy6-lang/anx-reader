@@ -6,6 +6,7 @@ import 'package:anx_reader/utils/env_var.dart';
 const zhipuPreset = AiProvider(
   id: '${customAiPrefix}zhipu',
   title: '智谱',
+  logoAsset: 'assets/images/zhipu.png',
   protocol: AiProtocol.openai,
   url: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
   model: 'glm-4.7-flash',

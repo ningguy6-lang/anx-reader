@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:sodium/sodium_sumo.dart';
 
-import 'transport.dart';
+import 'common.dart';
 import 'vault_cipher.dart';
 
 // Transcription checksum only. Entropy comes from the OS random generator.
@@ -84,6 +84,7 @@ class PasswordCipher {
   static const _saltLength = 16;
   String? _password;
   final _keys = <String, VaultCipher>{};
+  final _verifiedBranches = <String>{};
   Uint8List? _writeSalt;
 
   PasswordCipher(String password) : _password = password {
@@ -92,6 +93,87 @@ class PasswordCipher {
   }
 
   PasswordCipher._saved();
+
+  /// Run archive work with already verified keys only. No password or
+  /// base64-encoded copy of the keyring travels through an isolate message.
+  static Future<T> isolated<T>(
+    PasswordCipher? master,
+    List<VaultCipher> extra,
+    Future<T> Function(PasswordCipher?, List<VaultCipher>) task,
+  ) {
+    final ids = master?._keys.keys.toList() ?? const <String>[];
+    final salt = master?._writeSalt;
+    if (master != null && salt == null) throw VaultUnlockFailure();
+    return VaultCipher.isolated([...?master?._keys.values, ...extra], (
+      keys,
+    ) async {
+      final worker = salt == null
+          ? null
+          : (PasswordCipher._saved().._writeSalt = salt);
+      for (var i = 0; i < ids.length; i++) {
+        worker!._keys[ids[i]] = keys[i];
+      }
+      return task(worker, keys.sublist(ids.length));
+    });
+  }
+
+  /// Share the verified keyring without retaining the password or exposing
+  /// key bytes. New endpoints are validated on a fork before replacing it.
+  PasswordCipher fork() {
+    final result = PasswordCipher._saved().._writeSalt = _writeSalt;
+    result._verifiedBranches.addAll(_verifiedBranches);
+    for (final entry in _keys.entries) {
+      result._keys[entry.key] = entry.value.copy();
+    }
+    return result;
+  }
+
+  /// Only include branches actually authenticated by this keyring. A failed
+  /// cloud read must never add work to subsequent offline unlocks.
+  Iterable<String> get verifiedBranches => _verifiedBranches;
+
+  /// Called only after the marker and its embedded salt hints are authenticated.
+  /// Bound the number of sequential Argon2 operations at startup. Other branches
+  /// can still be opened by entering the same password when first encountered.
+  static const maxBranchHints = 4;
+
+  Future<void> prepareBranches(List<String> hints) async {
+    check(hints.length <= maxBranchHints);
+    if (_password == null) return;
+    for (final id in hints) {
+      final salt = id == 'original' ? null : base64.decode(id);
+      check(salt == null || salt.length == _saltLength);
+      await _key(salt);
+    }
+  }
+
+  // A saved keyring may contain several valid roots. The one authenticating
+  // this device's marker must also be the one used for its file and DB keys.
+  Future<List<int>> openMarker(
+    bool encrypt,
+    List<int> bytes,
+    Uint8List nonce,
+    Uint8List aad,
+  ) async {
+    final end = _version.length + _saltLength;
+    check(
+      !encrypt &&
+          bytes.length >= end &&
+          same(bytes.sublist(0, _version.length), _version),
+    );
+    if (_writeSalt != null &&
+        !same(_writeSalt!, bytes.sublist(_version.length, end))) {
+      throw VaultUnlockFailure();
+    }
+    return call(false, bytes, nonce, aad);
+  }
+
+  VaultCipher forLibrary(LibraryPurpose purpose) {
+    final salt = _writeSalt;
+    final root = salt == null ? null : _keys[base64.encode(salt)];
+    if (root == null) throw VaultUnlockFailure();
+    return root.forLibrary(purpose);
+  }
 
   // Drop the original password immediately after a successful first sync.
   void forgetPassword() => _password = null;
@@ -168,7 +250,9 @@ class PasswordCipher {
       if (!encrypt &&
           (bytes.length < _version.length ||
               !same(bytes.sublist(0, _version.length), _version))) {
-        return await (await _key(null)).call(false, bytes, nonce, aad);
+        final result = await (await _key(null)).call(false, bytes, nonce, aad);
+        _verifiedBranches.add('original');
+        return result;
       }
       check(encrypt || bytes.length >= headerSize + 16, '密文不完整');
       final salt = encrypt
@@ -183,7 +267,12 @@ class PasswordCipher {
         Uint8List.fromList([...header, ...aad]),
       );
       _writeSalt ??= salt;
-      if (!encrypt) return result;
+      if (!encrypt) {
+        if (!same(_writeSalt!, salt)) {
+          _verifiedBranches.add(base64.encode(salt));
+        }
+        return result;
+      }
       return Uint8List(headerSize + result.length)
         ..setAll(0, header)
         ..setAll(headerSize, result);
@@ -199,5 +288,6 @@ class PasswordCipher {
       key.dispose();
     }
     _keys.clear();
+    _verifiedBranches.clear();
   }
 }

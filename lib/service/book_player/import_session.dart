@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:anx_reader/service/local_library/files.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
@@ -74,10 +75,13 @@ class ImportSession {
     Directory cache,
     Future<T> Function(File staged, Directory directory) operation,
   ) async {
-    final directory = await cache.createTemp('anx-import-');
+    final root = LibraryObjects.current?.root;
+    final directory = root == null
+        ? await cache.createTemp('anx-import-')
+        : await root.createTemp('.anx-import-');
     try {
-      final copy = await original.copy(
-        p.join(directory.path, p.basename(original.path)),
+      final copy = await original.copyContent(
+        File(p.join(directory.path, p.basename(original.path))),
       );
       return await operation(copy, directory);
     } finally {

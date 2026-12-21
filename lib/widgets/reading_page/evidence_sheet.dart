@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/model_gateway.dart';
@@ -42,9 +46,10 @@ class ReportExports extends StatelessWidget {
 }
 
 class EvidenceSheet extends ConsumerStatefulWidget {
-  const EvidenceSheet(this.reader, this.bookId, this.jump, {super.key});
+  const EvidenceSheet(this.reader, this.bookId, this.jump, {super.key, this.bookKey});
   final SourceReader reader;
   final int bookId;
+  final String? bookKey;
   final Future<bool> Function(SourceRange quote) jump;
   @override
   ConsumerState<EvidenceSheet> createState() => _EvidenceSheetState();
@@ -135,6 +140,10 @@ class _EvidenceSheetState extends ConsumerState<EvidenceSheet> {
         _selected = report;
         _progress = '';
       });
+    } on AiPrivacyDenied catch (error) {
+      if (mounted && _run == run) {
+        setState(() => _progress = L10n.of(context).privacyBlocked(error.data));
+      }
     } catch (_) {
       if (live()) setState(() => _progress = '报告未生成，请检查原书、服务和预算。');
     } finally {
@@ -237,23 +246,32 @@ class _EvidenceSheetState extends ConsumerState<EvidenceSheet> {
                   subtitle: const Text('仅在本机附入报告，不发送给模型。报告和引文随已开启的保险库加密同步。'),
                   onChanged: (v) => setState(() => _private = v == true),
                 ),
-                FilledButton(
-                  onPressed: !_ready || provider?.canSend != true
-                      ? null
-                      : () => _start(
-                          ReadingJob(
-                            provider!,
-                            grants: {
-                              _whole ? ReadingGrant.book : ReadingGrant.chapter,
-                              if (_private) ReadingGrant.notes,
-                            },
-                            active: () => mounted,
-                            maxCalls: _limit,
-                            maxCharacters: _limit * 16000,
+                if (!Prefs().aiPrivacy.permits(AiData.bookText, widget.bookKey, AiExtra.chapters))
+                  AiPrivacyNotice(
+                    AiData.bookText,
+                    onReturn: () => setState(() => _progress = ''),
+                  )
+                else
+                  FilledButton(
+                    onPressed: !_ready || provider?.canSend != true
+                        ? null
+                        : () => _start(
+                            ReadingJob(
+                              provider!,
+                              bookKey: widget.bookKey,
+                              grants: {
+                                _whole
+                                    ? ReadingGrant.book
+                                    : ReadingGrant.chapter,
+                                if (_private) ReadingGrant.localReportNotes,
+                              },
+                              active: () => mounted,
+                              maxCalls: _limit,
+                              maxCharacters: _limit * 16000,
+                            ),
                           ),
-                        ),
-                  child: const Text('授权发送并生成报告'),
-                ),
+                    child: const Text('授权发送并生成报告'),
+                  ),
               ] else ...[
                 const LinearProgressIndicator(),
                 TextButton(

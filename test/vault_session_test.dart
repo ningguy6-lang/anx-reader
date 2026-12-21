@@ -92,7 +92,10 @@ void main() {
   });
   test('original import only reuses an unlocked WebDAV endpoint', () async {
     final session = make('source');
-    await expectLater(session.openOriginalSource(), throwsA(isA<VaultFailure>()));
+    await expectLater(
+      session.openOriginalSource(),
+      throwsA(isA<VaultFailure>()),
+    );
     await connect(session);
     final before = store.data, writes = store.writes;
     final source = await session.openOriginalSource();
@@ -105,11 +108,15 @@ void main() {
     await session.lock();
     expect(source.closed, isTrue);
     await expectLater(source.databases(), throwsA(isA<VaultFailure>()));
-    await expectLater(session.openOriginalSource(), throwsA(isA<VaultFailure>()));
+    await expectLater(
+      session.openOriginalSource(),
+      throwsA(isA<VaultFailure>()),
+    );
   });
 
   test('verify first, then store derived keys only, restore, switch to memory and lock', () async {
     final first = make('first');
+    await first.setRemember(true);
     await connect(first);
     expect(first.unlocked, isTrue, reason: first.message);
     expect(store.data, isNot(contains(password)));
@@ -118,6 +125,7 @@ void main() {
     final original = remote.files['head'];
     store = TestStore();
     final phone = make('phone');
+    await phone.setRemember(true);
     empty = true;
     await connect(phone, next);
     expect(phone.unlocked, isFalse);
@@ -130,6 +138,7 @@ void main() {
     await resumed.synchronize(automatic: true);
     expect(resumed.message, '同步完成');
     expect(resumed.unlocked, isTrue);
+    expect(resumed.remember, isTrue);
     await resumed.setRemember(false);
     final flags = store.data;
     expect(jsonDecode(flags!), {'version': 1, 'remember': false, 'auto': true});
@@ -144,6 +153,7 @@ void main() {
     expect(store.data, isNotNull);
     await resumed.lock();
     expect(store.data, isNull);
+    expect(resumed.remember, isFalse);
     final before = requests;
     await resumed.synchronize(automatic: true);
     await resumed.synchronize();
@@ -172,6 +182,7 @@ void main() {
 
   test('an updated remote password pauses once across restarts and verified re-entry resumes', () async {
     final session = make('phone');
+    await session.setRemember(true);
     await connect(session);
     await rotateHead();
     final rotated = remote.files['head']!;
@@ -213,6 +224,7 @@ void main() {
     'no duplicate runs, automatic opt-out, unavailable storage, failed delete',
     () async {
       final session = make('first');
+      await session.setRemember(true);
       await connect(session);
       await session.setAuto(false);
       final resumed = make('first');
@@ -234,30 +246,35 @@ void main() {
       await resumed.lock();
       expect(store.data, isNull);
       store.writeFails = true;
+      await resumed.setRemember(true);
       await connect(resumed);
       expect(resumed.remember, isFalse);
       expect(resumed.unlocked, isTrue);
       expect(store.data, isNull);
     },
   );
-  test(
-    'disabled remember never writes credentials or starts auto after exit',
-    () async {
-      final session = make('first');
-      await session.setRemember(false);
-      await connect(session);
-      await session.synchronize(automatic: true);
-      expect(session.message, '同步完成');
-      expect(jsonDecode(store.data!), {
-        'version': 1,
-        'remember': false,
-        'auto': true,
-      });
-      expect(requests, 2);
-      await make('first').synchronize(automatic: true);
-      expect(requests, 2);
-    },
-  );
+  test('default login stays in memory until the user opts in', () async {
+    final session = make('first');
+    await session.initialize();
+    expect(session.remember, isFalse);
+    await connect(session);
+    await session.synchronize(automatic: true);
+    expect(session.message, '同步完成');
+    expect(store.data, isNull);
+    expect(store.writes, 0);
+    expect(requests, 2);
+    final fresh = make('first');
+    await fresh.synchronize(automatic: true);
+    expect(fresh.unlocked, isFalse);
+    expect(fresh.remember, isFalse);
+    expect(requests, 2);
+    await session.setRemember(true);
+    expect(store.writes, 1);
+    final restored = make('first');
+    await restored.initialize();
+    expect(restored.remember, isTrue);
+    expect(restored.unlocked, isTrue);
+  });
 
   test('interrupted book upload survives a remote password change', () async {
     final dir = Directory('${tmp.path}/pending');
@@ -307,7 +324,11 @@ void main() {
   testWidgets(
     'shelf sync uses the unlocked vault, retries a local race then a network loss, refreshes once',
     (tester) async {
-      await tester.runAsync(() => connect(make('shelf')));
+      await tester.runAsync(() async {
+        final seed = make('shelf');
+        await seed.setRemember(true);
+        await connect(seed);
+      });
       var count = 0, refresh = 0;
       final session = VaultSession(
         store,

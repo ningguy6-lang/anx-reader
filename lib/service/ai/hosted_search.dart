@@ -48,6 +48,11 @@ enum SearchApi {
           ? claude
           : null;
     }
+    if (protocol == AiProtocol.responses &&
+        uri.host != 'api.openai.com' &&
+        uri.host != 'ark.cn-beijing.volces.com') {
+      return null;
+    }
     final base = path.replaceFirst(
       RegExp(r'/(chat/completions|responses)$'),
       '',
@@ -175,9 +180,9 @@ class HostedSearch {
 
   Future<WebAnswer> ask(
     List<ChatMessage> messages, {
-    ReadingJob? request,
+    required ReadingJob request,
   }) async {
-    if (request != null && request.provider != provider) {
+    if (request.provider != provider) {
       throw const SearchFailure();
     }
     final api = SearchApi.forProvider(provider);
@@ -218,9 +223,7 @@ class HostedSearch {
     ];
     final url = Uri.parse(provider.url.trim());
     final custom = isCustomAiProfile(provider.id);
-    final responses =
-        custom &&
-        url.path.replaceFirst(RegExp(r'/+$'), '').endsWith('/responses');
+    final responses = provider.protocol == AiProtocol.responses;
     final headers = <String, String>{'Authorization': 'Bearer $key'};
     final body = <String, dynamic>{'model': model, 'messages': input};
     var path = url.path
@@ -234,7 +237,8 @@ class HostedSearch {
         ];
         if (preset) body['thinking'] = {'type': deep ? 'enabled' : 'disabled'};
         if (deep) body['reasoning_effort'] = 'high';
-      case SearchApi.openAI when custom ? !responses : model.contains('search'):
+      case SearchApi.openAI
+          when !responses && (custom || model.contains('search')):
       case SearchApi.ark when custom && !responses:
         path = '/v1/chat/completions';
         body['web_search_options'] = {};
@@ -317,14 +321,9 @@ class HostedSearch {
     if (!preset) {
       provider.applyReasoning(body, hosted: body.containsKey('input'));
     }
-    final job =
-        request ??
-        ReadingJob(
-          provider,
-          grants: {ReadingGrant.web},
-          active: () => !cancelled,
-        );
+    final job = request;
     await job.before(messages, ReadingGrant.web);
+    job.checkPrivacy();
     if (cancelled || !job.current) throw const SearchFailure();
     final dio =
         _client ??

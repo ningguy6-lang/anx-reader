@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/enums/hint_key.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/settings_page/voice.dart';
@@ -1064,6 +1065,7 @@ void main() {
   testWidgets(
     'selection remains opt-in and declining AI consent keeps the question',
     (tester) async {
+      await Prefs().saveAiPrivacy({AiData.bookText});
       final store = TestStore();
       await const VoiceConfig(keys: {SpeechProvider.deepseek: 'test-key'})
           .save(store);

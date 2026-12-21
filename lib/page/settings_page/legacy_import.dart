@@ -32,9 +32,8 @@ class _LegacyImportPageState extends State<LegacyImportPage> {
   OriginalLibrary? preview;
   String database = '', status = '', error = '';
   double? progress;
-  bool committing = false, cancelled = false;
+  bool busy = false, committing = false, cancelled = false;
   OriginalResult? result;
-  bool get busy => status.isNotEmpty;
 
   @override
   void dispose() {
@@ -53,10 +52,11 @@ class _LegacyImportPageState extends State<LegacyImportPage> {
     error = '';
   }
 
-  Future<void> _run(String label, Future<void> Function() task) async {
+  Future<void> _run(String initialStatus, Future<void> Function() task) async {
     if (busy) return;
     setState(() {
-      status = label;
+      busy = true;
+      status = initialStatus;
       cancelled = false;
       error = '';
     });
@@ -82,6 +82,7 @@ class _LegacyImportPageState extends State<LegacyImportPage> {
       }
       if (mounted) {
         setState(() {
+          busy = false;
           committing = false;
           status = '';
           progress = null;
@@ -90,16 +91,48 @@ class _LegacyImportPageState extends State<LegacyImportPage> {
     }
   }
 
-  Future<void> _read() => _run('正在查找原版书库…', () async {
+  Future<bool?> _confirmHttp(String origin) => showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: const Text('本次导入使用 HTTP？'),
+      content: Text(
+        '$origin\n\n'
+        'HTTP 不加密网络连接。已加密的文件仍是密文。\n\n'
+        'WebDAV 用户名、应用专用密码和原版书库中未加密的内容可能被他人截获。'
+        '公网建议使用 HTTPS。',
+      ),
+      actions: [
+        TextButton(
+          autofocus: true,
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('本次使用 HTTP'),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _read() => _run('', () async {
     if (!mounted || cancelled) return;
     final remote = reuse && saved
         ? await session.openOriginalSource()
-        : LegacyWebDav(address.text, user.text.trim(), password.text);
+        : await LegacyWebDav.openTemporary(
+            address.text,
+            user.text.trim(),
+            password.text,
+            confirmHttp: _confirmHttp,
+          );
+    if (remote == null) return;
     if (!mounted || cancelled) {
       remote.close();
       return;
     }
     source = remote;
+    setState(() => status = '正在查找原版书库…');
     final versions = await remote.databases();
     if (!mounted || cancelled) return;
     final name = versions.length == 1
@@ -212,6 +245,21 @@ class _LegacyImportPageState extends State<LegacyImportPage> {
         ),
       if (!reuse || !saved) ...[
         _field(address, '原版 WebDAV 地址'),
+        ValueListenableBuilder(
+          valueListenable: address,
+          builder: (context, value, _) {
+            if (Uri.tryParse(value.text.trim())?.isScheme('http') != true) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'HTTP 连接不加密，文件本身的加密状态不变。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            );
+          },
+        ),
         _field(user, '用户名'),
         _field(password, 'WebDAV 应用专用密码', secret: true),
         const SizedBox(height: 8),
@@ -220,7 +268,7 @@ class _LegacyImportPageState extends State<LegacyImportPage> {
       const SizedBox(height: 18),
       FilledButton.icon(
         icon: const Icon(Icons.cloud_download_outlined),
-        onPressed: _read,
+        onPressed: busy ? null : _read,
         label: const Text('读取原版书架'),
       ),
       if (error.isNotEmpty) _warning(error),
@@ -280,7 +328,7 @@ class _LegacyImportPageState extends State<LegacyImportPage> {
                 fit: StackFit.expand,
                 children: [
                   Offstage(
-                    offstage: busy,
+                    offstage: status.isNotEmpty,
                     child: result != null
                         ? _summary(result!)
                         : data == null
@@ -295,7 +343,7 @@ class _LegacyImportPageState extends State<LegacyImportPage> {
                             onImport: _merge,
                           ),
                   ),
-                  if (busy)
+                  if (status.isNotEmpty)
                     ListView(
                       padding: const EdgeInsets.all(24),
                       children: [

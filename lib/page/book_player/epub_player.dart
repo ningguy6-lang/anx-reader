@@ -31,6 +31,7 @@ import 'package:anx_reader/page/home_page.dart';
 import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/book_toc.dart';
+import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/providers/bookmark.dart';
 import 'package:anx_reader/providers/chapter_content_bridge.dart';
 import 'package:anx_reader/providers/current_reading.dart';
@@ -39,6 +40,7 @@ import 'package:anx_reader/providers/toc_search.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
 import 'package:anx_reader/service/tts/models/tts_sentence.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
+import 'package:anx_reader/service/tts/tts_text_buffer.dart';
 import 'package:anx_reader/utils/coordinates_to_part.dart';
 import 'package:anx_reader/utils/js/convert_dart_color_to_js.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
@@ -109,6 +111,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
   bool canGoBack = false;
   bool canGoForward = false;
   late Book book;
+  late final String _readerFile;
   String? backgroundColor;
   String? textColor;
   Timer? styleTimer;
@@ -362,48 +365,84 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     webViewController.execute("clearSearch()");
   }
 
-  Future<String> initTts({String? fromCfi}) async {
+  String? _ttsCfi;
+  List<String?> get ttsRolePositions => _ttsBuffer.rolePositions(_ttsCfi);
+
+  late final _ttsBuffer = TtsTextBuffer(
+    autoNext: () => Prefs().ttsAutoNextChapter,
+    background: () =>
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed,
+    load: (cross) async {
+      final result = await webViewController.callAsyncJavaScript(
+        functionBody: 'return await ttsReadAhead($cross)',
+      );
+      final batch = result.value;
+      if (batch is! Map) return null;
+      return (
+        sentences: _parseTtsSentences(batch['sentences']),
+        complete: batch['complete'] == true,
+      );
+    },
+    restore: (cfi) async {
+      final result = await webViewController.callAsyncJavaScript(
+        functionBody: 'return await ttsRestorePosition(${jsonEncode(cfi)})',
+      );
+      if (result.value == true) _ttsCfi = cfi;
+      return result.value == true;
+    },
+  );
+
+  Future<String> _readTts(String expression) async {
+    // Read the range in the same JS turn as the cursor move. A later query
+    // could attach a correction to the next occurrence of identical text.
+    final result = await webViewController.callAsyncJavaScript(
+      functionBody: '''
+        const text = (await $expression) || "";
+        if (!text) return {text};
+        try {
+          const detail = window.ttsCurrentDetail();
+          if (detail?.text === text) return {text, cfi: detail.cfi};
+        } catch (_) {}
+        return {text};
+      ''',
+    );
+    final sentence = _parseTtsSentence(result.value);
+    _ttsCfi = sentence?.cfi;
+    return sentence?.text ?? '';
+  }
+
+  Future<String> initTts({String? fromCfi}) {
     final start = fromCfi != null && fromCfi.isNotEmpty
         ? 'window.ttsFromCfi(${jsonEncode(fromCfi)})'
         : 'window.ttsHere()';
-    return _jsString(
-      await webViewController.callAsyncJavaScript(
-        functionBody: 'return (await $start) || ""',
-      ),
-    );
+    return _ttsBuffer.move(() => _readTts(start));
   }
 
-  void ttsStop() => webViewController.execute("ttsStop()");
+  void ttsSyncPosition() => unawaited(_ttsBuffer.synchronize());
 
-  Future<String> ttsNext() async => _jsString(
-    await webViewController.callAsyncJavaScript(
-      functionBody: "return await ttsNext(${Prefs().ttsAutoNextChapter})",
-    ),
+  void ttsStop() => unawaited(
+    _ttsBuffer.stop(() async {
+      if (mounted) await webViewController.execute('ttsStop()');
+    }),
   );
 
-  Future<String> ttsPrev() async => _jsString(
-    await webViewController.callAsyncJavaScript(
-      functionBody: "return await ttsPrev()",
-    ),
-  );
+  Future<String> ttsNext() =>
+      _ttsBuffer.next(() => _readTts('ttsNext(${Prefs().ttsAutoNextChapter})'));
 
-  Future<String> ttsPrevSection() async => _jsString(
-    await webViewController.callAsyncJavaScript(
-      functionBody: "return await ttsPrevSection()",
-    ),
-  );
+  Future<String> ttsPrev() => _ttsBuffer.move(() => _readTts('ttsPrev()'));
 
-  Future<String> ttsNextSection() async => _jsString(
-    await webViewController.callAsyncJavaScript(
-      functionBody: "return await ttsNextSection()",
-    ),
-  );
+  Future<String> ttsPrevSection() =>
+      _ttsBuffer.move(() => _readTts('ttsPrevSection()'));
 
-  Future<String> ttsPrepare() async => _jsString(
-    await webViewController.callAsyncJavaScript(
-      functionBody: 'return ttsPrepare() || ""',
-    ),
-  );
+  Future<String> ttsNextSection() =>
+      _ttsBuffer.move(() => _readTts('ttsNextSection()'));
+
+  Future<String> ttsPrepare() async =>
+      _ttsBuffer.preview ?? _jsString(await webViewController.callAsyncJavaScript(
+        functionBody: 'return ttsPrepare() || ""',
+      ));
+
+  Future<List<String>> ttsRolePreview() => _ttsBuffer.rolePreview();
 
   TtsSentence? _parseTtsSentence(dynamic value) {
     if (value is Map<dynamic, dynamic>) {
@@ -530,6 +569,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
         .read(chapterContentBridgeProvider.notifier)
         .attach(
           ChapterContentHandlers(
+            bookKey: widget.book.privacyKey,
             source: source,
             fetchCurrentChapter: ({int? maxCharacters}) =>
                 _getCurrentChapterContent(maxCharacters: maxCharacters),
@@ -753,7 +793,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
         List<dynamic> t = args[0];
         final toc = t.map((i) => TocItem.fromJson(i)).toList();
         if (ReaderScope.of(context)?.active == true) {
-          ref.read(bookTocProvider.notifier).setToc(toc);
+          ref.read(bookTocProvider.notifier).setToc(toc, sourceKey: widget.book.privacyKey);
         }
       },
     );
@@ -994,6 +1034,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     _displayedFont = Prefs().readingFontFor(book.id);
     Prefs().readingFontRevision.addListener(_refreshReadingFont);
     final initialPath = book.fileFullPath;
+    _readerFile = Server().readers.add(File(initialPath));
     source = ReadingSession.web(
       File(initialPath),
       () => webViewController,
@@ -1048,6 +1089,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
 
   @override
   void dispose() {
+    Server().readers.remove(_readerFile);
     Prefs().readingFontRevision.removeListener(_refreshReadingFont);
     styleTimer?.cancel();
     readingTranslation.dispose();
@@ -1336,8 +1378,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
 
   @override
   Widget build(BuildContext context) {
-    String uri = Uri.encodeComponent(widget.book.fileFullPath);
-    String url = 'http://127.0.0.1:${Server().port}/book/$uri';
+    final url = 'http://127.0.0.1:${Server().port}/book/$_readerFile';
     String initialCfi = widget.cfi ?? widget.book.lastReadPosition;
 
     return Listener(

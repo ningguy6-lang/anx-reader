@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:anx_reader/dao/database.dart';
 import 'package:anx_reader/service/backup/backup_archive.dart';
 import 'package:anx_reader/service/backup/local_backup.dart';
+import 'package:anx_reader/service/local_library/protection.dart';
 import 'package:anx_reader/service/vault/key.dart';
 import 'package:anx_reader/service/vault/library.dart';
 import 'package:anx_reader/service/vault/transport.dart';
@@ -71,9 +72,17 @@ Future<File> exportData(
   String? password,
 }) async {
   final out = File('${tmp.path}/backup');
+  final key = password == null ? null : PasswordCipher(password);
+  if (key != null) {
+    addTearDown(key.dispose);
+    final library = LibraryProtection(src.root, File(src.db.path));
+    await library.load();
+    await library.bind(key);
+    key.forgetPassword();
+  }
   expect(
-    await src.export(
-      choose: (preview) async => (password: password),
+    await (await src.prepareExport()).write(
+      master: key,
       save: (file) async {
         await file.copy(out.path);
         return true;
@@ -307,7 +316,7 @@ void main() {
     'export encryption is optional, overwrite requires separate confirmation',
     (tester) async {
       RestoreMode? result;
-      ExportOptions? options;
+      bool? encrypted;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -316,9 +325,9 @@ void main() {
                 children: [
                   TextButton(
                     onPressed: () async {
-                      options = await showDialog<ExportOptions>(
+                      encrypted = await showDialog<bool>(
                         context: ctx,
-                        builder: (_) => const BackupPasswordDialog(info: info),
+                        builder: (_) => const BackupExportDialog(info: info),
                       );
                     },
                     child: const Text('export'),
@@ -347,12 +356,15 @@ void main() {
       }
 
       await tap('export');
-      expect(find.byType(TextFormField), findsNWidgets(2));
+      expect(find.byType(TextFormField), findsNothing);
+      expect(find.textContaining('使用书库主密码'), findsOneWidget);
+      await tap('加密导出');
+      expect(encrypted, isTrue);
+      await tap('export');
       await tap('加密备份');
       expect(find.byType(TextFormField), findsNothing);
       await tap('导出普通 ZIP');
-      expect(options, isNotNull);
-      expect(options!.password, isNull);
+      expect(encrypted, isFalse);
       await tap('import');
       await tap('覆盖导入');
       await tap('取消');

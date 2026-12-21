@@ -4,14 +4,16 @@ import 'package:anx_reader/main.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
 import 'package:anx_reader/service/tts/tts_service.dart' as tts_svc;
+import 'package:anx_reader/widgets/reading_page/tts_sleep_timer_control.dart';
+import 'package:anx_reader/widgets/reading_page/tts_role_control.dart';
+import 'package:anx_reader/widgets/reading_page/tts_role_manager.dart';
+import 'package:anx_reader/widgets/reading_page/tts_speaker_control.dart';
 import 'package:anx_reader/widgets/reading_page/widget_title.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/page/settings_page/narrate.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
-
-import 'dart:async';
 
 class TtsWidget extends StatefulWidget {
   const TtsWidget({super.key, required this.epubPlayerKey});
@@ -23,12 +25,6 @@ class TtsWidget extends StatefulWidget {
 }
 
 class _TtsWidgetState extends State<TtsWidget> {
-  double volume = TtsHandler().volume;
-  double pitch = TtsHandler().pitch;
-  double rate = TtsHandler().rate;
-  double stopSeconds = 0;
-  Timer? stopTimer;
-
   String _getTtsServiceLabel(BuildContext context) {
     final serviceId = Prefs().ttsService;
     if (serviceId == 'system') {
@@ -218,56 +214,6 @@ class _TtsWidgetState extends State<TtsWidget> {
           );
         }
 
-        Widget stopTimerWidget() {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 5, 20, 0),
-            child: Row(
-              children: [
-                const Icon(EvaIcons.clock_outline),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Slider(
-                    value: stopSeconds / 60,
-                    onChanged: (newValue) {
-                      setState(() {
-                        stopSeconds = newValue * 60;
-                        stopTimer?.cancel();
-
-                        if (stopSeconds > 0) {
-                          stopTimer = Timer.periodic(
-                            const Duration(seconds: 5),
-                            (timer) {
-                              if (stopSeconds > 5) {
-                                stopSeconds -= 5;
-                                if (mounted) {
-                                  setState(() {});
-                                }
-                                return;
-                              } else {
-                                TtsHandler().stop();
-                                stopSeconds = 0;
-                                timer.cancel();
-                                if (mounted) {
-                                  setState(() {});
-                                }
-                              }
-                            },
-                          );
-                        }
-                      });
-                    },
-                    min: 0.0,
-                    max: 60.0,
-                    label: L10n.of(context)
-                        .commonMinutesFull((stopSeconds / 60).round()),
-                  ),
-                ),
-                Text(L10n.of(context).ttsStopAfter((stopSeconds / 60).ceil())),
-              ],
-            ),
-          );
-        }
-
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
           child: Column(
@@ -275,8 +221,21 @@ class _TtsWidgetState extends State<TtsWidget> {
               widgetTitle(L10n.of(context).ttsNarrator, ReadingSettings.style),
               buttons(),
               const Divider(),
-              stopTimerWidget(),
-              sliders(),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      TtsSpeakerControl(handler: TtsHandler()),
+                      TtsSleepTimerControl(timer: TtsHandler().sleepTimer),
+                      const TtsRoleControl(),
+                      if (widget.epubPlayerKey.currentState?.widget.book
+                          case final book?)
+                        TtsRoleManagerButton(book: book),
+                      sliders(),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         );

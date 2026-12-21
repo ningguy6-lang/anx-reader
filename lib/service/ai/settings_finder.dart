@@ -46,6 +46,7 @@ class SettingsFinder {
       final response = await aiGenerateStream(
         messages,
         job: _job,
+        grant: ReadingGrant.input,
         runner: _runner,
       ).last.timeout(const Duration(seconds: 45));
       _job.require(ReadingGrant.input);

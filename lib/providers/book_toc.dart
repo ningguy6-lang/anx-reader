@@ -11,7 +11,9 @@ class BookToc extends _$BookToc {
     return [];
   }
 
-  void setToc(List<TocItem> tocItems) {
+  String? bookKey;
+  void setToc(List<TocItem> tocItems, {String? sourceKey}) {
+    bookKey = sourceKey;
     state = tocItems;
   }
 

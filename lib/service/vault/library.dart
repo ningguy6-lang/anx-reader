@@ -1,3 +1,5 @@
+import 'package:anx_reader/service/local_library/files.dart';
+
 import '../../dao/reading_time_edits.dart';
 
 import 'dart:convert';
@@ -168,7 +170,7 @@ Future<bool> fillCloudBook(
     where: "is_deleted = 0 AND file_path LIKE 'file/vault-%'",
   );
   if (rows.isEmpty) return false;
-  final digest = (await sha256.bind(source.openRead()).first).toString();
+  final digest = (await sha256.bind(source.openContent()).first).toString();
   for (final row in rows) {
     final path = row['file_path'] as String;
     if (!path.startsWith('file/vault-$digest-')) continue;
@@ -176,9 +178,9 @@ Future<bool> fillCloudBook(
     await books.create(recursive: true);
     final stage = File('${target.path}.${token()}.tmp');
     try {
-      await source.copy(stage.path);
+      await source.copyContent(stage);
       checkStable(
-        (await sha256.bind(stage.openRead()).first).toString() == digest,
+        (await sha256.bind(stage.openContent()).first).toString() == digest,
         '导入文件已变更',
       );
       final restored = await db.transaction((tx) async {
@@ -195,12 +197,12 @@ Future<bool> fillCloudBook(
         );
         if (type == FileSystemEntityType.notFound) {
           if (active?.call() == false) throw StateError('导入已停止');
-          await stage.rename(target.path);
+          await stage.moveContent(target);
           return true;
         } else {
           checkStable(
             type == FileSystemEntityType.file &&
-                (await sha256.bind(target.openRead()).first).toString() ==
+                (await sha256.bind(target.openContent()).first).toString() ==
                     digest,
             '本地已有不同版本，请先同步',
           );
@@ -345,10 +347,10 @@ class LibrarySnapshot {
         );
         final stat = await file.stat();
         final stamp = fileStamp(stat);
-        size = stat.size;
+        size = await file.contentLength();
         hash = old?['stamp'] == stamp
             ? old!['hash'] as String
-            : (await sha256.bind(file.openRead()).first).toString();
+            : (await sha256.bind(file.openContent()).first).toString();
         checkStable(fileStamp(await file.stat()) == stamp, '原书正在修改，请稍后再同步');
         paths[path] = {'hash': hash, 'size': size, 'stamp': stamp};
       }
@@ -381,10 +383,11 @@ class LibrarySnapshot {
         final format = unchanged
             ? cached!['format'] as String
             : await coverFormat(cover);
-        if (stat.size > 0 && format != null) {
+        final coverSize = await cover.contentLength();
+        if (coverSize > 0 && format != null) {
           final digest = unchanged
               ? cached!['sha256'] as String
-              : (await sha256.bind(cover.openRead()).first).toString();
+              : (await sha256.bind(cover.openContent()).first).toString();
           checkStable(fileStamp(await cover.stat()) == stamp, '封面正在修改，请稍后再同步');
           paths[path]['cover'] = {
             'path': coverPath,
@@ -395,7 +398,7 @@ class LibrarySnapshot {
           add('cover/$hash', {
             'sha256': digest,
             'format': format,
-            'size': stat.size,
+            'size': coverSize,
           }, cover);
         }
       }
@@ -483,13 +486,13 @@ class LibrarySnapshot {
                 FileSystemEntityType.notFound,
             '原书已存在',
           );
-          installed[entry.key] = await entry.value.rename(target.path);
+          installed[entry.key] = await entry.value.moveContent(target);
         }
       }
       for (final entry in receivedCovers.entries) {
         final format = changes[entry.key]!['value']['format'] as String;
         final file = await newCoverFile(covers, format);
-        installed[entry.key] = await entry.value.rename(file.path);
+        installed[entry.key] = await entry.value.moveContent(file);
       }
       await db.transaction((tx) async {
         checkStable(

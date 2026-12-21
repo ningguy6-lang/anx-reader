@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -10,9 +11,11 @@ import '../../models/book_note.dart';
 import '../../models/shelf_tree.dart';
 import '../../models/tb_group.dart';
 import '../book_cover.dart';
+import '../local_library/files.dart';
 import '../reading/evidence_report.dart';
 import '../vault/book_object.dart';
 import '../vault/device_store.dart';
+import '../vault/key.dart';
 import '../vault/library.dart';
 import '../vault/transport.dart';
 import '../vault/vault.dart';
@@ -26,7 +29,14 @@ part 'legacy_import.dart';
 
 enum RestoreMode { merge, replace }
 
-typedef ExportOptions = ({String? password});
+typedef BackupExport = ({
+  BackupInfo info,
+  Future<bool> Function({
+    required PasswordCipher? master,
+    required Future<bool> Function(File) save,
+  })
+  write,
+});
 typedef BackupInfo = ({
   int books,
   int skipped,
@@ -144,7 +154,7 @@ Future<Json> _readLegacy(File database, {bool originalCloud = false}) async {
 }
 
 Future<String> _hash(File file) async =>
-    (await sha256.bind(file.openRead()).first).toString();
+    (await sha256.bind(file.openContent()).first).toString();
 
 Future<void> _safeDir(Directory dir) async {
   await dir.create(recursive: true);
@@ -169,7 +179,7 @@ class _Catalog {
     skipped: skipped,
     notes: _rows(data, 'notes').length,
     folders: _rows(data, 'folders').length,
-    bytes: files.values.fold(0, (n, file) => n + file.lengthSync()),
+    bytes: files.values.fold(0, (n, file) => n + file.displayLengthSync()),
   );
 
   // Reduce a database snapshot to complete local originals. Never download
@@ -218,7 +228,7 @@ class _Catalog {
   Future<void> sealCatalog({Map<String, String> reuse = const {}}) async {
     final hashes = <String, String>{};
     for (final e in files.entries) {
-      check(await e.value.length() > 0, _invalid);
+      check(await e.value.contentLength() > 0, _invalid);
       hashes[e.key] = reuse[e.key] ?? await _hash(e.value);
     }
     data['hashes'] = hashes;
@@ -249,7 +259,7 @@ class _Catalog {
     final result = _Catalog(data, archive.entries, data['skipped'] as int);
     for (final e in result.files.entries) {
       check(
-        await e.value.length() > 0 &&
+        await e.value.contentLength() > 0 &&
             await _hash(e.value) == result.digest(e.key),
         _invalid,
       );
@@ -379,40 +389,45 @@ class LocalBackup {
     for (final e in files.entries) e.key: fileStamp(e.value.statSync()),
   });
 
-  Future<bool> export({
-    required Future<ExportOptions?> Function(BackupInfo) choose,
-    required Future<bool> Function(File) save,
-  }) async {
+  /// Keep the exact previewed snapshot across the system dialogs. Recheck
+  /// both the database and file versions before delivering the archive.
+  Future<BackupExport> prepareExport() async {
     final snapshot = await db.transaction(_snapshot);
     final files = await _files(snapshot);
     final stamp = _stamp(files);
     final catalog = await _Catalog.collect(snapshot, files);
-    final options = await choose(catalog.info);
-    if (options == null) return false;
-    return _scoped((work) async {
-      await catalog.sealCatalog();
-      await catalog.validate();
-      final zip = await packBackup(
-        work,
-        catalog.data,
-        catalog.files,
-        options.password,
-      );
-      checkStable(
-        stamp == _stamp(await _files(snapshot)) &&
-            hashOf(snapshot) == hashOf(await db.transaction(_snapshot)),
-        _changed,
-      );
-      return save(zip);
-    });
+    return (
+      info: catalog.info,
+      write:
+          ({
+            required PasswordCipher? master,
+            required Future<bool> Function(File) save,
+          }) => _scoped((work) async {
+            await catalog.sealCatalog();
+            await catalog.validate();
+            final zip = await packBackup(
+              work,
+              catalog.data,
+              catalog.files,
+              master: master,
+            );
+            checkStable(
+              stamp == _stamp(await _files(snapshot)) &&
+                  hashOf(snapshot) == hashOf(await db.transaction(_snapshot)),
+              _changed,
+            );
+            return save(zip);
+          }),
+    );
   }
 
   Future<RestoreMode?> restore(
     File source, {
     String? password,
+    PasswordCipher? master,
     required Future<RestoreMode?> Function(RestorePreview) choose,
   }) => _scoped((work) async {
-    final archive = await unpackBackup(source, work, password);
+    final archive = await unpackBackup(source, work, password, master: master);
     final incoming = await _Catalog.load(archive);
     return _import(incoming, choose, legacy: archive.catalog == null);
   });
@@ -619,7 +634,7 @@ class _Restore {
           FileSystemEntityType.notFound,
       _changed,
     );
-    final file = await incoming.files[name]!.rename(target.path);
+    final file = await incoming.files[name]!.moveContent(target);
     installed.add(file);
     local[path] = file;
     return path;
