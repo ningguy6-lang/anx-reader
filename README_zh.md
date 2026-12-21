@@ -4,7 +4,9 @@
 
 Anx Reader Vault 基于 [Anx Reader](https://github.com/Anxcye/anx-reader) 开发，支持 EPUB、MOBI、AZW3、FB2、TXT、PDF 等格式。你可以在本地管理书籍、做笔记，也可以把书库加密同步到自己的云存储。AI 和语音服务按需配置。
 
-**当前源码版本为 1.15.0+6358**，开发分支为 `develop`。[Windows x64 安装版](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64-Setup.exe) · [Windows 便携版](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64.zip) · [全部平台下载与校验值](https://github.com/ningguy6-lang/anx-reader/releases)。iOS 包需自行签名。[查看版本记录](assets/CHANGELOG.md) · [MIT 许可](LICENSE)
+**测试版 6358 R2** · [Android 已签名 APK](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358-r2/Anx-Reader-Vault-Android.apk) · [Windows x64 安装版](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358-r2/Anx-Reader-Vault-Windows-x64-Setup.exe) · [Windows 便携版](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358-r2/Anx-Reader-Vault-Windows-x64.zip) · [全部平台下载与校验值](https://github.com/ningguy6-lang/anx-reader/releases/tag/vault-1.15.0-6358-r2)
+
+开发分支 `develop` 和本次安装包的版本号均为 **1.15.0+6358**。iOS 包需自行签名。[查看版本记录](assets/CHANGELOG.md) · [MIT 许可](LICENSE)
 
 > **Mac 测试版升级提醒**　已有云端书库请沿用原书库密码。当前钥匙串版本的自动备份可在验证后接入主密码。更早测试版使用的独立钥匙串和旧备份目录将保留在原处，需要时请先在对应版本恢复并导出。[升级说明](docs/vault-storage.md#mac-版升级)
 

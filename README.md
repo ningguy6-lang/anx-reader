@@ -4,7 +4,9 @@
 
 Anx Reader Vault is a fork of [Anx Reader](https://github.com/Anxcye/anx-reader) for EPUB, MOBI, AZW3, FB2, TXT and PDF books. Read and annotate locally, or sync an encrypted library to your own storage. AI and speech services are optional.
 
-The `develop` branch currently contains **1.15.0+6358**. [Windows x64 installer](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64-Setup.exe) · [Windows portable ZIP](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358/Anx-Reader-Vault-Windows-x64.zip) · [All downloads and checksums](https://github.com/ningguy6-lang/anx-reader/releases). The iOS package requires your own signing. [Change history](assets/CHANGELOG.md) · [MIT license](LICENSE)
+**Test build 6358 R2** · [Signed Android APK](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358-r2/Anx-Reader-Vault-Android.apk) · [Windows x64 installer](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358-r2/Anx-Reader-Vault-Windows-x64-Setup.exe) · [Windows portable ZIP](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6358-r2/Anx-Reader-Vault-Windows-x64.zip) · [All platforms and checksums](https://github.com/ningguy6-lang/anx-reader/releases/tag/vault-1.15.0-6358-r2)
+
+The `develop` branch and this build use version **1.15.0+6358**. The iOS package requires your own signing. [Change history](assets/CHANGELOG.md) · [MIT license](LICENSE)
 
 > **Upgrading a Mac test build?** Keep your original library password. Recovery points using the current Keychain item can be linked to it. For earlier test builds with a separate Keychain item, restore and export the backups you need before upgrading. [Mac upgrade notes](docs/troubleshooting.md#upgrading-on-macos)
 
