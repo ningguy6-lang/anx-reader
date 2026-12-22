@@ -73,7 +73,19 @@ Future<Uint8List> _derive(String password, Uint8List salt) =>
     });
 
 class VaultUnlockFailure extends VaultFailure {
-  VaultUnlockFailure() : super('密钥无法验证，密码可能已更换或密文受损。请核对并输入当前加密密码。');
+  VaultUnlockFailure([super.reason = '当前密钥无法验证这份加密数据。']) : missingKey = false;
+
+  // Cached keys can be valid for this device but lack a key for a new
+  // cloud branch. No authentication attempt has failed in that case.
+  VaultUnlockFailure.missingKey([String location = '这份加密数据'])
+    : missingKey = true,
+      super('本机缺少解锁$location所需的密钥。请重新输入书库主密码。');
+
+  final bool missingKey;
+
+  VaultUnlockFailure at(String location, String hint) => missingKey
+      ? VaultUnlockFailure.missingKey(location)
+      : VaultUnlockFailure('$location未通过验证。$hint');
 }
 
 /// Password envelopes carry a version and public salt after Vault's nonce.
@@ -82,6 +94,9 @@ class VaultUnlockFailure extends VaultFailure {
 class PasswordCipher {
   static const _version = [0x41, 0x4e, 0x50, 0x01];
   static const _saltLength = 16;
+  static bool hasHeader(List<int> bytes, {int offset = 0}) =>
+      bytes.length >= offset + _version.length &&
+      same(bytes.sublist(offset, offset + _version.length), _version);
   String? _password;
   final _keys = <String, VaultCipher>{};
   final _verifiedBranches = <String>{};
@@ -157,9 +172,8 @@ class PasswordCipher {
   ) async {
     final end = _version.length + _saltLength;
     check(
-      !encrypt &&
-          bytes.length >= end &&
-          same(bytes.sublist(0, _version.length), _version),
+      !encrypt && bytes.length >= end && hasHeader(bytes),
+      '本机书库密钥记录格式异常，请保留本机书库文件。',
     );
     if (_writeSalt != null &&
         !same(_writeSalt!, bytes.sublist(_version.length, end))) {
@@ -225,17 +239,24 @@ class PasswordCipher {
     final cached = _keys[id];
     if (cached != null) return cached;
     final password = _password;
-    if (password == null || (salt == null && !password.startsWith('anx1-'))) {
-      throw VaultUnlockFailure();
+    if (password == null) throw VaultUnlockFailure.missingKey();
+    if (salt == null && !password.startsWith('anx1-')) {
+      throw VaultUnlockFailure('缺少密码加密标识。如果是旧版书库，请使用原先生成的完整密钥。');
     }
     // Only existing headerless objects need the original generated root key.
-    final bytes = salt == null
-        ? parseVaultKey(password)
-        : await _derive(password, salt);
     try {
-      return _keys[id] = await VaultCipher.create(bytes);
-    } finally {
-      bytes.fillRange(0, bytes.length, 0);
+      final bytes = salt == null
+          ? parseVaultKey(password)
+          : await _derive(password, salt);
+      try {
+        return _keys[id] = await VaultCipher.create(bytes);
+      } finally {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+    } on VaultFailure {
+      rethrow;
+    } catch (_) {
+      throw VaultFailure('本机无法生成书库密钥。请检查可用内存和应用安装是否完整。');
     }
   }
 
@@ -247,9 +268,7 @@ class PasswordCipher {
   ) async {
     final headerSize = _version.length + _saltLength;
     try {
-      if (!encrypt &&
-          (bytes.length < _version.length ||
-              !same(bytes.sublist(0, _version.length), _version))) {
+      if (!encrypt && !hasHeader(bytes)) {
         final result = await (await _key(null)).call(false, bytes, nonce, aad);
         _verifiedBranches.add('original');
         return result;
@@ -277,6 +296,7 @@ class PasswordCipher {
         ..setAll(0, header)
         ..setAll(headerSize, result);
     } on SodiumException {
+      if (encrypt) throw VaultFailure('本机加密书库数据失败，请检查可用内存后重试。');
       throw VaultUnlockFailure();
     }
   }

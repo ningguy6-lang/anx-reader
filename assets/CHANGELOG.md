@@ -1,5 +1,7 @@
 ## 1.15.0
 
+- WebDAV sync now accepts HTTP after confirmation. Library files are still encrypted on the device before upload.
+- Sync errors identify the affected local record, cloud file or WebDAV request so you can check the right place.
 - Narration now continues through short sections and stops at the end of the book. Turn off automatic chapter playback to stop after the current section.
 - Choose Doubao 2.0, MiniMax or ElevenLabs for narration, with ten additional voice presets.
 - Sync an encrypted library using WebDAV, S3, compatible object storage or Azure Blob.

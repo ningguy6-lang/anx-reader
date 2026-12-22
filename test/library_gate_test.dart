@@ -156,7 +156,8 @@ void main() {
 
       await submit('wrong-password');
       expect(opened, 0);
-      expect(find.textContaining('主密码不正确'), findsOneWidget);
+      expect(find.textContaining('本机书库密钥记录未通过验证'), findsOneWidget);
+      expect(find.textContaining('主密码不正确'), findsNothing);
       expect(library.databaseKey, isNull);
       await submit(password);
       expect(opened, 1);

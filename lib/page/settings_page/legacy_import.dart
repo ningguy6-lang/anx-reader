@@ -9,6 +9,7 @@ import 'package:anx_reader/service/backup/local_backup.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/service/vault/transport.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
+import 'package:anx_reader/widgets/settings/webdav_http.dart';
 import 'package:flutter/material.dart';
 
 const originalImportTitle = '导入原版 Anx Reader 云端数据';
@@ -91,35 +92,15 @@ class _LegacyImportPageState extends State<LegacyImportPage> {
     }
   }
 
-  Future<bool?> _confirmHttp(String origin) => showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      scrollable: true,
-      title: const Text('本次导入使用 HTTP？'),
-      content: Text(
-        '$origin\n\n'
-        'HTTP 不加密网络连接。已加密的文件仍是密文。\n\n'
-        'WebDAV 用户名、应用专用密码和原版书库中未加密的内容可能被他人截获。'
-        '公网建议使用 HTTPS。',
-      ),
-      actions: [
-        TextButton(
-          autofocus: true,
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('本次使用 HTTP'),
-        ),
-      ],
-    ),
-  );
+  Future<bool> _confirmHttp(String origin) async =>
+      mounted &&
+      !cancelled &&
+      await confirmWebDavHttp(context, origin, importing: true);
 
   Future<void> _read() => _run('', () async {
     if (!mounted || cancelled) return;
     final remote = reuse && saved
-        ? await session.openOriginalSource()
+        ? await session.openOriginalSource(confirmHttp: _confirmHttp)
         : await LegacyWebDav.openTemporary(
             address.text,
             user.text.trim(),

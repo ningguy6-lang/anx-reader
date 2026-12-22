@@ -116,6 +116,8 @@ void main() {
       isFalse,
     );
     expect(calls, 1);
+    expect(first.message, contains('本机书库密钥记录未通过验证'));
+    expect(first.message, isNot(contains('云端')));
     expect(remote.files['head'], before);
     expect(first.hasMaster, isTrue);
     await first.setRemember(true);
@@ -172,6 +174,8 @@ void main() {
         isFalse,
       );
       expect(first.needsPassword, isTrue);
+      expect(first.message, contains('本机缺少解锁云端书库主目录所需的密钥'));
+      expect(first.message, isNot(contains('未通过验证')));
       expect(
         await first.synchronize(
           endpoint: _account,

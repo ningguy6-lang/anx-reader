@@ -14,6 +14,7 @@ import '../backup/legacy_webdav.dart';
 import '../backup/local_backup.dart';
 import '../backup/schedule.dart';
 import '../local_library/protection.dart';
+import '../sync/webdav_connection.dart' show ConfirmWebDavHttp;
 import 'account.dart';
 import 'book_object.dart';
 import 'cloud_store.dart';
@@ -98,27 +99,41 @@ class _Access {
   }
 
   Future<String> token() async {
-    final bytes = base64.decode(sealed);
-    final plain = await cipher.call(
-      false,
-      bytes.sublist(24),
-      Uint8List.sublistView(bytes, 0, 24),
-      _aad(account),
-    );
+    SyncDiagnostics.record(SyncStage.openCredential);
+    const invalid = '本机保存的网盘登录凭据未通过验证。请重新填写网盘凭据。';
+    List<int>? plain;
     try {
+      final bytes = base64.decode(sealed);
+      check(bytes.length >= 40);
+      plain = await cipher.call(
+        false,
+        bytes.sublist(24),
+        Uint8List.sublistView(bytes, 0, 24),
+        _aad(account),
+      );
       return utf8.decode(plain);
+    } on VaultFailure {
+      throw StorageAuthorizationFailure(invalid);
+    } on FormatException {
+      throw StorageAuthorizationFailure(invalid);
     } finally {
-      plain.fillRange(0, plain.length, 0);
+      if (plain != null) plain.fillRange(0, plain.length, 0);
     }
   }
 
-  String encode(bool paused, bool auto, String reason) => jsonEncode({
+  String encode(
+    bool paused,
+    bool auto,
+    String reason, {
+    required bool needsPassword,
+  }) => jsonEncode({
     'version': 1,
     ...account.toJson(),
     'access': sealed,
     'derived': cipher.deviceKeys(),
     'paused': paused,
     if (paused) 'pauseReason': reason,
+    if (paused) 'needsPassword': needsPassword,
     'auto': auto,
   });
 
@@ -222,7 +237,9 @@ class VaultSession extends ChangeNotifier {
   bool get unlocked => _access != null && !paused;
   // A saved app password can only be used for its authenticated endpoint.
   // The original library reader has no upload or account configuration API.
-  Future<LegacyWebDav> openOriginalSource() async {
+  Future<LegacyWebDav?> openOriginalSource({
+    ConfirmWebDavHttp? confirmHttp,
+  }) async {
     await initialize();
     final access = _access;
     check(
@@ -232,10 +249,11 @@ class VaultSession extends ChangeNotifier {
     final endpoint = access!.account;
     final credential = await access.token();
     check(unlocked && _access == access, '连接已更改，请重新读取');
-    return LegacyWebDav(
+    return LegacyWebDav.openTemporary(
       endpoint.address,
       endpoint.user,
       credential,
+      confirmHttp: confirmHttp,
       authorized: () => !_closed && unlocked && _access == access,
     );
   }
@@ -293,13 +311,21 @@ class VaultSession extends ChangeNotifier {
       );
       if (paused) {
         message = data['pauseReason'] as String? ?? reenter;
-        needsPassword = message == reenter;
+        // Older device records stored only the original fixed message.
+        needsPassword = data['needsPassword'] as bool? ?? message == reenter;
         onPaused?.call(message);
       }
-    } catch (_) {
+    } catch (e) {
       _stored = true;
       paused = true;
-      message = '无法读取本机安全存储。本次可手动输入书库主密码，重新连接网盘。';
+      message = switch (e) {
+        StorageAuthorizationFailure() => e.reason,
+        VaultUnlockFailure() => e.reason,
+        VaultFailure() ||
+        FormatException() ||
+        TypeError() => '本机保存的解锁记录格式异常。请手动解锁书库并重新连接网盘。',
+        _ => '无法读取本机安全存储。本次可手动输入书库主密码，重新连接网盘。',
+      };
     } finally {
       _finish();
     }
@@ -351,7 +377,7 @@ class VaultSession extends ChangeNotifier {
       if (_closed) return;
       final wasLocked = !hasMaster;
       _master ??= candidate;
-      message = '';
+      if (!paused || _access == null) message = '';
       if (save != null && save != remember) {
         await _changeRemember(save);
       } else if (wasLocked && remember) {
@@ -424,7 +450,7 @@ class VaultSession extends ChangeNotifier {
     if (!remember || !hasMaster) return;
     try {
       await _store.write(
-        access?.encode(paused, auto, message) ??
+        access?.encode(paused, auto, message, needsPassword: needsPassword) ??
             jsonEncode({
               'version': 2,
               'kind': 'library',
@@ -480,7 +506,7 @@ class VaultSession extends ChangeNotifier {
       _stored = false;
     }
     remember = value;
-    message = '';
+    if (!paused || _access == null) message = '';
     if (value) {
       await _persist();
     } else {
@@ -578,6 +604,15 @@ class VaultSession extends ChangeNotifier {
     _transfer?.close();
   }
 
+  Future<void> _pauseFor(VaultFailure error, {bool notify = true}) async {
+    paused = true;
+    _timer?.cancel();
+    needsPassword = error is VaultUnlockFailure;
+    message = '自动同步已暂停。${error.reason}';
+    await _persist();
+    if (notify) onPaused?.call(message);
+  }
+
   Future<T> _versions<T>(Future<T> Function(Vault, Directory) run) =>
       withBackup(() async {
         check(unlocked, '请先解锁云端书库');
@@ -594,12 +629,9 @@ class VaultSession extends ChangeNotifier {
           );
         } on VaultFailure catch (e) {
           if (e is VaultUnlockFailure ||
-              e is VaultHistoryFailure ||
+              e is VaultRecordFailure ||
               e is StorageAuthorizationFailure) {
-            paused = true;
-            message = e is VaultUnlockFailure ? reenter : e.reason;
-            await _persist();
-            onPaused?.call(message);
+            await _pauseFor(e);
           }
           rethrow;
         } finally {
@@ -691,17 +723,13 @@ class VaultSession extends ChangeNotifier {
           verifyRemote: action == BookAction.removeVerified,
         );
       }
-    } on VaultUnlockFailure {
-      paused = true;
-      _timer?.cancel();
-      message = reenter;
-      await _persist();
-      throw VaultFailure(message);
-    } on StorageAuthorizationFailure catch (e) {
-      paused = true;
-      _timer?.cancel();
-      message = e.reason;
-      await _persist();
+    } on VaultFailure catch (e) {
+      if (e is VaultUnlockFailure ||
+          e is VaultRecordFailure ||
+          e is StorageAuthorizationFailure) {
+        // The transfer UI already displays the error.
+        await _pauseFor(e, notify: false);
+      }
       rethrow;
     } finally {
       _transfer?.close();
@@ -732,16 +760,35 @@ class VaultSession extends ChangeNotifier {
     VaultAccount? endpoint,
     String? appToken,
     String? password,
+    ConfirmWebDavHttp? confirmHttp,
   }) async {
     await initialize();
     if (busy || _closed || (automatic && (!auto || !unlocked))) return false;
-    if (!automatic) _retries = 0;
-    _timer?.cancel();
     final old = _access;
     final target = endpoint ?? old?.account;
     if (target == null) return false;
     final same = old != null && old.account == target;
     if (password == null && !hasMaster) return false;
+    // A successful connection binds its credentials to this exact address
+    // and user. Reuse that decision only for the authenticated account.
+    if (target.backend == VaultBackend.webdav && (!same || appToken != null)) {
+      final Uri root;
+      try {
+        root = DavStore.validatedRoot(target.address, target.user);
+      } on VaultFailure catch (e) {
+        message = e.reason;
+        notifyListeners();
+        return false;
+      }
+      if (root.isScheme('http')) {
+        if (automatic || await confirmHttp?.call(root.origin) != true) {
+          return false;
+        }
+        if (_closed || busy || _access != old) return false;
+      }
+    }
+    if (!automatic) _retries = 0;
+    _timer?.cancel();
     cloudSchedule.begin();
     _deferredSync = false;
     busy = true;
@@ -756,7 +803,10 @@ class VaultSession extends ChangeNotifier {
       check(token.isNotEmpty, '请填写云存储访问凭据');
       if (password != null) {
         candidate = PasswordCipher(password);
-        if (library?.configured == true) await library!.verify(candidate);
+        if (library?.configured == true) {
+          SyncDiagnostics.record(SyncStage.verifyLibraryKey);
+          await library!.verify(candidate);
+        }
       } else if (!same || !unlocked) {
         candidate = master.fork();
       }
@@ -800,36 +850,24 @@ class VaultSession extends ChangeNotifier {
       onSynced?.call();
       completed = true;
       return true;
-    } on VaultUnlockFailure catch (e) {
-      needsPassword = true;
-      if (same && candidate == null) {
-        paused = true;
-        _timer?.cancel();
-        message = reenter;
-        await _persist();
-        onPaused?.call(message);
-      } else if (password == null && hasMaster) {
-        message = '需要验证这份云端书库，请再输入一次相同的书库主密码。';
-      } else {
-        message = e.reason;
-      }
-      SyncDiagnostics.record(SyncStage.unlockFailed);
     } on VaultFailure catch (e) {
       SyncDiagnostics.record(switch (e) {
+        VaultUnlockFailure() => SyncStage.unlockFailed,
         VaultRetry() => SyncStage.retry,
         VaultHistoryFailure() => SyncStage.historyFailed,
+        VaultRecordFailure() => SyncStage.invalidRecord,
         StorageAuthorizationFailure() => SyncStage.auth,
         _ => SyncStage.checkFailed,
       });
       message = e.reason;
+      if (e is VaultUnlockFailure) needsPassword = true;
       // A rejected replacement credential says nothing about the one that
       // is still active. Only pause for failures of the saved credential.
       if (same &&
-          ((e is StorageAuthorizationFailure && appToken == null) ||
-              e is VaultHistoryFailure)) {
-        paused = true;
-        await _persist();
-        onPaused?.call('自动同步已暂停。$message');
+          ((e is VaultUnlockFailure && candidate == null) ||
+              (e is StorageAuthorizationFailure && appToken == null) ||
+              e is VaultRecordFailure)) {
+        await _pauseFor(e);
       } else if (automatic && e is VaultRetry) {
         _retry();
       }

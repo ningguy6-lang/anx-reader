@@ -8,6 +8,7 @@ import 'package:anx_reader/service/vault/key.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/service/vault/transport.dart';
 import 'package:anx_reader/service/vault/vault.dart';
+import 'package:anx_reader/utils/log/common.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:anx_reader/widgets/bookshelf/sync_button.dart';
@@ -90,6 +91,231 @@ void main() {
     sessions.clear();
     await tmp.delete(recursive: true);
   });
+
+  test('a pending journal can fail before DAV even with the correct cloud password', () async {
+    remote.interrupt = true;
+    await connect(make('pending'), next);
+    final local = File('${tmp.path}/pending/state');
+    final original = await local.readAsBytes();
+    remote.interrupt = false;
+    await connect(make('creator'));
+    final probes = remote.probes;
+    final reads = remote.requests;
+    final head = remote.files['head']!;
+
+    final retry = make('pending');
+    await connect(retry);
+    expect(retry.message, contains('本机同步记录未通过验证'));
+    expect(retry.message, isNot(contains('云端')));
+    expect(await local.readAsBytes(), original);
+    await local.writeAsBytes(original.sublist(0, original.length - 1));
+    final truncated = make('pending');
+    await connect(truncated);
+    expect(truncated.message, contains('本机同步记录长度异常'));
+    expect(truncated.needsPassword, isFalse);
+    expect(remote.probes, probes);
+    expect(remote.requests, reads);
+    expect(remote.files['head'], head);
+  });
+
+  test(
+    'cloud catalog verification is distinct from DAV login refusal',
+    () async {
+      await connect(make('creator'));
+      final reader = make('reader');
+      await reader.synchronize(
+        endpoint: endpoint,
+        appToken: 'other-app-credential',
+        password: password,
+      );
+      expect(reader.message, contains('WebDAV 登录失败 (401)'));
+      expect(reader.message, isNot(contains('书库主密码')));
+      await connect(reader, next);
+      expect(reader.message, contains('云端书库主目录未通过验证'));
+      expect(reader.message, isNot(contains('密码不正确')));
+      expect(reader.message, isNot(contains('WebDAV')));
+      expect(reader.account, isNull);
+    },
+  );
+
+  test('one unverified branch identifies its position without disclosing remote names', () async {
+    await connect(make('creator'));
+    for (final pass in [password, next]) {
+      final other = Memory()..cas = false;
+      final cipher = PasswordCipher(pass);
+      addTearDown(cipher.dispose);
+      final dir = Directory('${tmp.path}/branch-${remote.files.length}');
+      await Vault(other, dir, cipher.call).run(upload: note('private note'));
+      remote.files.addAll(other.files);
+    }
+    final logs = <String>[];
+    final subscription = AnxLog.log.onRecord.listen((r) => logs.add(r.message));
+    addTearDown(subscription.cancel);
+    final reader = make('new');
+    final before = Map.of(remote.files);
+    await connect(reader);
+    expect(reader.message, contains('云端分支记录（第 2 份）未通过验证'));
+    expect(reader.message, contains('云端主目录已通过验证'));
+    expect(
+      logs,
+      containsAllInOrder([
+        'Vault openHead 0',
+        'Vault openBranch 0',
+        'Vault openBranch 0',
+        'Vault unlockFailed 0',
+      ]),
+    );
+    for (final secret in [
+      password,
+      next,
+      token,
+      'private note',
+      endpoint.address,
+      ...remote.files.keys.where((s) => s.startsWith('branch-')),
+    ]) {
+      expect([reader.message, ...logs].join(), isNot(contains(secret)));
+    }
+    expect(remote.files, before);
+    expect(reader.account, isNull);
+  });
+
+  test('a web page from DAV pauses sync without a password prompt and survives restart', () async {
+    final reader = make('saved');
+    await reader.setRemember(true);
+    await connect(reader);
+    final head = remote.files['head']!;
+    remote.files['head'] = (
+      bytes: utf8.encode('<!DOCTYPE html><html>private response data</html>'),
+      tag: null,
+    );
+    final notices = <String>[];
+    reader.onPaused = notices.add;
+    expect(await reader.synchronize(automatic: true), isFalse);
+    expect(reader.message, contains('读取云端书库主目录时收到了网页'));
+    expect(reader.message, isNot(contains('密码')));
+    expect(store.data, isNot(contains('private response data')));
+    expect(notices.single, reader.message);
+    final resumed = make('saved');
+    await resumed.initialize();
+    expect(resumed.message, reader.message);
+    expect(resumed.paused, isTrue);
+    expect(resumed.needsPassword, isFalse);
+    remote.files['head'] = head;
+    expect(await resumed.synchronize(), isTrue, reason: resumed.message);
+    expect(resumed.paused, isFalse);
+  });
+
+  test(
+    'malformed cloud files report format and length before authentication',
+    () async {
+      await connect(make('creator'));
+      final head = remote.files['head']!;
+      final reader = make('new');
+      for (final (bytes, problem) in [
+        (<int>[], '长度异常'),
+        (head.bytes.sublist(0, head.bytes.length - 1), '长度异常'),
+        (List<int>.of(head.bytes)..[24] = 0, '加密格式无法识别'),
+      ]) {
+        remote.files['head'] = (bytes: bytes, tag: null);
+        await connect(reader);
+        expect(reader.message, contains('云端书库主目录'));
+        expect(reader.message, contains(problem));
+        expect(reader.message, isNot(contains('密码')));
+        expect(reader.needsPassword, isFalse);
+        expect(reader.account, isNull);
+      }
+    },
+  );
+
+  test(
+    'failed saved credentials are identified before any network operation',
+    () async {
+      final reader = make('reader');
+      await reader.setRemember(true);
+      await connect(reader);
+      final data = jsonDecode(store.data!) as Map;
+      final sealed = base64Decode(data['access']);
+      sealed.last ^= 1;
+      data['access'] = base64Encode(sealed);
+      store.data = jsonEncode(data);
+      final resumed = make('reader');
+      await resumed.synchronize(automatic: true);
+      expect(requests, 1);
+      expect(resumed.paused, isTrue);
+      expect(resumed.message, contains('本机保存的网盘登录凭据未通过验证'));
+      expect(resumed.needsPassword, isFalse);
+      expect(resumed.message, isNot(contains('书库主密码')));
+    },
+  );
+
+  test(
+    'a readable catalog with missing entries reports a format problem',
+    () async {
+      final cipher = PasswordCipher(password);
+      addTearDown(cipher.dispose);
+      final data = utf8.encode('{"version":1}');
+      final payload = Uint8List(4096)..setAll(4, data);
+      ByteData.sublistView(payload).setUint32(0, data.length);
+      remote.files['head'] = (
+        bytes: await vaultFrame(cipher.call, 'head', payload, seal: true),
+        tag: null,
+      );
+      final reader = make('new');
+      await connect(reader);
+      expect(reader.message, contains('云端书库主目录已通过解密验证，但记录格式异常'));
+      expect(reader.needsPassword, isFalse);
+      expect(reader.account, isNull);
+    },
+  );
+
+  test('older paused sessions retain the unlock prompt on upgrade', () async {
+    final reader = make('old');
+    await reader.setRemember(true);
+    await connect(reader);
+    final record = jsonDecode(store.data!) as Map;
+    record['paused'] = true;
+    record['pauseReason'] = VaultSession.reenter;
+    record.remove('needsPassword');
+    store.data = jsonEncode(record);
+    final resumed = make('old');
+    await resumed.initialize();
+    expect(resumed.needsPassword, isTrue);
+    expect(resumed.paused, isTrue);
+    expect(await resumed.synchronize(password: password), isTrue);
+    expect(resumed.needsPassword, isFalse);
+    expect(resumed.unlocked, isTrue);
+  });
+
+  test('public HTTP needs approval for the exact WebDAV account', () async {
+    final session = make('public-http');
+    final prompts = <String>[];
+    Future<bool> attempt(String address, {bool approve = false}) =>
+        session.synchronize(
+          endpoint: VaultAccount.webdav(address: address, user: 'reader'),
+          appToken: token,
+          password: password,
+          confirmHttp: (origin) async {
+            prompts.add(origin);
+            return approve;
+          },
+        );
+    expect(await attempt('http://reader:pass@example.org/dav'), isFalse);
+    expect(session.message, contains('用户名和密码请单独填写'));
+    expect(prompts, isEmpty);
+    const address = 'http://example.org:8080/dav';
+    expect(await attempt(address), isFalse);
+    expect(prompts, ['http://example.org:8080']);
+    expect(requests, 0);
+    // The fake server only accepts the HTTPS fixture. A failed first
+    // connection must not authorize a later attempt.
+    expect(await attempt(address, approve: true), isFalse);
+    expect(requests, 1);
+    expect(session.account, isNull);
+    expect(await attempt(address), isFalse);
+    expect(prompts, hasLength(3));
+    expect(requests, 1);
+  });
+
   test('original import only reuses an unlocked WebDAV endpoint', () async {
     final session = make('source');
     await expectLater(
@@ -98,7 +324,7 @@ void main() {
     );
     await connect(session);
     final before = store.data, writes = store.writes;
-    final source = await session.openOriginalSource();
+    final source = (await session.openOriginalSource())!;
     addTearDown(source.close);
     expect(source.closed, isFalse);
     expect(store.writes, writes);
@@ -193,12 +419,16 @@ void main() {
     session.onPaused = (_) => notices++;
     await session.synchronize(automatic: true);
     expect(session.paused, isTrue, reason: session.message);
+    expect(session.message, contains('云端书库主目录'));
+    expect(session.message, contains('重新输入书库主密码'));
     expect(notices, 1);
     final count = requests;
     final restart = make('phone');
     await restart.synchronize(automatic: true);
     await session.synchronize(automatic: true);
     expect(restart.paused, isTrue);
+    expect(restart.message, session.message);
+    expect(restart.needsPassword, isTrue);
     expect(requests, count);
     expect(await local.readAsBytes(), before);
     await restart.synchronize(password: 'Wrong-secret999');

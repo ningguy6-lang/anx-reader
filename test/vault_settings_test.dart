@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'vault_session_test.dart' show TestStore;
+import 'vault_test.dart' show Memory;
 
 class _HistorySession extends VaultSession {
   _HistorySession() : super(TestStore());
@@ -178,6 +179,138 @@ void main() {
       }
     },
   );
+  testWidgets(
+    'WebDAV sync confirms HTTP before sending and preserves the encrypted library',
+    (tester) async {
+      tester.view.physicalSize = const Size(920, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final sent = <String>[];
+      final session = VaultSession(
+        TestStore(),
+        runner: (account, credential, cipher, previous, existing) async {
+          sent.add(account.address);
+          throw VaultFailure('已到达测试服务器');
+        },
+      );
+      addTearDown(session.dispose);
+      await session.initialize();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: SyncSetting(session: session)),
+        ),
+      );
+      await tester.tap(find.text('连接云存储'));
+      await tester.pumpAndSettle();
+      Finder field(String label) => find.widgetWithText(TextField, label);
+      const url = 'http://192.168.1.20:8080/dav/';
+      await tester.enterText(field('WebDAV 地址'), url);
+      await tester.enterText(field('用户名'), 'reader');
+      await tester.enterText(field('WebDAV 密码'), 'dav-password');
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        'Library-Password01',
+      );
+      await tester.enterText(
+        find.byType(TextFormField).last,
+        'Library-Password01',
+      );
+      Future<void> submit() async {
+        final button = find.widgetWithText(FilledButton, '立即同步');
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      for (final action in ['取消', '使用 HTTP 同步']) {
+        await submit();
+        expect(find.text('使用 HTTP 同步？'), findsOneWidget);
+        expect(
+          find.textContaining('http://192.168.1.20:8080\n'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('手动同步和自动同步'), findsOneWidget);
+        expect(find.textContaining('书库数据仍会在本机加密后上传'), findsWidgets);
+        expect(find.textContaining('原版书库中未加密的内容'), findsNothing);
+        expect(sent, isEmpty);
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+      }
+      expect(sent, [url]);
+      await tester.enterText(field('WebDAV 地址'), 'https://example.org/dav');
+      await submit();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(sent, [url, 'https://example.org/dav']);
+    },
+  );
+
+  testWidgets(
+    'Windows sync form displays the failed step below the sync button',
+    (tester) async {
+      tester.view.physicalSize = const Size(920, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final tmp = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('vault-form-'),
+      ))!;
+      addTearDown(() => tmp.delete(recursive: true));
+      final remote = Memory();
+      final session = VaultSession(
+        TestStore(),
+        runner: (account, token, cipher, previous, existing) async {
+          if (token != 'fixture') throw DavAuthorizationFailure(403);
+          return Vault(remote, tmp, cipher.call).run(upload: {});
+        },
+      );
+      addTearDown(session.dispose);
+      await session.initialize();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: SyncSetting(session: session)),
+        ),
+      );
+      await tester.tap(find.text('连接云存储'));
+      await tester.pumpAndSettle();
+      Finder field(String label) => find.widgetWithText(TextField, label);
+      await tester.enterText(field('WebDAV 地址'), 'https://example.org/dav/');
+      await tester.enterText(field('用户名'), 'reader');
+      for (final i in [0, 1]) {
+        await tester.enterText(
+          find.byType(TextFormField).at(i),
+          'Sample-pass-12',
+        );
+      }
+      final button = find.widgetWithText(FilledButton, '立即同步');
+      Future<void> submit(String credential, String expected) async {
+        await tester.enterText(field('WebDAV 密码'), credential);
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        final action = tester.widget<FilledButton>(button).onPressed!;
+        await tester.runAsync(action as Future<void> Function());
+        await tester.pumpAndSettle();
+        final error = find.byWidgetPredicate(
+          (w) => w is SelectableText && w.data == session.message,
+        );
+        expect(error, findsOneWidget);
+        expect(
+          tester.getTopLeft(error).dy,
+          greaterThan(tester.getBottomLeft(button).dy),
+        );
+        expect(session.message, contains(expected));
+        expect(session.message, isNot(contains('密码不正确')));
+        expect(session.needsPassword, isFalse);
+      }
+
+      await submit('denied', 'WebDAV 拒绝访问 (403)');
+      remote.files['head'] = (bytes: '<html>Login</html>'.codeUnits, tag: null);
+      await submit('fixture', '读取云端书库主目录时收到了网页');
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
   testWidgets(
     'original cloud import is separate and never replaces the current account',
     (tester) async {

@@ -46,7 +46,7 @@ class LegacyWebDav {
   final String _prefix;
   bool get closed => _dav == null || _authorized?.call() == false;
 
-  /// A saved account must never send its credentials over HTTP.
+  /// Without an interactive confirmation, only open HTTPS sources.
   factory LegacyWebDav(
     String address,
     String user,
@@ -55,43 +55,38 @@ class LegacyWebDav {
     bool Function()? authorized,
   }) {
     final root = _validatedRoot(address, user, password);
-    check(root.isScheme('https'), '使用当前 WebDAV 连接时需要 HTTPS 地址');
+    check(root.isScheme('https'), '请先确认本次导入使用 HTTP。');
     return LegacyWebDav._(
       WebDavConnection(root, user, password, context: context),
       authorized,
     );
   }
 
-  /// Only an explicitly confirmed, one-time import may use HTTP.
+  /// Importing original files needs separate confirmation even for a saved
+  /// account that already uses HTTP to sync the encrypted library.
   static Future<LegacyWebDav?> openTemporary(
     String address,
     String user,
     String password, {
-    required Future<bool?> Function(String origin) confirmHttp,
+    ConfirmWebDavHttp? confirmHttp,
+    bool Function()? authorized,
   }) async {
     final root = _validatedRoot(address, user, password);
-    if (root.isScheme('http') && await confirmHttp(root.origin) != true) {
+    if (root.isScheme('http') && await confirmHttp?.call(root.origin) != true) {
       return null;
     }
-    return LegacyWebDav._(WebDavConnection(root, user, password));
+    check(authorized?.call() != false, '连接已更改，请重新读取');
+    return LegacyWebDav._(WebDavConnection(root, user, password), authorized);
   }
 
   static Uri _validatedRoot(String address, String user, String password) {
-    final url = normalizeDavAddress(address);
-    final uri = Uri.tryParse(url);
-    check(
-      uri != null &&
-          (uri.isScheme('https') || uri.isScheme('http')) &&
-          uri.host.isNotEmpty &&
-          !uri.hasQuery &&
-          !uri.hasFragment &&
-          uri.userInfo.isEmpty &&
-          user.trim().isNotEmpty &&
-          !user.contains(':') &&
-          password.isNotEmpty,
-      '请填写原版 WebDAV 地址（https:// 或 http://）、用户名和应用专用密码',
-    );
-    final root = Uri.parse(url.endsWith('/') ? url : '$url/');
+    final root = webDavDirectory(address);
+    if (root == null ||
+        user.trim().isEmpty ||
+        user.contains(':') ||
+        password.isEmpty) {
+      throw VaultFailure('请填写原版 WebDAV 地址（https:// 或 http://）、用户名和应用专用密码');
+    }
     check(
       root.host != 'dav.jianguoyun.com' || root.path.startsWith('/dav/'),
       '坚果云地址请填 $nutstoreRoot 或该地址下的原版目录',

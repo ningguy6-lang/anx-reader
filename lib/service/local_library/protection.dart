@@ -108,11 +108,16 @@ class LibraryProtection {
 
   Future<void> verify(PasswordCipher cipher) async {
     check(configured, '请先设置书库主密码。');
-    final plain = await vaultFrame(
-      cipher.openMarker,
-      _context(_id!, mode),
-      base64.decode(_proof!),
-    );
+    final List<int> plain;
+    try {
+      plain = await vaultFrame(
+        cipher.openMarker,
+        _context(_id!, mode),
+        base64.decode(_proof!),
+      );
+    } on VaultUnlockFailure catch (e) {
+      throw e.at('本机书库密钥记录', '请核对这台设备的书库主密码，并保留本机书库文件。');
+    }
     final offset = mode.committing ? 64 : 32;
     check(
       plain.length >= offset &&

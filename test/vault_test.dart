@@ -700,12 +700,34 @@ void main() {
     );
     expect(utf8.decode(bytes), 'test');
   });
-  test('invalid DAV URLs and weak tags', () {
-    expect(
-      () => DavStore('http://localhost/', 'u', 'p'),
-      throwsA(isA<VaultFailure>()),
-    );
-    expect(strong('W/"x"'), isFalse);
-    expect(strong('*'), isFalse);
-  });
+  test(
+    'DAV accepts HTTP or HTTPS directories without embedded credentials',
+    () {
+      for (final url in [
+        'http://localhost/',
+        'http://192.168.1.4:5244/dav',
+        'HTTP://[fd00::1]:8080/dav/',
+        'http://example.org/webdav/',
+        'https://example.org/',
+      ]) {
+        DavStore(url, 'u', 'p').close();
+      }
+      for (final url in [
+        'ftp://example.org',
+        'http://',
+        'http://user:pass@example.org',
+        'http://example.org?token=x',
+        'http://example.org#part',
+        'https://example.org:65536/dav',
+      ]) {
+        expect(() => DavStore(url, 'u', 'p'), throwsA(isA<VaultFailure>()));
+      }
+      expect(
+        () => DavStore('http://localhost/', 'a:b', 'p'),
+        throwsA(isA<VaultFailure>()),
+      );
+      expect(strong('W/"x"'), isFalse);
+      expect(strong('*'), isFalse);
+    },
+  );
 }

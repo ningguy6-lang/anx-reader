@@ -3,6 +3,7 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/service/vault/cloud_store.dart';
 import 'package:anx_reader/service/sync/webdav_connection.dart';
 import 'package:anx_reader/widgets/settings/vault_password.dart';
+import 'package:anx_reader/widgets/settings/webdav_http.dart';
 import 'package:anx_reader/widgets/settings/library_security.dart';
 import 'package:anx_reader/widgets/settings/local_backup.dart';
 import 'package:anx_reader/page/settings_page/cloud_history.dart';
@@ -162,6 +163,9 @@ class _SyncSettingState extends State<SyncSetting> {
         endpoint: target,
         appToken: credential,
         password: needsKey ? secret.text : null,
+        confirmHttp: (origin) async =>
+            mounted &&
+            await confirmWebDavHttp(context, origin, importing: false),
       );
       if (mounted && ok) {
         connecting = false;
@@ -182,6 +186,7 @@ class _SyncSettingState extends State<SyncSetting> {
     TextEditingController controller,
     String label, {
     String? hint,
+    String? helper,
     bool obscure = false,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
@@ -201,6 +206,8 @@ class _SyncSettingState extends State<SyncSetting> {
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
+        helperText: helper,
+        helperMaxLines: 3,
         border: const OutlineInputBorder(),
       ),
     ),
@@ -244,7 +251,14 @@ class _SyncSettingState extends State<SyncSetting> {
         ),
         const SizedBox(height: 16),
         if (backend == VaultBackend.webdav) ...[
-          field(url, 'WebDAV 地址', hint: '例如 $nutstoreRoot'),
+          field(
+            url,
+            'WebDAV 地址',
+            hint: '例如 $nutstoreRoot',
+            helper: Uri.tryParse(url.text.trim())?.isScheme('http') == true
+                ? 'HTTP 连接不加密，书库数据仍会在本机加密后上传。'
+                : null,
+          ),
           field(user, '用户名'),
         ] else ...[
           if (custom)

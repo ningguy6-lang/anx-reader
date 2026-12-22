@@ -21,7 +21,13 @@ void checkStable(bool stable, String reason) {
   if (!stable) throw VaultRetry(reason);
 }
 
-class VaultHistoryFailure extends VaultFailure {
+/// An unreadable sync record must stop automatic writes. Requesting the
+/// password again cannot fix a malformed response or an incomplete journal.
+class VaultRecordFailure extends VaultFailure {
+  VaultRecordFailure(super.reason);
+}
+
+class VaultHistoryFailure extends VaultRecordFailure {
   VaultHistoryFailure(super.reason);
 }
 
@@ -227,26 +233,20 @@ class DavStore extends HttpStore implements ImmutableWrites {
   bool _conditionalCreation = true;
   bool _rootKnown = false;
   DavStore(String url, String user, String password, {SecurityContext? context})
-    : _base = _address(url) {
-    check(
-      _base.isScheme('https') &&
-          _base.host.isNotEmpty &&
-          _base.userInfo.isEmpty &&
-          !_base.hasQuery &&
-          !_base.hasFragment &&
-          !user.contains(':'),
-      '仅支持无内嵌凭据的 HTTPS WebDAV 目录',
-    );
-    check(
-      _base.host != 'dav.jianguoyun.com' || _base.path.startsWith('/dav/'),
-      '坚果云地址请填 $nutstoreRoot 或该地址下已有的可写目录',
-    );
+    : _base = validatedRoot(url, user) {
     _client = WebDavConnection(_base, user, password, context: context);
   }
 
-  static Uri _address(String url) {
-    final address = normalizeDavAddress(url);
-    return Uri.parse(address.endsWith('/') ? address : '$address/');
+  static Uri validatedRoot(String url, String user) {
+    final root = webDavDirectory(url);
+    if (root == null || user.trim().isEmpty || user.contains(':')) {
+      throw VaultFailure('请填写 HTTP 或 HTTPS WebDAV 目录，用户名和密码请单独填写。');
+    }
+    check(
+      root.host != 'dav.jianguoyun.com' || root.path.startsWith('/dav/'),
+      '坚果云地址请填 $nutstoreRoot 或该地址下已有的可写目录',
+    );
+    return root;
   }
 
   @override

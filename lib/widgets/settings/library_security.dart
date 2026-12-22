@@ -1,5 +1,4 @@
 import 'package:anx_reader/service/local_library/protection.dart';
-import 'package:anx_reader/service/vault/key.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/service/vault/transport.dart';
 import 'package:flutter/material.dart';
@@ -66,8 +65,6 @@ class _KeyDialogState extends State<_KeyDialog> {
         protect: widget.protect,
       );
       if (mounted) Navigator.pop(context, true);
-    } on VaultUnlockFailure {
-      _error = '主密码不正确，请核对后重试。';
     } on VaultFailure catch (e) {
       _error = e.reason;
     } catch (_) {

@@ -4,7 +4,7 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/local_library/protection.dart';
 import 'package:anx_reader/service/vault/device_store.dart';
-import 'package:anx_reader/service/vault/key.dart';
+import 'package:anx_reader/service/vault/common.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/utils/color_scheme.dart';
 import 'package:anx_reader/widgets/settings/vault_password.dart';
@@ -149,8 +149,8 @@ class _LibraryGateState extends State<LibraryGate> {
         await library.open(session.master, status: _progress);
       }
       if (mounted) await widget.onReady();
-    } on VaultUnlockFailure {
-      _error = '主密码不正确或密钥记录已损坏，请核对后重试。';
+    } on VaultFailure catch (e) {
+      _error = e.reason;
       _password.selection = TextSelection(
         baseOffset: 0,
         extentOffset: _password.text.length,

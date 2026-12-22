@@ -162,8 +162,10 @@ class _LocalBackupPanelState extends State<LocalBackupPanel> {
           session.schedule();
         }
       }
-    } on VaultUnlockFailure {
-      result = '备份密码错误或文件已损坏，请重新选择文件并核对密码。';
+    } on VaultUnlockFailure catch (e) {
+      result = exporting
+          ? '导出备份时无法解锁本机书库。请重新解锁后重试。'
+          : e.at('加密备份', '请核对导出时的密码和备份文件是否完整。').reason;
     } on VaultFailure catch (e) {
       result = e.reason;
     } on FileSystemException {

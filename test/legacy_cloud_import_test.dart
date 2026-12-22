@@ -17,7 +17,7 @@ void main() {
   databaseFactory = databaseFactoryFfi;
 
   test(
-    'reject paths outside original books or covers and HTTP for saved accounts',
+    'reject paths outside original books or covers and unconfirmed HTTP',
     () {
       for (final name in [
         'file/../pwd.epub',

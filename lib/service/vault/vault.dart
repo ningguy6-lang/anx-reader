@@ -70,15 +70,28 @@ class Vault {
   late final _books = BookTransfer(store, dir, _crypt);
   static final _busy = <String>{};
   File _file(String name) => File('${dir.path}/$name');
-  Future<List<int>> _crypt(String name, List<int> data, {bool seal = false}) =>
-      vaultFrame(cipher, name, data, seal: seal);
+  Future<List<int>> _crypt(
+    String name,
+    List<int> data, {
+    bool seal = false,
+  }) async {
+    try {
+      return await vaultFrame(cipher, name, data, seal: seal);
+    } on VaultUnlockFailure catch (e) {
+      if (name.startsWith('book/') || name.startsWith('block/')) {
+        throw e.at('书籍文件', '请先同步书架，再重新下载这本书。');
+      }
+      rethrow;
+    }
+  }
 
   // Batch all small operations in one authenticated envelope. Never rely
   // on padding for resistance to key guessing. Book blocks stay streamable.
+  static const _recordUnit = 4096;
   Future<List<int>> _pack(String name, Json data) {
     final payload = utf8.encode(jsonEncode(data));
-    const unit = 4096;
-    final length = ((payload.length + 4 + unit - 1) ~/ unit) * unit;
+    final length =
+        ((payload.length + 4 + _recordUnit - 1) ~/ _recordUnit) * _recordUnit;
     check(length <= 32 * 1024 * 1024 - 40 || name == 'local', '目录超出样机容量');
     final framed = Uint8List(length);
     ByteData.sublistView(framed).setUint32(0, payload.length);
@@ -87,13 +100,90 @@ class Vault {
     return _crypt(name, framed, seal: true);
   }
 
-  Future<Json> _unpack(String name, List<int> data) async {
-    final framed = Uint8List.fromList(await _crypt(name, data));
-    check(framed.isNotEmpty && framed.length % 4096 == 0);
+  Future<Json> _unpack(
+    String name,
+    List<int> data, {
+    int branch = 0,
+    bool verifiedHead = false,
+  }) async {
+    final (location, stage, hint) = switch (name) {
+      'local' => (
+        '本机同步记录',
+        SyncStage.openJournal,
+        '请保留本机数据，核对这台设备上次同步使用的书库主密码。',
+      ),
+      'head' => (
+        '云端书库主目录',
+        SyncStage.openHead,
+        '请核对云端目录和原书库主密码。如果都正确，请在原设备检查书库。',
+      ),
+      _ => (
+        '云端分支记录（第 $branch 份）',
+        SyncStage.openBranch,
+        verifiedHead
+            ? '云端主目录已通过验证。请在原设备检查这份书库，保留云端文件。'
+            : '请核对云端目录，在原设备检查书库并保留云端文件。',
+      ),
+    };
+    SyncDiagnostics.record(stage);
+    // Both generations pad the catalog to 4 KiB. Only the password format
+    // adds a 20-byte header to the 24-byte nonce and 16-byte tag.
+    final overhead = data.length % _recordUnit;
+    final invalidLength =
+        data.length < _recordUnit || (overhead != 40 && overhead != 60);
+    final invalidHeader =
+        overhead == 60 && !PasswordCipher.hasHeader(data, offset: 24);
+    if (invalidLength || invalidHeader) {
+      if (name != 'local') {
+        final prefix = utf8
+            .decode(data.take(128).toList(), allowMalformed: true)
+            .trimLeft()
+            .toLowerCase();
+        if (prefix.startsWith('<!doctype html') || prefix.startsWith('<html')) {
+          throw VaultRecordFailure('读取$location时收到了网页。请检查网盘地址、登录状态和代理设置。');
+        }
+      }
+      if (!invalidLength) {
+        throw VaultRecordFailure('$location的加密格式无法识别。请核对应用版本和文件完整性。');
+      }
+      throw VaultRecordFailure(
+        name == 'local'
+            ? '本机同步记录长度异常，文件可能不完整。请保留本机数据，检查磁盘状态。'
+            : '$location长度异常，下载可能不完整。请重新同步并检查云端文件。',
+      );
+    }
+    final Uint8List framed;
+    try {
+      framed = Uint8List.fromList(await _crypt(name, data));
+    } on VaultUnlockFailure catch (e) {
+      throw e.at(location, overhead == 40 ? '如果是旧版书库，请使用原先生成的完整密钥。' : hint);
+    }
+    final invalid = VaultRecordFailure('$location已通过解密验证，但记录格式异常。请检查应用版本。');
+    if (framed.isEmpty || framed.length % _recordUnit != 0) throw invalid;
     final length = ByteData.sublistView(framed).getUint32(0);
-    check(length <= framed.length - 4 && framed.length - 4 - length < 4096);
-    return jsonDecode(utf8.decode(Uint8List.sublistView(framed, 4, 4 + length)))
-        as Json;
+    if (length > framed.length - 4 ||
+        framed.length - 4 - length >= _recordUnit) {
+      throw invalid;
+    }
+    try {
+      final value = jsonDecode(
+        utf8.decode(Uint8List.sublistView(framed, 4, 4 + length)),
+      );
+      if (value is! Json || value['version'] is! int) throw invalid;
+      if (name == 'local') {
+        if (value['pending'] is! Json ||
+            value['tracked'] is! Json ||
+            value['branches'] is! Json ||
+            value['confirmed'] is! Json) {
+          throw invalid;
+        }
+      } else if (value['version'] <= 0 || value['events'] is! List) {
+        throw invalid;
+      }
+      return value;
+    } on FormatException {
+      throw invalid;
+    }
   }
 
   Future<void> _atomic(String name, List<int> bytes) async {
@@ -118,7 +208,11 @@ class Vault {
         'branches': <String, dynamic>{},
       };
     }
-    return _unpack('local', await _file('state').readAsBytes());
+    try {
+      return await _unpack('local', await _file('state').readAsBytes());
+    } on FileSystemException {
+      throw VaultRecordFailure('无法读取本机同步记录，请检查文件权限和磁盘状态。');
+    }
   }
 
   Future<void> _queue(
@@ -479,17 +573,27 @@ class Vault {
     final events = <String, Json>{};
     final summaries = <String, String>{};
     int version = 0;
+    var branch = 0;
     for (final name in [if (head != null) 'head', ...branches]) {
-      check(
-        name == 'head' ||
-            (name.startsWith('branch-') && validId.hasMatch(name.substring(7))),
-      );
+      if (name != 'head') {
+        branch++;
+        if (!name.startsWith('branch-') ||
+            !validId.hasMatch(name.substring(7))) {
+          throw VaultRecordFailure('云端分支文件名格式异常。请检查同步目录中是否有重命名的文件。');
+        }
+      }
       final blob = name == 'head' ? head : await store.get(name);
-      check(blob != null, '远端分支不完整');
-      final data = await _unpack(name, blob!.bytes);
+      if (blob == null) {
+        throw VaultRecordFailure('未找到云端分支记录（第 $branch 份）。请稍后重新同步。');
+      }
+      final data = await _unpack(
+        name,
+        blob.bytes,
+        branch: branch,
+        verifiedHead: summaries.containsKey('head'),
+      );
       history?.add(data['history'] as Json?);
       final v = data['version'] as int;
-      check(v > 0);
       if (v > version) version = v;
       summaries[name] = hashOf(data);
       for (final event in data['events'] as List) {
@@ -678,7 +782,11 @@ class Vault {
         // Only the authenticated directory is needed to merge metadata.
         if (upload != null && attempt == 0) {
           await snapshot?.ensureCurrent();
-          await _preparePending(state, previous, events);
+          try {
+            await _preparePending(state, previous, events);
+          } on VaultUnlockFailure catch (e) {
+            throw e.at('本机待上传的文件', '请保留本机原书和同步记录，核对上次同步使用的书库主密码。');
+          }
           await _queue(
             state,
             upload,

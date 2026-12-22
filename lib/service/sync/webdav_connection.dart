@@ -18,6 +18,8 @@ dav.Client createDavClient(String url, String user, String password) =>
 
 const nutstoreRoot = 'https://dav.jianguoyun.com/dav/';
 
+typedef ConfirmWebDavHttp = Future<bool?> Function(String origin);
+
 String normalizeDavAddress(String input) {
   final raw = input.trim();
   final uri = Uri.tryParse(raw);
@@ -34,6 +36,23 @@ String normalizeDavAddress(String input) {
     return uri.replace(path: '/dav/').toString();
   }
   return path == uri.path ? raw : uri.replace(path: path).toString();
+}
+
+/// Parse the same directory for the confirmation prompt and the DAV client.
+Uri? webDavDirectory(String input) {
+  final address = normalizeDavAddress(input);
+  final root = Uri.tryParse(address.endsWith('/') ? address : '$address/');
+  if (root == null ||
+      !(root.isScheme('https') || root.isScheme('http')) ||
+      root.host.isEmpty ||
+      root.userInfo.isNotEmpty ||
+      root.hasQuery ||
+      root.hasFragment ||
+      root.port < 1 ||
+      root.port > 65535) {
+    return null;
+  }
+  return root;
 }
 
 typedef HttpPayload = ({
