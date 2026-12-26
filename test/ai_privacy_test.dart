@@ -505,6 +505,152 @@ void main() {
     },
   );
 
+  test('selection only keeps independent book lists, revokes pending grants and never persists a shortcut', () async {
+    final allowed = privacyBookKey(1, DateTime(2025));
+    final deniedKey = privacyBookKey(2, DateTime(2025));
+    await prefs.saveAllAiSwitches(true);
+    for (final data in AiData.library) {
+      await prefs.saveAiBookRule(
+        data,
+        AiBookRule(
+          onlyListed: data != AiData.notes,
+          whitelist: {allowed},
+          blacklist: {deniedKey},
+          uses: prefs.aiPrivacy.rule(data).uses,
+        ),
+      );
+    }
+    final before = prefs.aiPrivacy;
+    expect(before.preset, AiPrivacyPreset.all);
+    final pending = job([ReadingGrant.chapter], bookKey: allowed);
+    pending.prepare(messages, ReadingGrant.chapter);
+    var calls = 0;
+    final client = ModelHttpClient(
+      pending,
+      transport: MockClient((_) async {
+        calls++;
+        return http.Response('', 200);
+      }),
+    );
+    addTearDown(client.close);
+    final save = prefs.applyAiPrivacyPreset(
+      AiPrivacyPreset.selection,
+      expected: before,
+    );
+    expect(pending.current, isFalse);
+    expect(prefs.aiPrivacy.allowed, isEmpty);
+    expect(await save, isTrue);
+    expect(prefs.aiPrivacy.preset, AiPrivacyPreset.selection);
+    await expectLater(
+      client.post(Uri.parse(alice.url), body: 'blocked'),
+      denied,
+    );
+    expect(calls, 0);
+    await prefs.initPrefs();
+    final after = prefs.aiPrivacy;
+    expect(after.preset, AiPrivacyPreset.selection);
+    expect(after.allowed, {AiData.bookText});
+    expect(after.canGeneratePrompt, isFalse);
+    for (final data in AiData.values) {
+      final old = before.rule(data);
+      final rule = after.rule(data);
+      expect(rule.uses, isEmpty);
+      expect(rule.onlyListed, old.onlyListed);
+      expect(rule.whitelist, old.whitelist);
+      expect(rule.blacklist, old.blacklist);
+    }
+    expect(after.permits(AiData.bookText, allowed), isTrue);
+    for (final source in [deniedKey, null, 'unknown']) {
+      expect(
+        () => job([
+          ReadingGrant.selection,
+        ], bookKey: source).prepare(messages, ReadingGrant.selection),
+        denied,
+      );
+    }
+    for (final grant in ReadingGrant.values.where(
+      (g) => g.data != null && g != ReadingGrant.selection,
+    )) {
+      expect(
+        () => job([grant], bookKey: allowed).prepare(messages, grant),
+        denied,
+      );
+    }
+    await job([
+      ReadingGrant.selection,
+    ], bookKey: allowed).before(messages, ReadingGrant.selection);
+    expect(
+      prefs.prefs.getStringList('aiPrivacy')!.single,
+      isNot(contains('preset')),
+    );
+    expect(await prefs.buildPrefsBackupMap(), isNot(contains('aiPrivacy')));
+    await prefs.saveAllAiSwitches(true);
+    expect(pending.current, isFalse);
+  });
+
+  test(
+    'a preset cannot override edits, a failed write or an empty allowlist',
+    () async {
+      final closed = prefs.aiPrivacy;
+      expect(closed.preset, AiPrivacyPreset.off);
+      await prefs.saveAiBookRule(
+        AiData.bookText,
+        AiBookRule(onlyListed: true, uses: {AiExtra.pdf}),
+      );
+      final custom = prefs.aiPrivacy;
+      expect(custom.preset, isNull);
+      expect(
+        await prefs.applyAiPrivacyPreset(AiPrivacyPreset.all, expected: closed),
+        isFalse,
+      );
+      expect(prefs.aiPrivacy, same(custom));
+      expect(
+        await prefs.applyAiPrivacyPreset(
+          AiPrivacyPreset.selection,
+          expected: custom,
+        ),
+        isTrue,
+      );
+      expect(prefs.aiPrivacy.available(AiData.bookText), isFalse);
+      expect(prefs.aiPrivacy.rule(AiData.bookText).empty, isTrue);
+      await prefs.saveAiPrivacy({AiData.notes});
+      final original = prefs.prefs;
+      addTearDown(() => prefs.prefs = original);
+      prefs.prefs = _RejectWrites();
+      final saving = prefs.applyAiPrivacyPreset(
+        AiPrivacyPreset.selection,
+        expected: prefs.aiPrivacy,
+      );
+      expect(prefs.aiPrivacy.allowed, isEmpty);
+      expect(await saving, isFalse);
+      expect(prefs.aiPrivacy.preset, AiPrivacyPreset.off);
+      expect(prefs.aiPrivacy.rule(AiData.bookText).empty, isTrue);
+    },
+  );
+
+  test(
+    'book checkboxes edit the active rule and preserve every other exception',
+    () {
+      final first = privacyBookKey(1, DateTime(2025));
+      final second = privacyBookKey(2, DateTime(2025));
+      final old = AiBookRule(blacklist: {second}, uses: {AiExtra.context});
+      expect(old.withBookAllowed(first, true), same(old));
+      expect(() => old.withBookAllowed('wrong', false), throwsFormatException);
+      final blocked = old.withBookAllowed(first, false);
+      expect(blocked.blacklist, {first, second});
+      expect(blocked.withBookAllowed(first, true).blacklist, {second});
+      final limited = blocked
+          .change(onlyListed: true)
+          .withBookAllowed(first, true);
+      expect(limited.whitelist, {first});
+      expect(limited.blacklist, {second});
+      expect(limited.uses, {AiExtra.context});
+      expect(limited.accepts(null), isFalse);
+      expect(limited.withBookAllowed(first, false).empty, isTrue);
+      expect(limited.withBookAllowed(first, false).blacklist, {second});
+    },
+  );
+
   test('optional uses can be disabled while leaving selected passages and personal notes available', () async {
     final book = Book.mock();
     final key = book.privacyKey;
@@ -575,6 +721,10 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      expect(find.byKey(const ValueKey('privacy-rules-bookText')), findsNothing);
+      await tap('expand-bookText');
+      expect(prefs.aiPrivacy.allowed, isEmpty);
+      expect(attempts, 0);
       await tap('rules-bookText');
       await tap('retry-books');
       expect(attempts, 2);
@@ -595,6 +745,7 @@ void main() {
       await tap('choice-blacklist');
       expect(prefs.aiPrivacy.rule(AiData.bookText).whitelist, isEmpty);
       expect(prefs.aiPrivacy.rule(AiData.bookText).blacklist, {a.privacyKey});
+      await tap('filter-menu');
       await tap('filter-blacklist');
       await tap('clear-list');
       expect(prefs.aiPrivacy.rule(AiData.bookText).blacklist, {a.privacyKey});

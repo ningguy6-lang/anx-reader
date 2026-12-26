@@ -4,7 +4,7 @@
 
 ## 发送前必须检查什么
 
-1. 在 [privacy.dart](../lib/service/ai/privacy.dart) 中声明数据类型 `AiData` 和用途 `AiExtra`。新用途默认关闭，在[隐私主界面](../lib/page/settings_page/ai_privacy_controls.dart)和「全部开启」确认页提供明确的授权说明。「全部开启」只保存确认时列出的具体权限，旧版授权不能隐式开启新用途，也不能改变图书名单或工具批准。
+1. 在 [privacy.dart](../lib/service/ai/privacy.dart) 中声明数据类型 `AiData` 和用途 `AiExtra`。新用途默认关闭，在[隐私主界面](../lib/page/settings_page/ai_privacy_controls.dart)和「全部开启」确认页提供明确的授权说明。「全部开启」只保存确认时列出的具体权限，旧版授权不能隐式开启新用途，也不能改变图书名单或工具批准。快捷选择从现有授权推算，不单独保存模式。「仅选文」只授予选文提问和翻译的基础权限，清除其他用途。修改快捷选择时，应同时验证旧请求失效、空白名单、保存失败和过期确认。
 2. 单书内容在取材时绑定原书的 `book.privacyKey`，随请求传递。切换阅读器、恢复草稿或重试时，不能借用当前打开的书的权限。受名单限制时，缺少或无法识别来源就拒绝。名单只用于本机判断，不把名单和隐私键写进提示词、日志或备份。
 3. 读取前用 `privacy.require(data, bookKey: key, extra: use)` 校验必要内容。所有依赖都必须满足。可选字段只有在 `privacy.permits(...)` 通过时才能加入，搜索条件、排序、统计和缓存也要按相同范围处理。`allows` 只检查总开关，`available` 只检查是否存在可用范围，均不能用于放行单本书。
 4. 在 [model_gateway.dart](../lib/service/ai/model_gateway.dart) 声明 `ReadingGrant`，用 `ReadingJob` 固定来源、授权、接收方和工具。使用 `aiGenerateStream` 时明确传入用途，联网搜索必须沿用已声明来源的请求。仅允许用户直接输入和固定测试样例走普通输入通道。禁止将书库数据、旧对话附件、工具结果或其摘要改装成普通输入、录音或试听文本。
@@ -24,6 +24,7 @@
 
 ```sh
 flutter test test/ai_privacy_boundary_test.dart test/ai_privacy_test.dart test/reading_analysis_test.dart
+flutter test test/page/settings_page/ai_privacy_panel_test.dart
 ```
 
 至少覆盖未勾选用途、空白名单、黑名单、来源缺失、排队时撤权、已允许的正常路径。用模拟服务断言被拒绝时发送次数为零，并核对允许请求的字段和统计范围。

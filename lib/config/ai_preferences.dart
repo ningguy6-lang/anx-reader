@@ -18,6 +18,18 @@ mixin _AiPreferences on _PreferencesBase {
   Future<bool> saveAllAiSwitches(bool on) =>
       _savePrivacy(_aiPrivacy.withAllSwitches(on));
 
+  /// A confirmation must not overwrite changes made while it was open.
+  Future<bool> applyAiPrivacyPreset(
+    AiPrivacyPreset preset, {
+    required AiPrivacy expected,
+  }) {
+    if (_savingPrivacy || !identical(_aiPrivacy, expected)) {
+      return Future.value(false);
+    }
+    if (expected.preset == preset) return Future.value(true);
+    return _savePrivacy(expected.withPreset(preset));
+  }
+
   Future<bool> _savePrivacy(AiPrivacy next) async {
     if (_savingPrivacy) return false;
     // Revoke synchronously. Never grant new access before a successful save,

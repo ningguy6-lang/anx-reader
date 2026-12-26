@@ -48,6 +48,9 @@ class AiPrivacyDenied implements Exception {
 
 enum AiBookChoice { standard, whitelist, blacklist }
 
+/// Shortcuts for explicit choices. Never persist a preset as a blanket grant.
+enum AiPrivacyPreset { off, selection, all }
+
 enum AiListBlock { empty, wholeLibrary, noSharedBook }
 
 /// A missing category switch, specific use or book-list condition.
@@ -108,6 +111,23 @@ class AiBookRule {
       whitelist: white,
       blacklist: black,
       uses: uses,
+    );
+  }
+
+  /// Toggle inclusion in the current scope without changing the category
+  /// or the default for other books. Explicit exceptions remain disjoint.
+  AiBookRule withBookAllowed(String key, bool allowed) {
+    if (!_keyPattern.hasMatch(key)) throw const FormatException();
+    if (accepts(key) == allowed) return this;
+    if (onlyListed) {
+      return assign(
+        key,
+        allowed ? AiBookChoice.whitelist : AiBookChoice.standard,
+      );
+    }
+    return assign(
+      key,
+      allowed ? AiBookChoice.standard : AiBookChoice.blacklist,
     );
   }
 
@@ -236,6 +256,28 @@ class AiPrivacy {
       canGeneratePrompt &&
       AiData.library.every(allows) &&
       AiExtra.values.every((use) => rule(use.data).uses.contains(use));
+
+  /// A manual combination does not have to match any shortcut. Dormant
+  /// optional uses are choices too, so "off" can still clear them.
+  AiPrivacyPreset? get preset {
+    if (allSwitchesOn) return AiPrivacyPreset.all;
+    if (_rules.values.any((rule) => rule.uses.isNotEmpty)) return null;
+    if (_grants.isEmpty) return AiPrivacyPreset.off;
+    if (_grants.length == 1 && allows(AiData.bookText)) {
+      return AiPrivacyPreset.selection;
+    }
+    return null;
+  }
+
+  /// A single transition retains each category's book filters. Starting
+  /// from revoked access also invalidates jobs queued before the switch.
+  AiPrivacy withPreset(AiPrivacyPreset value) => switch (value) {
+    AiPrivacyPreset.off => withAllSwitches(false),
+    AiPrivacyPreset.selection => withAllSwitches(
+      false,
+    ).withAccess(const [AiData.bookText]),
+    AiPrivacyPreset.all => withAllSwitches(true),
+  };
 
   /// Store the individual choices, never a wildcard for future permissions.
   /// Changing all switches must not remove any restrictions on books.

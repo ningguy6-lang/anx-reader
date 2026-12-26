@@ -355,6 +355,16 @@ List<SettingLink> settingsIndex(BuildContext context) {
           '翻译密钥 接口 词典 ${TranslateService.activeValues.map((s) => s.getLabel(context)).join(" ")}',
         );
       case SettingsArea.privacy:
+        add(
+          l.privacyShortcut(AiPrivacyPreset.selection),
+          'AI隐私 仅选文 仅选中文本 只发选文 划词翻译 划词提问 selection only',
+        );
+        for (final data in AiData.library) {
+          add(
+            l.bookListLabel(data),
+            'AI隐私 ${l.dataLabel(data)} 适用图书 图书范围 白名单 黑名单 allowlist blocklist',
+          );
+        }
         for (final use in AiExtra.values.where(
           (e) => AiData.library.contains(e.data),
         )) {

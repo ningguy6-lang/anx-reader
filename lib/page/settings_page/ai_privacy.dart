@@ -2,13 +2,14 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
+import 'package:anx_reader/page/settings_page/ai/surface.dart';
 import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:anx_reader/widgets/ai/thinking.dart';
+import 'package:anx_reader/widgets/common/reader_component_theme.dart';
+import 'package:anx_reader/widgets/common/reader_dialog.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
-import 'package:anx_reader/widgets/settings/settings_section.dart';
-import 'package:anx_reader/widgets/settings/settings_tile.dart';
-import 'package:anx_reader/widgets/settings/settings_title.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:flutter/material.dart';
 
 part 'ai_book_access.dart';
@@ -89,31 +90,33 @@ extension AiPrivacyLabels on L10n {
         : 'Check the "${dataLabel(data)}" switch, uses and book lists in $privacyTitle.';
   }
 
+  String privacyShortcut(AiPrivacyPreset preset) => switch (preset) {
+    AiPrivacyPreset.off => chinese ? '全部关闭' : 'Turn all off',
+    AiPrivacyPreset.selection => chinese ? '仅选文' : 'Selection only',
+    AiPrivacyPreset.all => chinese ? '全部开启' : 'Turn all on',
+  };
+
   String privacySummary(AiPrivacy privacy) {
-    final count = AiData.library.where(privacy.allows).length;
-    if (count == 0) {
+    final active = AiData.library.where(privacy.allows);
+    if (active.isEmpty) {
       if (privacy.canGeneratePrompt) {
         return chinese ? '仅允许 AI 生成提示词' : 'Only prompt generation is on';
       }
       return chinese ? '未允许共享书库数据' : 'Library sharing is off';
     }
-    final extras = AiExtra.values.where((e) => AiData.library.contains(e.data));
-    final active = extras
-        .where(
-          (e) =>
-              privacy.allows(e.data) && privacy.rule(e.data).uses.contains(e),
-        )
-        .length;
-    final groups = '$count/${AiData.library.length}';
-    final uses = '$active/${extras.length}';
-    return [
-      chinese ? '书库总开关 $groups' : 'Categories $groups',
-      chinese ? '扩展权限 $uses' : 'Additional permissions $uses',
-      if (AiData.library.any((d) => privacy.rule(d).filtered))
-        chinese ? '已限制图书范围' : 'Book filters active',
-      if (privacy.canGeneratePrompt)
-        chinese ? '提示词生成已开' : 'Prompt generation on',
-    ].join(' · ');
+    final summary = switch (privacy.preset) {
+      AiPrivacyPreset.selection =>
+        chinese ? '选文提问和翻译' : 'Ask about or translate selected text',
+      AiPrivacyPreset.all => chinese ? '所有用途已开启' : 'All uses enabled',
+      _ => chinese ? '已自定义权限' : 'Custom permissions',
+    };
+    if (active.every((data) => privacy.rule(data).empty)) {
+      return chinese ? '白名单为空，当前不共享图书' : 'Empty allowlists. No books shared';
+    }
+    if (active.any((data) => privacy.rule(data).filtered)) {
+      return chinese ? '$summary · 已限制图书' : '$summary · Book filters on';
+    }
+    return summary;
   }
 }
 
@@ -176,7 +179,7 @@ class _AiPrivacySettingsState extends State<AiPrivacySettings> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            l.chinese ? '保存失败，请重试并核对总开关。新授权未生效，关闭的权限仅本次生效。' : 'Save failed. Retry and check the main switch. New access stays off. Revocations apply only until restart.',
+            l.chinese ? '保存失败，请重试。新授权未生效，已关闭的权限仅本次生效。' : 'Save failed. Retry to keep changes. Newly granted access stays off. Revocations apply only until restart.',
           ),
         ),
       );
@@ -186,137 +189,150 @@ class _AiPrivacySettingsState extends State<AiPrivacySettings> {
   @override
   Widget build(BuildContext context) {
     final prefs = Prefs();
-    return ListenableBuilder(
-      listenable: prefs,
-      builder: (context, _) {
-        if (!prefs.savingPrivacy) _display = prefs.aiPrivacy;
-        final page = Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 860),
-            child: Builder(builder: _settings),
-          ),
-        );
-        if (widget.tools.isEmpty) return page;
-        final l = L10n.of(context);
-        final missing = widget.tools.expand(_display.toolBlocks).toSet();
-        return Column(
-          children: [
-            _ToolPrivacyStatus(tools: widget.tools, missing: missing),
-            Expanded(
-              child: SettingFocus(
-                label: missing.isEmpty ? '' : l._target(missing.first),
-                child: page,
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _settings(BuildContext context) {
-    final l = L10n.of(context);
-    final prefs = Prefs();
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final zh = l.chinese;
-    return settingsSections(
-      sections: [
-        CustomSettingsSection(
-          child: _PrivacyOverview(privacy: _display, save: _save),
-        ),
-        for (final item in AiData.library)
-          CustomSettingsSection(
-            child: _PrivacyCategory(
-              data: item,
-              privacy: _display,
-              save: _save,
-              loadBooks: widget.loadBooks,
-            ),
-          ),
-        SettingsSection(
-          title: Text(zh ? '提示词' : 'Prompts'),
-          tiles: [
-            CustomSettingsTile(
-              child: SettingFocus.mark(
-                context,
-                l.dataLabel(AiData.promptTemplate),
-                const PromptGenerationConsent(),
-              ),
-            ),
-          ],
-        ),
-        if (prefs.hasToolApprovals ||
-            prefs.readingAnalysisApprovedScope != null)
-          SettingsSection(
-            title: Text(zh ? '已保存的授权与提醒' : 'Saved approvals and reminders'),
-            tiles: [
-              if (prefs.hasToolApprovals)
-                CustomSettingsTile(
-                  child: ListTile(
-                    title: Text(zh ? '聊天工具默认批准' : 'Default chat tools'),
-                    subtitle: Text(
-                      zh ? '重新允许共享后，已批准的工具可再次使用对应数据。' : 'Approved tools regain access when you allow sharing again.',
-                    ),
-                    trailing: TextButton(
-                      onPressed: () async {
-                        if (!await prefs.clearChatTools() && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(l.commonError)),
-                          );
-                        }
-                      },
-                      child: Text(zh ? '全部撤销' : 'Revoke all'),
-                    ),
-                  ),
+    return ReaderComponentTheme.ensure(
+      context,
+      ListenableBuilder(
+        listenable: prefs,
+        builder: (context, _) {
+          if (!prefs.savingPrivacy) _display = prefs.aiPrivacy;
+          final page = _PrivacyPanel(
+            privacy: _display,
+            loadBooks: widget.loadBooks,
+            save: _save,
+          );
+          if (widget.tools.isEmpty) return page;
+          final missing = widget.tools.expand(_display.toolBlocks).toSet();
+          return Column(
+            children: [
+              _ToolPrivacyStatus(tools: widget.tools, missing: missing),
+              Expanded(
+                child: SettingFocus(
+                  label: missing.isEmpty
+                      ? ''
+                      : L10n.of(context)._target(missing.first),
+                  child: page,
                 ),
-              if (prefs.readingAnalysisApprovedScope != null)
-                const CustomSettingsTile(child: AnalysisReminderTile()),
-            ],
-          ),
-        CustomSettingsSection(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-            child: Text(
-              zh
-                  ? '开启后沿用已有的自动翻译、摘要和工具设置。关闭不会删除本地数据，也不影响普通聊天。你主动输入、粘贴或录制的内容会按发送操作提交给所选服务。'
-                  : 'Features still use their own service choices and tool approvals. Turning access off keeps local data and ordinary chat available. Anything you type, paste or record yourself can still be sent to your chosen service.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
               ),
-            ),
-          ),
-        ),
-      ],
+            ],
+          );
+        },
+      ),
     );
   }
 }
 
-class AnalysisReminderTile extends StatelessWidget {
-  const AnalysisReminderTile({super.key});
+class _PrivacyPanel extends StatefulWidget {
+  const _PrivacyPanel({
+    required this.privacy,
+    required this.loadBooks,
+    required this.save,
+  });
+
+  final AiPrivacy privacy;
+  final Future<List<Book>> Function()? loadBooks;
+  final _SavePrivacy save;
+
+  @override
+  State<_PrivacyPanel> createState() => _PrivacyPanelState();
+}
+
+class _PrivacyPanelState extends State<_PrivacyPanel> {
+  AiData? _expanded;
+  String? _focus;
+
+  // Search results and tool prompts must reveal hidden targets before
+  // SettingFocus schedules its scroll. Ordinary edits keep the current row.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final focus = SettingFocus.of(context);
+    if (focus == _focus) return;
+    _focus = focus;
+    final l = L10n.of(context);
+    _expanded = AiData.library
+        .where(
+          (data) =>
+              focus == l.dataLabel(data) ||
+              focus == l.bookListLabel(data) ||
+              AiExtra.values.any(
+                (use) => use.data == data && l.extraLabel(use) == focus,
+              ),
+        )
+        .firstOrNull;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final zh = L10n.of(context).chinese;
-    final skipped = Prefs().readingAnalysisApprovedScope != null;
-    return ListTile(
-      leading: const Icon(Icons.privacy_tip_outlined),
-      title: Text(zh ? '阅读统计分析发送提醒' : 'Reading analysis reminder'),
-      subtitle: Text(
-        skipped
-            ? (zh
-                  ? '已对上次确认的模型和数据范围关闭提醒'
-                  : 'Off for the last approved model and data scope')
-            : (zh
-                  ? '每次发送前确认数据和接收方'
-                  : 'Review data and recipient before sending'),
-      ),
-      trailing: !skipped
-          ? null
-          : TextButton(
-              onPressed: () => Prefs().setReadingAnalysisApprovedScope(null),
-              child: Text(zh ? '恢复提醒' : 'Restore'),
+    final l = L10n.of(context);
+    final prefs = Prefs();
+    return Material(
+      type: MaterialType.transparency,
+      child: AiPane(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _PrivacyOverview(privacy: widget.privacy, save: widget.save),
+            AiGroup(
+              inset: 60,
+              children: [
+                for (final data in AiData.values)
+                  _PrivacyCategory(
+                    data: data,
+                    privacy: widget.privacy,
+                    save: widget.save,
+                    loadBooks: widget.loadBooks,
+                    expanded: _expanded == data,
+                    onExpand: () => setState(() {
+                      _expanded = _expanded == data ? null : data;
+                    }),
+                  ),
+              ],
             ),
+            const _PrivacyHelp(),
+            if (prefs.hasToolApprovals ||
+                prefs.readingAnalysisApprovedScope != null)
+              AiGroup(
+                title: l.chinese
+                    ? '已保存的授权与提醒'
+                    : 'Saved approvals and reminders',
+                children: [
+                  if (prefs.hasToolApprovals)
+                    AiRow(
+                      l.chinese ? '聊天工具默认批准' : 'Default chat tools',
+                      icon: Icons.build_outlined,
+                      description: l.chinese ? '重新允许共享后，已批准的工具可再次使用对应数据。' : 'Approved tools regain access when you allow sharing again.',
+                      trailing: TextButton(
+                        key: const ValueKey('privacy-revoke-tools'),
+                        onPressed: () async {
+                          if (!await prefs.clearChatTools() &&
+                              context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l.commonError)),
+                            );
+                          }
+                        },
+                        child: Text(l.chinese ? '全部撤销' : 'Revoke all'),
+                      ),
+                    ),
+                  if (prefs.readingAnalysisApprovedScope != null)
+                    AiRow(
+                      l.chinese ? '阅读统计分析发送提醒' : 'Reading analysis reminder',
+                      icon: Icons.notifications_none,
+                      description: l.chinese
+                          ? '已对上次确认的模型和数据范围关闭提醒'
+                          : 'Off for the last approved model and data scope',
+                      trailing: TextButton(
+                        key: const ValueKey('privacy-restore-reminder'),
+                        onPressed: () =>
+                            prefs.setReadingAnalysisApprovedScope(null),
+                        child: Text(l.chinese ? '恢复提醒' : 'Restore'),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
