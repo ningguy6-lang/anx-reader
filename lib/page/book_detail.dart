@@ -1,3 +1,6 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
+import 'package:anx_reader/widgets/common/reader_component_theme.dart';
+
 import 'dart:ui';
 
 import 'package:anx_reader/dao/book.dart';
@@ -24,7 +27,6 @@ import 'package:anx_reader/widgets/common/tag_chip.dart';
 import 'package:anx_reader/widgets/highlight_digit.dart';
 import 'package:anx_reader/widgets/hint/hint_banner.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path;
 
@@ -229,20 +231,16 @@ class _BookDetailState extends ConsumerState<BookDetail> {
           ],
         ),
       );
-      final stars = RatingBar.builder(
-        initialRating: rating,
-        minRating: 0,
-        direction: Axis.horizontal,
-        allowHalfRating: true,
-        itemCount: 5,
-        itemSize: 20,
-        itemPadding: const EdgeInsets.symmetric(horizontal: 4.0),
-        itemBuilder: (context, _) =>
-            const Icon(Icons.star, color: Colors.amber),
-        onRatingUpdate: (value) async {
-          if (_saving) return;
-          await _saveDetails(score: value);
-        },
+      final stars = SizedBox(
+        width: 168,
+        child: ReaderComponentTheme.ensure(
+          context,
+          ui.AnxRating(
+            label: L10n.of(context).bookDetailRating,
+            value: rating.clamp(0.0, 5.0),
+            onChanged: _saving ? null : (value) => _saveDetails(score: value),
+          ),
+        ),
       );
       return Padding(
         padding: const EdgeInsets.only(top: 32, bottom: 8),
@@ -437,7 +435,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
         padding: const EdgeInsets.all(12),
         child: AsyncSkeletonWrapper(
           asyncValue: ref.watch(bookTagEditorProvider(widget.book.id)),
-          builder: (state, _) {
+          builder: (state) {
             final notifier = ref.read(
               bookTagEditorProvider(widget.book.id).notifier,
             );

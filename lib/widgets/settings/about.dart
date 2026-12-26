@@ -8,6 +8,7 @@ import 'package:anx_reader/page/settings_page/developer/developer_options_page.d
 import 'package:anx_reader/utils/check_update.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/toast/common.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -41,7 +42,7 @@ class _AboutState extends State<About> {
   Widget build(BuildContext context) {
     return ListTile(
       title: Text(L10n.of(context).appAbout),
-      leading: Icon(Icons.info_outline,
+      leading: ui.AnxLineIcon(ui.AnxGlyph.info,
           color: widget.leadingColor
               ? Theme.of(context).colorScheme.primary
               : null),

@@ -1,3 +1,5 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
+
 import '../../widgets/settings/theme_mode.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -16,9 +18,13 @@ class MoreSettings extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: const Icon(Icons.settings_outlined),
+      leading: const ui.AnxLineIcon(ui.AnxGlyph.settings),
       title: Text(L10n.of(context).settingsMoreSettings),
-      trailing: const Icon(Icons.chevron_right),
+      trailing: ui.AnxLineIcon(
+        Directionality.of(context) == TextDirection.rtl
+            ? ui.AnxGlyph.left
+            : ui.AnxGlyph.right,
+      ),
       onTap: () {
         Navigator.push(
           context,
@@ -58,7 +64,15 @@ class _SubMoreSettingsState extends State<SubMoreSettings> {
         final showDeveloperEntry = Prefs().developerOptionsEnabled;
         return Scaffold(
           appBar: AppBar(
-            automaticallyImplyLeading: !widget.root,
+            automaticallyImplyLeading: false,
+            leading: widget.root
+                ? null
+                : IconButton(
+                    tooltip: MaterialLocalizations.of(context)
+                        .backButtonTooltip,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const ui.AnxLineIcon(ui.AnxGlyph.back),
+                  ),
             title: Text(
               widget.root
                   ? L10n.of(context).navBarSettings
@@ -87,7 +101,7 @@ class _SubMoreSettingsState extends State<SubMoreSettings> {
                       id: index,
                       selectedIndex: selectedIndex,
                       setDetail: setDetail,
-                      icon: Icon(
+                      icon: ui.AnxLineIcon(
                         settings[index].icon,
                         color: Theme.of(context).colorScheme.primary,
                       ),
@@ -102,7 +116,11 @@ class _SubMoreSettingsState extends State<SubMoreSettings> {
                         color: Theme.of(context).colorScheme.primary,
                       ),
                       title: const Text('Developer Options'),
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: ui.AnxLineIcon(
+                        Directionality.of(context) == TextDirection.rtl
+                            ? ui.AnxGlyph.left
+                            : ui.AnxGlyph.right,
+                      ),
                       onTap: () {
                         Navigator.push(
                           context,

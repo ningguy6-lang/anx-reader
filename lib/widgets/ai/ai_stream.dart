@@ -10,7 +10,7 @@ import 'package:anx_reader/widgets/markdown/styled_markdown.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:skeletonizer/skeletonizer.dart';
+import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
 import 'package:anx_reader/utils/ai_reasoning_parser.dart';
 import 'package:anx_reader/widgets/ai/tool_step_tile.dart';
 import 'package:anx_reader/widgets/ai/tool_tiles/mindmap_step_tile.dart';
@@ -87,7 +87,7 @@ class AiStreamState extends ConsumerState<AiStream> {
           return SizedBox(
             width: 300,
             height: 60,
-            child: Skeletonizer.zone(child: Bone.multiText()),
+            child: const ReaderSkeleton(),
           );
         }
 
@@ -120,7 +120,7 @@ class AiStreamState extends ConsumerState<AiStream> {
               if (answerWidgets.isNotEmpty)
                 ...answerWidgets
               else if (!isCompleted)
-                Skeletonizer.zone(child: Bone.multiText())
+                const ReaderSkeleton()
               else
                 const SizedBox.shrink(),
               if (widget.canCopy)

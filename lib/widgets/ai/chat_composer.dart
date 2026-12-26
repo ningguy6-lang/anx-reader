@@ -48,13 +48,14 @@ class _ChatComposer extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final theme = Theme.of(context);
+    final s = ui.AnxTheme.of(context);
     final colors = theme.colorScheme;
     final zh = l.chinese;
     final tint = notice ? colors.primary : colors.onSurfaceVariant;
     Widget shortcuts([MenuController? menu]) => PopupMenuButton<ChatPrompt>(
       key: const ValueKey('chat-prompts'),
       tooltip: zh ? '快捷任务' : 'Shortcuts',
-      icon: const Icon(Icons.bolt_rounded, size: 21),
+      icon: const ui.AnxLineIcon(ui.AnxGlyph.spark, size: 21),
       onSelected: (prompt) {
         menu?.close();
         onPrompt(prompt);
@@ -87,12 +88,12 @@ class _ChatComposer extends StatelessWidget {
     final send = IconButton.filled(
       key: const ValueKey('chat-send'),
       tooltip: streaming
-          ? (zh ? '停止生成' : 'Stop')
+          ? l.aiStopResponse
           : AnxPlatform.isDesktop
           ? (zh
                 ? 'Enter 发送，Shift + Enter 换行'
                 : 'Enter to send, Shift + Enter for a new line')
-          : (zh ? '发送' : 'Send'),
+          : l.aiSendMessage,
       icon: Icon(streaming ? Icons.stop : Icons.send, size: 19),
       onPressed: streaming ? onStop : onSend,
     );
@@ -221,10 +222,11 @@ class _ChatComposer extends StatelessWidget {
             short ? 2 : 10,
           ),
           child: Material(
-            color: colors.surfaceContainerLowest,
+            key: const ValueKey('aiChatComposer'),
+            color: chatCardColor(s),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-              side: BorderSide(color: colors.outlineVariant),
+              borderRadius: s.corners(25),
+              side: BorderSide(color: s.line),
             ),
             clipBehavior: Clip.antiAlias,
             child: Padding(

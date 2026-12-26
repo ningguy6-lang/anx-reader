@@ -5,5 +5,5 @@ class AiPage extends StatelessWidget {
   const AiPage({super.key});
 
   @override
-  Widget build(BuildContext context) => const AiChatStream();
+  Widget build(BuildContext context) => const AiChatStream(onSheet: true);
 }

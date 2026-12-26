@@ -1,3 +1,4 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,9 +6,38 @@ import '../../config/shared_preference_provider.dart';
 import '../../l10n/generated/L10n.dart';
 import '../../utils/platform_utils.dart';
 
+/// Keep actions reachable while the content scrolls. Sliders and dropdowns
+/// need finite constraints and cannot be measured with IntrinsicHeight.
+class ReaderControlPanel extends StatelessWidget {
+  const ReaderControlPanel({super.key, required this.toolbar, this.content});
+
+  final Widget toolbar;
+  final Widget? content;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 600),
+    child: ui.AnxSheetSurface(
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (content != null)
+              Flexible(
+                child: SingleChildScrollView(primary: false, child: content!),
+              ),
+            toolbar,
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class ReaderActions extends StatelessWidget {
   const ReaderActions(this.actions, {super.key});
-  final List<(IconData, String, VoidCallback)> actions;
+  final List<(ui.AnxGlyph, String, VoidCallback)> actions;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -34,7 +64,7 @@ class ReaderActions extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(icon),
+                        ui.AnxLineIcon(icon),
                         if (Prefs().showActionLabels)
                           Text(
                             label,

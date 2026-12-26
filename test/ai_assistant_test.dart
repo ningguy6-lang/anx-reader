@@ -19,6 +19,8 @@ import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/service/ai/model_reasoning.dart';
 import 'package:anx_reader/service/ai/privacy.dart';
 import 'package:anx_reader/widgets/ai/ai_chat_stream.dart';
+import 'package:anx_reader/widgets/common/reader_component_theme.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -222,8 +224,9 @@ void main() {
 
   Future<ProviderContainer> mount(
     WidgetTester tester,
-    AiChatStream chat,
-  ) async {
+    AiChatStream chat, {
+    bool useReaderTheme = false,
+  }) async {
     final container = ProviderContainer(
       overrides: [aiHistoryProvider.overrideWith(_History.new)],
     );
@@ -236,6 +239,16 @@ void main() {
           locale: const Locale('zh'),
           localizationsDelegates: L10n.localizationsDelegates,
           supportedLocales: L10n.supportedLocales,
+          builder: useReaderTheme
+              ? (context, child) => ListenableBuilder(
+                    listenable: Prefs(),
+                    builder: (context, _) => ReaderComponentTheme(
+                      ink: Prefs().eInkMode,
+                      highMaterial: Prefs().componentHighMaterial,
+                      child: child!,
+                    ),
+                  )
+              : null,
           home: chat,
         ),
       ),
@@ -251,6 +264,32 @@ void main() {
     await tester.tap(byId(id));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'changing reader materials preserves the draft and never submits it',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.reset);
+      final key = GlobalKey<AiChatStreamState>();
+      final container = await mount(
+        tester, AiChatStream(key: key, reading: true), useReaderTheme: true,
+      );
+      final input = byId('chat-input');
+      await tester.enterText(input, '保留我的草稿');
+      for (final display in [ui.Display.liquid, ui.Display.soft, ui.Display.ink]) {
+        if (display == ui.Display.soft) Prefs().componentHighMaterial = false;
+        if (display == ui.Display.ink) Prefs().eInkMode = true;
+        await tester.pumpAndSettle();
+        final style = ui.AnxTheme.of(tester.element(input));
+        expect(style.display, display);
+        if (display == ui.Display.ink) expect(style.motion, isFalse);
+        expect(key.currentState!.inputController.text, '保留我的草稿');
+        expect(byId('chat-send').hitTestable(), findsOneWidget);
+        expect(container.read(aiHistoryProvider).value, isEmpty);
+      }
+    },
+  );
 
   testWidgets(
     'Responses submits exactly one complete approved tool call then its result',

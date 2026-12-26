@@ -1,11 +1,15 @@
 ## Vault · Unreleased / 未发布
 
+- Choose Liquid Glass or Soft Glass in Appearance. Adjust motion, corner radius and icon stroke width. E-ink mode keeps its high contrast and turns motion off.
+- The shelf, reader, notes and AI panel share new controls. Swipe either way on a note for actions or long-press to select it.
 - Choose Page Curl or Cover for left-to-right, horizontal EPUBs. Single and double columns support forward and backward turns across chapters.
 - Pick a custom highlight color, save it as a preset or filter notes by color. Removing a preset keeps existing highlights.
 - Broken PDF bookmarks no longer prevent opening the rest of the outline. Large tables of contents load faster.
 - Horizontal swipes stop on a page boundary with animations disabled. Unavailable battery readings no longer interrupt reading.
 - Windows uses native window closing after cleanup. Storage moves run at startup, verify the new library and keep the original, including protected books and backup history.
 
+- 在「外观」里切换玻璃样式、调整动效、圆角和图标线条粗细。墨水屏模式保持高对比度并关闭动效。
+- 书架、阅读器、笔记和 AI 面板采用统一控件。左右滑动笔记可展开操作，长按仍可多选。
 - 横排、从左向右阅读的 EPUB 新增仿真翻页和覆盖翻页，支持单栏、双栏及跨章往返。竖排书籍保留横向滚动。
 - 选中文字后可从调色盘自定义高亮、保存预设，在笔记中按颜色筛选。移除预设会保留已有标注。
 - PDF 目录会跳过失效书签并保留有效子项，大型书籍生成目录更快。

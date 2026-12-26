@@ -14,6 +14,7 @@ import 'package:anx_reader/service/tts/tts_service.dart' as tts_svc;
 import 'package:anx_reader/utils/get_current_language_code.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
+import 'package:anx_reader/widgets/common/reader_dropdown.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/settings/service_config_form.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
@@ -447,22 +448,15 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
   Widget _buildServiceSelection(String currentServiceId) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-      child: DropdownButtonFormField<String>(
-        initialValue: currentServiceId,
-        decoration: InputDecoration(
-          labelText: L10n.of(context).settingsNarrateTtsService,
-          border: OutlineInputBorder(),
-        ),
-        isExpanded: true,
-        items: [
+      child: ReaderDropdown<String>(
+        label: L10n.of(context).settingsNarrateTtsService,
+        value: currentServiceId,
+        options: {
           for (final service in tts_svc.TtsService.values)
-            DropdownMenuItem(
-              value: service.name,
-              child: Text(service.getLabel(context)),
-            ),
-        ],
+            service.name: service.getLabel(context),
+        },
         onChanged: (value) async {
-          if (value != null && value != currentServiceId) {
+          if (value != currentServiceId) {
             await TtsHandler().switchTtsType(value);
             if (!mounted) return;
             ref.read(ttsServiceProvider.notifier).setService(value);

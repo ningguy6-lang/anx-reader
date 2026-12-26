@@ -1,3 +1,6 @@
+import 'package:anx_reader/widgets/common/reader_slider.dart';
+import 'package:anx_reader/widgets/common/reader_dropdown.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -46,34 +49,27 @@ enum PageTurn {
 
 class PageTurnStyleMenu extends StatelessWidget {
   const PageTurnStyleMenu({super.key, required this.onSelected});
+
   final ValueChanged<PageTurn> onSelected;
 
   @override
-  Widget build(BuildContext context) => DropdownMenu<PageTurn>(
-    label: Text(L10n.of(context).readingPagePageTurningMethod),
-    initialSelection: Prefs().pageTurnStyle,
-    expandedInsets: const EdgeInsets.only(right: 5),
-    inputDecorationTheme: InputDecorationTheme(
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(50)),
-    ),
-    onSelected: (PageTurn? value) {
-      if (value != null) {
-        Prefs().pageTurnStyle = value;
-        onSelected(value);
-      }
-    },
-    dropdownMenuEntries: PageTurn.values
-        .map(
-          (e) => DropdownMenuEntry(
-            value: e,
-            label: e.getLabel(context),
-            trailingIcon: e.isRightToLeft
-                ? const Icon(Icons.west, size: 18)
-                : null,
-          ),
-        )
-        .toList(),
-  );
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Prefs(),
+      builder: (context, _) => ReaderDropdown<PageTurn>(
+        label: L10n.of(context).readingPagePageTurningMethod,
+        value: Prefs().pageTurnStyle,
+        optionGlyphs: const {PageTurn.horizontalScroll: ui.AnxGlyph.left},
+        options: {
+          for (final value in PageTurn.values) value: value.getLabel(context),
+        },
+        onChanged: (value) {
+          Prefs().pageTurnStyle = value;
+          onSelected(value);
+        },
+      ),
+    );
+  }
 }
 
 class StyleWidget extends StatefulWidget {
@@ -241,8 +237,7 @@ class StyleWidgetState extends State<StyleWidget> {
           text: L10n.of(context).readingPageLineSpacing,
         ),
         Expanded(
-          child: Slider(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: ReaderSlider(
             value: bookStyle.lineHeight,
             onChanged: enabled
                 ? (double value) {
@@ -256,7 +251,8 @@ class StyleWidgetState extends State<StyleWidget> {
             min: BookStyle.minLine,
             max: BookStyle.maxScale,
             divisions: 37,
-            label: '${bookStyle.lineHeight.toStringAsFixed(2)}×',
+            label: L10n.of(context).readingPageLineSpacing,
+            format: (value) => '${value.toStringAsFixed(2)}×',
           ),
         ),
         IconAndText(
@@ -264,8 +260,7 @@ class StyleWidgetState extends State<StyleWidget> {
           text: L10n.of(context).readingPageParagraphSpacing,
         ),
         Expanded(
-          child: Slider(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: ReaderSlider(
             value: bookStyle.paragraphSpacing,
             onChanged: enabled
                 ? (double value) {
@@ -279,7 +274,8 @@ class StyleWidgetState extends State<StyleWidget> {
             min: 0,
             max: 5,
             divisions: 10,
-            label: '${bookStyle.paragraphSpacing} em',
+            label: L10n.of(context).readingPageParagraphSpacing,
+            format: (value) => '${value.toStringAsFixed(1)} em',
           ),
         ),
       ],
@@ -295,7 +291,7 @@ class StyleWidgetState extends State<StyleWidget> {
           text: L10n.of(context).readingPageFontSize,
         ),
         Expanded(
-          child: Slider(
+          child: ReaderSlider(
             value: bookStyle.fontSize,
             onChanged: enabled
                 ? (double value) {
@@ -309,7 +305,8 @@ class StyleWidgetState extends State<StyleWidget> {
             min: BookStyle.minFont,
             max: BookStyle.maxScale,
             divisions: 22,
-            label: '${(bookStyle.fontSize * 100).round()}%',
+            label: L10n.of(context).readingPageFontSize,
+            format: (value) => '${(value * 100).round()}%',
           ),
         ),
       ],

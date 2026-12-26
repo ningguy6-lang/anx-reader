@@ -1,3 +1,4 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/widgets/bookshelf/sync_status_bottom_sheet.dart';
 import 'package:flutter/material.dart';
@@ -18,7 +19,7 @@ class SyncButton extends StatelessWidget {
                 dimension: 20,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : const Icon(Icons.sync),
+            : const ui.AnxLineIcon(ui.AnxGlyph.sync),
         onPressed: () => showSyncStatusBottomSheet(context, session: vault),
       ),
     );

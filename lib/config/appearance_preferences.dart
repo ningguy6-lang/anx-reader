@@ -192,13 +192,50 @@ mixin _AppearancePreferences on _PreferencesBase {
     return prefs.getBool('trueDarkMode') ?? false;
   }
 
+  /// Liquid Glass is the default. E-ink overrides the rendered material
+  /// without overwriting the user's preference.
+  bool get componentHighMaterial =>
+      prefs.getBool('componentHighMaterial') ?? true;
+
+  set componentHighMaterial(bool value) {
+    prefs.setBool('componentHighMaterial', value);
+    notifyListeners();
+  }
+
+  bool get componentMotion => prefs.getBool('componentMotion') ?? true;
+
+  set componentMotion(bool value) {
+    prefs.setBool('componentMotion', value);
+    notifyListeners();
+  }
+
+  double get componentRadius =>
+      (prefs.getDouble('componentRadius') ?? 20).clamp(0, 32).toDouble();
+
+  set componentRadius(double value) {
+    prefs.setDouble('componentRadius', value.clamp(0, 32).toDouble());
+    notifyListeners();
+  }
+
+  double get componentIconStrokeWidth => AnxIconStrokeTheme.normalize(
+    prefs.getDouble('componentIconStrokeWidth') ??
+        AnxIconStrokeTheme.defaultWidth,
+  );
+
+  set componentIconStrokeWidth(double value) {
+    final width = AnxIconStrokeTheme.normalize(value);
+    if (componentIconStrokeWidth == width) return;
+    prefs.setDouble('componentIconStrokeWidth', width);
+    notifyListeners();
+  }
+
   set eInkMode(bool status) {
     prefs.setBool('eInkMode', status);
     notifyListeners();
   }
 
   ThemeMode get effectiveThemeMode => eInkMode ? ThemeMode.light : themeMode;
-  bool get animateBooks => !eInkMode && openBookAnimation;
+  bool get animateBooks => !eInkMode && componentMotion && openBookAnimation;
   bool get tapTurnsPage => prefs.getBool('tapTurnsPage') ?? true;
   set tapTurnsPage(bool value) {
     prefs.setBool('tapTurnsPage', value);

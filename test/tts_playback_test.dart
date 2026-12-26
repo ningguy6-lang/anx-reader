@@ -14,6 +14,7 @@ import 'package:anx_reader/service/tts/system_tts.dart';
 import 'package:anx_reader/service/tts/tts_service.dart';
 import 'package:anx_reader/service/vault/device_store.dart';
 import 'package:anx_reader/service/voice/speech_transport.dart';
+import 'package:anx_reader/widgets/common/reader_dropdown.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import 'ai_permissions.dart';
 
 class _Store implements DeviceStore {
@@ -107,12 +109,32 @@ void main() {
     await tester.pumpAndSettle();
     await Prefs().initPrefs();
     expect(Prefs().ttsAutoNextChapter, isFalse);
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    final field = find.byType(ReaderDropdown<String>);
+    expect(
+      tester.widget<ReaderDropdown<String>>(field).options.keys,
+      TtsService.values.map((s) => s.name),
+    );
+    await tester.tap(field);
     await tester.pumpAndSettle();
     for (final name in ['豆包 2.0', 'MiniMax', 'ElevenLabs']) {
       expect(find.text(name), findsWidgets);
     }
     expect(TtsService.values, hasLength(7));
+    const channel = MethodChannel('flutter_tts');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => 1);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final option = find.text('MiniMax').last;
+    await tester.ensureVisible(option);
+    await tester.pumpAndSettle();
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ReaderDropdown<String>>(field).value, 'minimax');
+    await Prefs().initPrefs();
+    expect(Prefs().ttsService, 'minimax');
+    expect(Prefs().ttsAutoNextChapter, isFalse);
+    expect(find.text(l.settingsNarrateGetVoiceList), findsOneWidget);
   });
 
   group('system speech completion', () {

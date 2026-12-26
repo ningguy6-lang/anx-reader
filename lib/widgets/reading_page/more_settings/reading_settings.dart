@@ -1,3 +1,5 @@
+import 'package:anx_reader/widgets/common/reader_dropdown.dart';
+import 'package:anx_reader/widgets/common/reader_slider.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/convert_chinese_mode.dart';
@@ -149,13 +151,15 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   L10n.of(context).readingPageColumnThreshold,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-                const SizedBox(width: 8),
                 Text(
                   '${Prefs().bookStyle.columnThreshold.toInt()}px',
                   style: Theme.of(context).textTheme.bodySmall,
@@ -168,12 +172,13 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: Colors.grey),
               ),
-            Slider(
+            ReaderSlider(
               value: Prefs().bookStyle.columnThreshold,
               min: 400,
               max: 1200,
               divisions: 40,
-              label: '${Prefs().bookStyle.columnThreshold.toInt()}px',
+              label: L10n.of(context).readingPageColumnThreshold,
+              format: (v) => '${v.round()} px',
               onChanged: Prefs().bookStyle.maxColumnCount == 0
                   ? (value) {
                       setState(() {
@@ -279,33 +284,14 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
       ReadingInfoEnum currentValue,
       Function(ReadingInfoEnum) onChanged,
     ) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-          DropdownButton<ReadingInfoEnum>(
-            isExpanded: true,
-            value: currentValue,
-            onChanged: (value) {
-              if (value != null) {
-                onChanged(value);
-              }
-            },
-            underline: Container(),
-            dropdownColor: Theme.of(context).colorScheme.surfaceContainer,
-            borderRadius: BorderRadius.circular(8),
-            items: ReadingInfoEnum.values.map((info) {
-              return DropdownMenuItem<ReadingInfoEnum>(
-                value: info,
-                child: Text(
-                  info.getL10n(context),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              );
-            }).toList(),
-          ),
-        ],
+      return ReaderDropdown<ReadingInfoEnum>(
+        label: label,
+        value: currentValue,
+        options: {
+          for (final info in ReadingInfoEnum.values)
+            info: info.getL10n(context),
+        },
+        onChanged: onChanged,
       );
     }
 
@@ -329,12 +315,13 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
               children: [
                 SizedBox(width: 96, child: Text(label)),
                 Expanded(
-                  child: Slider(
+                  child: ReaderSlider(
                     value: value,
                     min: min,
                     max: max,
                     divisions: divisions,
-                    label: value.toStringAsFixed(0),
+                    label: label,
+                    format: (v) => v.toStringAsFixed(0),
                     onChanged: (newValue) {
                       setState(() {
                         onChanged(newValue);

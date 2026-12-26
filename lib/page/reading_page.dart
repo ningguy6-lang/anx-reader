@@ -1,3 +1,7 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
+import 'package:anx_reader/widgets/common/reader_drawer.dart';
+import 'package:anx_reader/widgets/common/reader_sheet.dart';
+import 'package:anx_reader/widgets/common/reader_dialog.dart';
 import 'package:anx_reader/page/reader_handle.dart';
 
 import '../widgets/reading_page/reader_controls.dart';
@@ -47,8 +51,6 @@ import 'package:flutter/services.dart';
 // import 'package:flutter/foundation.dart'
 // show debugPrint, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
-import 'package:iconsx_plus/iconsx_plus.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -570,7 +572,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
   Future<void> onLoadEnd() async {
     if (Prefs().autoSummaryPreviousContent &&
-        Prefs().aiPrivacy.permits(AiData.bookText, widget.book.privacyKey, AiExtra.context)) {
+        Prefs().aiPrivacy.permits(
+          AiData.bookText,
+          widget.book.privacyKey,
+          AiExtra.context,
+        )) {
       final delayLevel = Prefs().autoSummaryDelayLevel;
       final now = DateTime.now();
 
@@ -614,8 +620,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         return;
       }
       final prompt = generatePromptSummaryThePreviousContent(previousContent);
-      SmartDialog.show(
-        builder: (context) => AlertDialog(
+      showReaderDialog(
+        context: context,
+        builder: (context) => ReaderDialog(
           title: Text(L10n.of(context).readingPageSummaryPreviousContent),
           content: AiStream(prompt: prompt, bookKey: widget.book.privacyKey),
         ),
@@ -636,10 +643,10 @@ class ReadingPageState extends ConsumerState<ReadingPage>
             _rebuildAiChat();
           });
         },
-        icon: Icon(
+        icon: ui.AnxLineIcon(
           Prefs().aiPanelPosition == AiPanelPositionEnum.right
-              ? Icons.arrow_downward
-              : Icons.arrow_forward,
+              ? ui.AnxGlyph.down
+              : ui.AnxGlyph.forward,
         ),
         tooltip: Prefs().aiPanelPosition == AiPanelPositionEnum.right
             ? L10n.of(context).aiShowAtBottom
@@ -651,7 +658,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
             _aiChat = null;
           });
         },
-        icon: const Icon(Icons.close),
+        icon: const ui.AnxLineIcon(ui.AnxGlyph.close),
       ),
     ];
   }
@@ -681,7 +688,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     if (!mounted || !widget.handle.active) return;
     final chat = aiChatKey.currentState;
     if (content != null && chat != null) {
-      chat.attachSelection(content, quote: quote, bookKey: widget.book.privacyKey);
+      chat.attachSelection(
+        content,
+        quote: quote,
+        bookKey: widget.book.privacyKey,
+      );
       return;
     }
 
@@ -707,11 +718,12 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     }
 
     if (shouldShowAsPopup) {
-      showModalBottomSheet(
+      showReaderSheet<void>(
         context: context,
-        isScrollControlled: true,
-        showDragHandle: false,
-        clipBehavior: Clip.hardEdge,
+        initialHeight: .8,
+        liquidScrimOpacity: .15,
+        fill: true,
+        minFillHeight: 160,
         builder: (context) => PointerInterceptor(
           child: ConstrainedBox(
             constraints: BoxConstraints(
@@ -722,6 +734,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
               child: AiChatStream(
                 key: aiChatKey,
                 initialMessage: content,
+                onSheet: true,
                 bookKey: widget.book.privacyKey,
                 initialQuote: quote,
                 reading: true,
@@ -776,7 +789,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
       main.add(
         PopupMenuButton<IconButton>(
           tooltip: l.menuExtra,
-          icon: const Icon(Icons.more_vert),
+          icon: const ui.AnxLineIcon(ui.AnxGlyph.moreVertical),
           onSelected: (item) => item.onPressed?.call(),
           itemBuilder: (_) => [
             for (final action in more)
@@ -811,7 +824,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     final l = L10n.of(context);
     var aiButton = IconButton(
       tooltip: L10n.of(context).aiChat,
-      icon: const Icon(Icons.auto_awesome),
+      icon: const ui.AnxLineIcon(ui.AnxGlyph.spark),
       onPressed: () async {
         // Determine if should show as split based on display mode
         final displayMode = Prefs().aiChatDisplayMode;
@@ -859,140 +872,134 @@ class ReadingPageState extends ConsumerState<ReadingPage>
             ),
             Column(
               children: [
-                AppBar(
-                  title: Text(_book.title, overflow: TextOverflow.ellipsis),
-                  leading: IconButton(
-                    icon: const Icon(Icons.arrow_back),
-                    tooltip: CloseBookShortcut.label == null
-                        ? null
-                        : '${MaterialLocalizations.of(context).backButtonTooltip} (${CloseBookShortcut.label})',
-                    onPressed: () {
-                      // close reading page
-                      Navigator.pop(context);
-                    },
-                  ),
-                  actions: _toolbar(context, [
-                    if (EnvVar.enableAIFeature)
+                ui.AnxOverlaySurface(
+                  radius: BorderRadius.zero,
+                  child: AppBar(
+                    backgroundColor: Colors.transparent,
+                    surfaceTintColor: Colors.transparent,
+                    title: Text(_book.title, overflow: TextOverflow.ellipsis),
+                    leading: IconButton(
+                      icon: const ui.AnxLineIcon(ui.AnxGlyph.back),
+                      tooltip: CloseBookShortcut.label == null
+                          ? MaterialLocalizations.of(context).backButtonTooltip
+                          : '${MaterialLocalizations.of(context).backButtonTooltip} (${CloseBookShortcut.label})',
+                      onPressed: () {
+                        // close reading page
+                        Navigator.pop(context);
+                      },
+                    ),
+                    actions: _toolbar(context, [
+                      if (EnvVar.enableAIFeature)
+                        IconButton(
+                          tooltip: l.menuEvidence,
+                          icon: const ui.AnxLineIcon(ui.AnxGlyph.quote),
+                          onPressed: () {
+                            final player = epubPlayerKey.currentState;
+                            if (player == null) return;
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => EvidenceSheet(
+                                  player.source,
+                                  _book.id,
+                                  player.returnToSource,
+                                  bookKey: _book.privacyKey,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       IconButton(
-                        tooltip: l.menuEvidence,
-                        icon: const Icon(Icons.fact_check_outlined),
+                        key: const ValueKey('read-along-toolbar'),
+                        tooltip: L10n.of(context).readAlong,
+                        icon: const ui.AnxLineIcon(ui.AnxGlyph.translate),
+                        onPressed: () => epubPlayerKey.currentState
+                            ?.openReadingTranslation(),
+                      ),
+                      if (EnvVar.enableAIFeature) aiButton,
+                      IconButton(
+                        icon: const ui.AnxLineIcon(ui.AnxGlyph.copy),
+                        tooltip: L10n.of(context).readingPageCopyChapterContent,
+                        onPressed: () async {
+                          try {
+                            var content = await epubPlayerKey.currentState
+                                ?.theChapterContent();
+                            var len = content?.length ?? 0;
+                            if (len > 0) {
+                              await Clipboard.setData(
+                                ClipboardData(text: content!),
+                              );
+                            }
+                            if (!context.mounted) return;
+                            AnxToast.show(
+                              L10n.of(context).readingPageCopiedCharacters(len),
+                            );
+                          } catch (e) {
+                            if (!context.mounted) return;
+                            AnxToast.show(
+                              L10n.of(context).readingPageErrorCopyingContent,
+                            );
+                          }
+                        },
+                      ),
+                      IconButton(
+                        tooltip: L10n.of(context).readingPageBookmark,
                         onPressed: () {
                           final player = epubPlayerKey.currentState;
                           if (player == null) return;
+                          if (bookmarkExists) {
+                            player.removeAnnotation(player.bookmarkCfi);
+                          } else {
+                            player.addBookmarkHere();
+                          }
+                        },
+                        icon: bookmarkExists
+                            ? const ui.AnxLineIcon(ui.AnxGlyph.bookmarkFilled)
+                            : const ui.AnxLineIcon(ui.AnxGlyph.bookmark),
+                      ),
+                      IconButton(
+                        tooltip: L10n.of(context).readingPageBookDetails,
+                        icon: const ui.AnxLineIcon(ui.AnxGlyph.info),
+                        onPressed: () {
                           Navigator.push(
                             context,
-                            MaterialPageRoute(
-                              builder: (_) => EvidenceSheet(
-                                player.source,
-                                _book.id,
-                                player.returnToSource,
-                                bookKey: _book.privacyKey,
-                              ),
+                            CupertinoPageRoute(
+                              builder: (context) =>
+                                  BookDetail(book: widget.book),
                             ),
                           );
                         },
                       ),
-                    IconButton(
-                      key: const ValueKey('read-along-toolbar'),
-                      tooltip: L10n.of(context).readAlong,
-                      icon: const Icon(Icons.translate),
-                      onPressed: () =>
-                          epubPlayerKey.currentState?.openReadingTranslation(),
-                    ),
-                    if (EnvVar.enableAIFeature) aiButton,
-                    IconButton(
-                      icon: const Icon(Icons.copy),
-                      tooltip: L10n.of(context).readingPageCopyChapterContent,
-                      onPressed: () async {
-                        try {
-                          var content = await epubPlayerKey.currentState
-                              ?.theChapterContent();
-                          var len = content?.length ?? 0;
-                          if (len > 0) {
-                            await Clipboard.setData(
-                              ClipboardData(text: content!),
-                            );
-                          }
-                          if (!context.mounted) return;
-                          AnxToast.show(
-                            L10n.of(context).readingPageCopiedCharacters(len),
-                          );
-                        } catch (e) {
-                          if (!context.mounted) return;
-                          AnxToast.show(
-                            L10n.of(context).readingPageErrorCopyingContent,
-                          );
-                        }
-                      },
-                    ),
-                    IconButton(
-                      tooltip: L10n.of(context).readingPageBookmark,
-                      onPressed: () {
-                        final player = epubPlayerKey.currentState;
-                        if (player == null) return;
-                        if (bookmarkExists) {
-                          player.removeAnnotation(player.bookmarkCfi);
-                        } else {
-                          player.addBookmarkHere();
-                        }
-                      },
-                      icon: bookmarkExists
-                          ? const Icon(Icons.bookmark)
-                          : const Icon(Icons.bookmark_border),
-                    ),
-                    IconButton(
-                      tooltip: L10n.of(context).readingPageBookDetails,
-                      icon: const Icon(Icons.info_outline),
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          CupertinoPageRoute(
-                            builder: (context) => BookDetail(book: widget.book),
-                          ),
-                        );
-                      },
-                    ),
-                  ]),
+                    ]),
+                  ),
                 ),
-                const Spacer(),
-                BottomSheet(
-                  onClosing: () {},
-                  enableDrag: false,
-                  builder: (context) => SafeArea(
-                    top: false,
-                    child: Container(
-                      constraints: const BoxConstraints(maxWidth: 600),
-                      child: StatefulBuilder(
-                        builder: (BuildContext context, StateSetter setState) {
-                          final hasContent = !identical(_currentPage, empty);
-                          return IntrinsicHeight(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (hasContent) Expanded(child: _currentPage),
-                                ReaderActions([
-                                  (Icons.toc, l.readingContents, tocHandler),
-                                  (EvaIcons.edit, l.navBarNotes, noteHandler),
-                                  (
-                                    Icons.linear_scale,
-                                    l.bookshelfProgress,
-                                    progressHandler,
-                                  ),
-                                  (
-                                    Icons.color_lens_outlined,
-                                    l.readingPageStyle,
-                                    () => styleHandler(setState),
-                                  ),
-                                  (
-                                    EvaIcons.headphones,
-                                    l.contextMenuNarrate,
-                                    ttsHandler,
-                                  ),
-                                ]),
-                              ],
-                            ),
-                          );
-                        },
+                Expanded(
+                  child: StatefulBuilder(
+                    builder: (context, setState) => Align(
+                      alignment: Alignment.bottomCenter,
+                      child: ReaderControlPanel(
+                        content: identical(_currentPage, empty)
+                            ? null
+                            : _currentPage,
+                        toolbar: ReaderActions([
+                          (ui.AnxGlyph.contents, l.readingContents, tocHandler),
+                          (ui.AnxGlyph.edit, l.navBarNotes, noteHandler),
+                          (
+                            ui.AnxGlyph.usage,
+                            l.bookshelfProgress,
+                            progressHandler,
+                          ),
+                          (
+                            ui.AnxGlyph.palette,
+                            l.readingPageStyle,
+                            () => styleHandler(setState),
+                          ),
+                          (
+                            ui.AnxGlyph.headphones,
+                            l.contextMenuNarrate,
+                            ttsHandler,
+                          ),
+                        ]),
                       ),
                     ),
                   ),
@@ -1020,7 +1027,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
             },
             resizeToAvoidBottomInset: false,
             drawer: PointerInterceptor(
-              child: Drawer(
+              child: ReaderDrawer(
                 width: math.min(MediaQuery.of(context).size.width * 0.8, 420),
                 child: SafeArea(
                   child: TocWidget(
@@ -1126,6 +1133,12 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         ),
       ),
     );
-    return AnxPlatform.isDesktop ? CloseBookShortcut(child: reader) : reader;
+    return HeroMode(
+      enabled:
+          !Prefs().eInkMode &&
+          Prefs().componentMotion &&
+          !MediaQuery.disableAnimationsOf(context),
+      child: AnxPlatform.isDesktop ? CloseBookShortcut(child: reader) : reader,
+    );
   }
 }

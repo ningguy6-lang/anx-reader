@@ -20,6 +20,8 @@ import 'package:anx_reader/service/tts/tts_handler.dart';
 import 'package:anx_reader/utils/get_path/macos_migration.dart';
 import 'package:anx_reader/utils/get_path/storage_migration.dart';
 import 'package:anx_reader/utils/color_scheme.dart';
+import 'package:anx_reader/utils/toast/common.dart';
+import 'package:anx_reader/widgets/common/reader_component_theme.dart';
 import 'package:anx_reader/utils/error/common.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/log/common.dart';
@@ -58,6 +60,12 @@ Future<void> main() async {
     yield LicenseEntryWithLineBreaks(const [
       'SQLCipher',
     ], await rootBundle.loadString('assets/licenses/sqlcipher.txt'));
+    yield LicenseEntryWithLineBreaks(
+      const ['AnxSans'],
+      await rootBundle.loadString(
+        'packages/anx_reader_ui/assets/licenses/Sans-OFL.txt',
+      ),
+    );
     if (Platform.isAndroid || Platform.isLinux || Platform.isWindows) {
       yield LicenseEntryWithLineBreaks(const [
         'OpenSSL',
@@ -160,16 +168,17 @@ Future<void> _startReader() async {
   void configureAnimations() {
     SmartDialog.config.custom = SmartConfigCustom(
       maskColor: Colors.black.withAlpha(35),
-      useAnimation: !Prefs().eInkMode,
+      useAnimation: !Prefs().eInkMode && Prefs().componentMotion,
       animationType: SmartAnimationType.centerFade_otherSlide,
     );
   }
 
   configureAnimations();
-  var ink = Prefs().eInkMode;
+  var motion = !Prefs().eInkMode && Prefs().componentMotion;
   Prefs().addListener(() {
-    if (ink != Prefs().eInkMode) {
-      ink = Prefs().eInkMode;
+    final enabled = !Prefs().eInkMode && Prefs().componentMotion;
+    if (enabled != motion) {
+      motion = enabled;
       configureAnimations();
     }
   });
@@ -393,10 +402,24 @@ class _MyAppState extends ConsumerState<MyApp>
               heroineController,
               if (EnvVar.enableAIFeature) _voiceObserver,
             ],
-            builder: FlutterSmartDialog.init(
-              builder: (context, child) => EnvVar.enableAIFeature
-                  ? VoiceOverlay(observer: _voiceObserver, child: child!)
-                  : child!,
+            builder: (context, child) => ReaderComponentTheme(
+              ink: prefsNotifier.eInkMode,
+              highMaterial: prefsNotifier.componentHighMaterial,
+              motion: prefsNotifier.componentMotion,
+              radius: prefsNotifier.componentRadius,
+              iconStrokeWidth: prefsNotifier.componentIconStrokeWidth,
+              seed: prefsNotifier.themeColor,
+              child: AnxToast.wrap(
+                context,
+                FlutterSmartDialog.init(
+                  builder: (context, navigator) => EnvVar.enableAIFeature
+                      ? VoiceOverlay(
+                          observer: _voiceObserver,
+                          child: navigator!,
+                        )
+                      : navigator!,
+                )(context, child),
+              ),
             ),
             navigatorKey: navigatorKey,
             locale: prefsNotifier.locale,

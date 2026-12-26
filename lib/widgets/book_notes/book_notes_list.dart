@@ -1,3 +1,4 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/constants/note_annotations.dart';
 import 'package:anx_reader/widgets/context_menu/annotation_color_picker_dialog.dart';
@@ -17,7 +18,7 @@ import 'package:anx_reader/widgets/hint/hint_banner.dart';
 import 'package:anx_reader/widgets/tips/notes_tips.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:anx_reader/widgets/common/reader_swipe_row.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
 import 'package:sticky_headers/sticky_headers.dart';
 
@@ -70,7 +71,7 @@ class BookNotesList extends ConsumerWidget {
                       child: Text(L10n.of(context).bookNotesOperationsHint),
                     ),
                     ...state.visibleNotes.map(
-                      (bookNote) => _slidableNote(
+                      (bookNote) => _noteActions(
                         context,
                         ref,
                         bookNote,
@@ -373,49 +374,32 @@ class BookNotesList extends ConsumerWidget {
     );
   }
 
-  Widget _slidableNote(
+  Widget _noteActions(
     BuildContext context,
     WidgetRef ref,
     BookNote bookNote,
     Widget child,
   ) {
-    return Slidable(
+    final l10n = L10n.of(context);
+    return ReaderSwipeRow(
       key: ValueKey(bookNote.id),
-      startActionPane: _actionPane(context, ref, bookNote),
-      endActionPane: _actionPane(context, ref, bookNote),
-      child: child,
-    );
-  }
-
-  ActionPane _actionPane(
-    BuildContext context,
-    WidgetRef ref,
-    BookNote bookNote,
-  ) {
-    return ActionPane(
-      motion: const StretchMotion(),
-      children: [
-        SlidableAction(
-          onPressed: (context) {
-            ExcerptShareService.showShareExcerpt(
-              context: context,
-              bookTitle: book.title,
-              author: book.author,
-              excerpt: bookNote.content,
-              chapter: bookNote.chapter,
-            );
-          },
-          icon: Icons.share,
-          label: L10n.of(context).readingPageShareShare,
-          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        ),
-        SlidableAction(
-          onPressed: (context) => _editBookNote(context, ref, bookNote),
-          icon: Icons.edit,
-          label: L10n.of(context).commonEdit,
-          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      actions: [
+        ui.AnxMenuItem(l10n.readingPageShareShare, ui.AnxGlyph.share, () {
+          ExcerptShareService.showShareExcerpt(
+            context: context,
+            bookTitle: book.title,
+            author: book.author,
+            excerpt: bookNote.content,
+            chapter: bookNote.chapter,
+          );
+        }),
+        ui.AnxMenuItem(
+          l10n.commonEdit,
+          ui.AnxGlyph.edit,
+          () => _editBookNote(context, ref, bookNote),
         ),
       ],
+      child: child,
     );
   }
 

@@ -36,8 +36,7 @@ class LibraryTotalsTile extends StatisticsDashboardTileBase {
           ref.watch(staticticsSummaryValueProvider(StatisticType.totalDates)),
           ref.watch(staticticsSummaryValueProvider(StatisticType.totalNotes)),
         ]),
-        mock: [0, 0, 0],
-        builder: (data, _) {
+        builder: (data) {
           final booksRead = data[0] as int;
           final daysOfReading = data[1] as int;
           final notesCount = data[2] as int;

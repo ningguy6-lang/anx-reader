@@ -20,6 +20,7 @@ class _ChatTasks extends StatelessWidget {
     final l = L10n.of(context);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final s = ui.AnxTheme.of(context);
     final zh = l.chinese;
     final heading = selection
         ? (zh ? '想怎么理解这段话？' : 'Explore the passage')
@@ -46,8 +47,11 @@ class _ChatTasks extends StatelessWidget {
                 return SizedBox(
                   width: width,
                   child: Material(
-                    color: colors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(16),
+                    color: chatCardColor(s),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: s.corners(16),
+                      side: BorderSide(color: s.line),
+                    ),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       onTap: activate,

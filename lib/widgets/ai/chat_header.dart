@@ -25,9 +25,11 @@ class _ChatHeader extends StatelessWidget implements PreferredSizeWidget {
     final l = L10n.of(context);
     final theme = Theme.of(context);
     final title = provider?.model.trim() ?? '';
-    final newChat = l.chinese ? '新对话' : 'New chat';
+    final newChat = l.aiNewChat;
     return AppBar(
       automaticallyImplyLeading: false,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
       toolbarHeight: preferredSize.height,
       titleSpacing: 4,
       centerTitle: false,
@@ -36,7 +38,7 @@ class _ChatHeader extends StatelessWidget implements PreferredSizeWidget {
           ? null
           : IconButton(
               tooltip: l.history,
-              icon: const Icon(Icons.history_rounded),
+              icon: const ui.AnxLineIcon(ui.AnxGlyph.clock),
               onPressed: () => onMenu(_ChatMenu.history),
             ),
       title: Tooltip(
@@ -77,7 +79,7 @@ class _ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                       ],
                     ),
                   ),
-                  const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+                  const ui.AnxLineIcon(ui.AnxGlyph.down, size: 18),
                 ],
               ),
             ),
@@ -89,10 +91,10 @@ class _ChatHeader extends StatelessWidget implements PreferredSizeWidget {
           IconButton(
             tooltip: newChat,
             onPressed: () => onMenu(_ChatMenu.newChat),
-            icon: const Icon(Icons.edit_square, size: 20),
+            icon: const ui.AnxLineIcon(ui.AnxGlyph.edit, size: 20),
           ),
         PopupMenuButton<_ChatMenu>(
-          icon: const Icon(Icons.more_horiz_rounded),
+          icon: const ui.AnxLineIcon(ui.AnxGlyph.more),
           onSelected: onMenu,
           itemBuilder: (_) => [
             for (final (action, icon, label) in [

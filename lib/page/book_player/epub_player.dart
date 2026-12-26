@@ -1064,7 +1064,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
         end: 0.0,
       ).animate(_animationController!);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _animationController!.forward();
+        if (mounted) _animationController!.forward();
       });
     }
     super.initState();
@@ -1275,7 +1275,9 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
               controller: readingTranslation,
               onPressed: openReadingTranslation,
             ),
-            if (Prefs().animateBooks)
+            if (_animation != null &&
+                Prefs().animateBooks &&
+                !MediaQuery.disableAnimationsOf(context))
               SizedBox.expand(
                 child: IgnorePointer(
                   ignoring: true,

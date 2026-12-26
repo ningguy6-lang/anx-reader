@@ -1,3 +1,4 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/service/notes/export_notes.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:flutter/services.dart';
@@ -275,7 +276,7 @@ void main() {
                                 l.voiceSettingsArea,
                                 l.menuExtra,
                               ])
-                                (Icons.book, text, () {}),
+                                (ui.AnxGlyph.book, text, () {}),
                             ]),
                             BookFields(
                               book: book,

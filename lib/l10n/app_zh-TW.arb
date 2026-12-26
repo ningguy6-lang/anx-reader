@@ -1095,5 +1095,21 @@
   "annotationColorResetSuccess": "已恢復預設顏色",
   "annotationColorKeepAtLeastOne": "至少保留一個預設顏色",
   "annotationColorRemovePresetTitle": "移除預設顏色",
-  "annotationColorRemovePresetConfirm": "從快捷列移除此預設顏色？已有的標註不會受影響。"
+  "annotationColorRemovePresetConfirm": "從快捷列移除此預設顏色？已有的標註不會受影響。",
+  "bookDetailRating": "書籍評分",
+  "componentShowActions": "展開操作",
+  "componentHideActions": "收起操作",
+  "componentLoading": "載入中",
+  "aiNewChat": "新對話",
+  "aiSendMessage": "傳送訊息",
+  "aiStopResponse": "停止生成",
+  "componentAppearance": "介面",
+  "componentHighMaterial": "進階材質 · Liquid Glass",
+  "componentHighMaterialDescription": "開啟玻璃效果。關閉後使用較省資源的 Soft Glass。",
+  "componentInkDescription": "使用高對比靜態控制項，關閉電子紙模式後將還原原有材質與動效偏好。",
+  "componentMotion": "元件動效",
+  "componentRadius": "元件圓角",
+  "componentIconStrokeWidth": "圖示線條粗細",
+  "componentDecrease": "減小",
+  "componentIncrease": "增加"
 }

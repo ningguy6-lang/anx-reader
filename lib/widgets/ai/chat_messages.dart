@@ -37,7 +37,7 @@ class _ChatMessages extends ConsumerWidget {
             ),
           );
         },
-        loading: () => Skeletonizer.zone(child: Bone.multiText()),
+        loading: () => const ReaderSkeleton(),
         error: (_, _) => Center(child: Text(L10n.of(context).commonError)),
       );
 }

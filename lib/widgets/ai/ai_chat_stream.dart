@@ -1,3 +1,7 @@
+import 'package:anx_reader/widgets/common/reader_component_theme.dart';
+import 'package:anx_reader/widgets/common/reader_drawer.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
+
 import 'dart:async';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -49,12 +53,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:langchain_core/chat_models.dart';
-import 'package:skeletonizer/skeletonizer.dart';
+import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
 
 part 'chat_composer.dart';
 part 'chat_header.dart';
 part 'chat_messages.dart';
 part 'chat_tasks.dart';
+
+Color chatCardColor(ui.AnxTheme s, {bool isUser = false}) {
+  final tone = s.ink ? s.panel : s.tint(isUser ? .10 : .025);
+  return s.liquid ? tone.withValues(alpha: isUser ? .88 : .60) : tone;
+}
 
 class AiChatStream extends ConsumerStatefulWidget {
   const AiChatStream({
@@ -63,6 +72,7 @@ class AiChatStream extends ConsumerStatefulWidget {
     this.bookKey,
     this.initialQuote,
     this.reading = false,
+    this.onSheet = false,
     this.quickPromptChips = const [],
     this.trailing,
   });
@@ -71,6 +81,7 @@ class AiChatStream extends ConsumerStatefulWidget {
   final SourceRange? initialQuote;
   // Local prompt suggestions only. Never attach the reading state to a request.
   final bool reading;
+  final bool onSheet;
   final List<AiQuickPromptChip> quickPromptChips;
   final List<Widget>? trailing;
 
@@ -615,17 +626,20 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
   @override
   Widget build(BuildContext context) {
     final providers = ref.watch(aiProvidersProvider);
-    final drawer = Drawer(child: _buildHistoryDrawer(context));
-    return ListenableBuilder(
-      listenable: Prefs(),
-      builder: (context, _) => _buildChat(context, providers, drawer),
+    final drawer = ReaderDrawer(child: _buildHistoryDrawer(context));
+    return ReaderComponentTheme.ensure(
+      context,
+      ListenableBuilder(
+        listenable: Prefs(),
+        builder: (context, _) => _buildChat(context, providers, drawer),
+      ),
     );
   }
 
   Widget _buildChat(
     BuildContext context,
     List<AiProvider> allProviders,
-    Drawer drawer,
+    Widget drawer,
   ) {
     final l = L10n.of(context);
     final currentProvider = _currentProvider(allProviders);
@@ -852,62 +866,97 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     final trailing = widget.trailing ?? const <Widget>[];
     final consent =
         EnvVar.isAppStore && prefs.shouldShowHint(HintKey.aiDataSharingConsent);
-    return LayoutBuilder(
-      builder: (context, pane) => Scaffold(
-        key: _scaffoldKey,
-        backgroundColor: Colors.transparent,
-        drawer: drawer,
-        appBar: _ChatHeader(
-          provider: currentProvider,
-          busy: _isStreaming || consent,
-          compact:
-              pane.maxWidth < 320 + trailing.length * 48 ||
-              pane.maxHeight < 330,
-          trailing: trailing,
-          onMenu: _onMenu,
-          onConnection: () => _showChatConnection(
-            context,
-            providers: allProviders,
-            current: currentProvider,
-            select: _onProviderSelected,
-            pickModel: pickModel,
+    final s = ui.AnxTheme.of(context);
+    // Keep Material descendants (Markdown, selection and action labels) on
+    // the same readable foreground as the Anx sheet, including in ink mode.
+    final base = Theme.of(context);
+    final chatTheme = base.copyWith(
+      brightness: s.dark ? Brightness.dark : Brightness.light,
+      colorScheme: base.colorScheme.copyWith(
+        brightness: s.dark ? Brightness.dark : Brightness.light,
+        primary: s.accent,
+        onPrimary: s.onAccent,
+        surface: s.panel,
+        surfaceContainerLowest: s.panel,
+        surfaceContainerLow: s.tint(.025),
+        surfaceContainer: s.tint(.04),
+        surfaceContainerHigh: s.wash,
+        surfaceContainerHighest: s.wash,
+        primaryContainer: s.tint(.10),
+        onPrimaryContainer: s.text,
+        onSurface: s.text,
+        onSurfaceVariant: s.secondary,
+        outline: s.line,
+      ),
+      textTheme: base.textTheme.apply(bodyColor: s.text, displayColor: s.text),
+      iconTheme: base.iconTheme.copyWith(color: s.text),
+    );
+    return Theme(
+      data: chatTheme,
+      child: LayoutBuilder(
+        builder: (context, pane) => Scaffold(
+          key: _scaffoldKey,
+          backgroundColor: widget.onSheet ? Colors.transparent : s.canvas,
+          drawer: drawer,
+          appBar: _ChatHeader(
+            provider: currentProvider,
+            busy: _isStreaming || consent,
+            compact:
+                pane.maxWidth < 320 + trailing.length * 48 ||
+                pane.maxHeight < 330,
+            trailing: trailing,
+            onMenu: _onMenu,
+            onConnection: () => _showChatConnection(
+              context,
+              providers: allProviders,
+              current: currentProvider,
+              select: _onProviderSelected,
+              pickModel: pickModel,
+            ),
           ),
-        ),
-        body: consent
-            ? _buildDataSharingConsent(context)
-            : Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 860),
-                  child: LayoutBuilder(
-                    builder: (context, area) => Column(
-                      children: [
-                        Expanded(
-                          child: _ChatMessages(
-                            controller: _scrollController,
-                            streaming: _isStreaming,
-                            empty: () => _ChatTasks(
-                              prompts: prompts,
-                              onPrompt: _useQuickPrompt,
-                              reading: widget.reading,
-                              selection: _selection,
-                              onReport: report,
+          body: consent
+              ? _buildDataSharingConsent(context)
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 860),
+                    child: LayoutBuilder(
+                      builder: (context, area) => Column(
+                        children: [
+                          Expanded(
+                            child: _ChatMessages(
+                              controller: _scrollController,
+                              streaming: _isStreaming,
+                              empty: () => _ChatTasks(
+                                prompts: prompts,
+                                onPrompt: _useQuickPrompt,
+                                reading: widget.reading,
+                                selection: _selection,
+                                onReport: report,
+                              ),
+                              item: (message, index, streaming, last) =>
+                                  _buildMessageItem(
+                                    message,
+                                    index,
+                                    streaming,
+                                    last,
+                                    s,
+                                  ),
                             ),
-                            item: _buildMessageItem,
                           ),
-                        ),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: area.maxHeight < 270
-                                ? area.maxHeight * .8
-                                : (area.maxHeight * .7).clamp(185.0, 320.0),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: area.maxHeight < 270
+                                  ? area.maxHeight * .8
+                                  : (area.maxHeight * .7).clamp(185.0, 320.0),
+                            ),
+                            child: input,
                           ),
-                          child: input,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
+        ),
       ),
     );
   }
@@ -971,6 +1020,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     int index,
     bool isStreaming,
     ChatMessage? lastAssistantMessage,
+    ui.AnxTheme s,
   ) {
     final isUser = message is HumanChatMessage;
     final id = ref.read(aiChatProvider.notifier).currentSessionId();
@@ -1003,17 +1053,12 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
           const SizedBox(width: 8),
           Flexible(
             child: Container(
+              key: ValueKey('aiChatBubble-$index'),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: isUser
-                    ? Theme.of(context).colorScheme.surfaceContainer
-                    : Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.only(
-                  topLeft: isUser ? const Radius.circular(12) : Radius.zero,
-                  topRight: isUser ? Radius.zero : const Radius.circular(12),
-                  bottomLeft: isUser ? Radius.zero : const Radius.circular(12),
-                  bottomRight: isUser ? const Radius.circular(12) : Radius.zero,
-                ),
+                color: chatCardColor(s, isUser: isUser),
+                border: Border.all(color: s.line),
+                borderRadius: s.corners(18),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1169,9 +1214,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
   Widget _buildAssistantTimeline(ParsedReasoning parsed, bool isStreaming) {
     if (parsed.timeline.isEmpty) {
-      return isStreaming
-          ? Skeletonizer.zone(child: Bone.multiText())
-          : const SizedBox.shrink();
+      return isStreaming ? const ReaderSkeleton() : const SizedBox.shrink();
     }
 
     final reasoningWidgets = _buildTimelineWidgets(
@@ -1193,7 +1236,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       }
       widgets.addAll(answerWidgets);
     } else if (widgets.isEmpty && isStreaming) {
-      widgets.add(Skeletonizer.zone(child: Bone.multiText()));
+      widgets.add(const ReaderSkeleton());
     }
 
     return Column(

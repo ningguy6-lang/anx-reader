@@ -1,3 +1,4 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/enums/ai_prompts.dart';
 import 'package:anx_reader/page/settings_page/more_settings_page.dart';
 import 'package:anx_reader/page/settings_page/settings_page.dart';
@@ -111,6 +112,10 @@ void main() {
       }
     });
   }
+  Finder category(ui.AnxGlyph glyph) => find.byWidgetPredicate(
+    (widget) => widget is ui.AnxLineIcon && widget.glyph == glyph,
+  );
+
   testWidgets('settings navigation switches between one and two columns', (
     t,
   ) async {
@@ -125,10 +130,10 @@ void main() {
         find.byType(SettingsPageBody),
         width > 600 ? findsOneWidget : findsNothing,
       );
-      expect(find.byIcon(Icons.sync_outlined), findsOneWidget);
+      expect(category(ui.AnxGlyph.sync), findsOneWidget);
       expect(t.takeException(), isNull);
     }
-    await t.tap(find.byIcon(Icons.color_lens_outlined));
+    await t.tap(category(ui.AnxGlyph.palette));
     await t.pumpAndSettle();
     expect(find.byType(AppearanceSetting), findsOneWidget);
     await t.binding.handlePopRoute();

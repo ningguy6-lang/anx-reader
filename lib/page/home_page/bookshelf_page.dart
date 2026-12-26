@@ -1,3 +1,6 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
+import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
+
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -191,6 +194,8 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
     final l = L10n.of(context);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final components = ui.AnxTheme.maybeOf(context);
+    final searchRadius = components?.corners(22) ?? BorderRadius.circular(22);
     final actions = {
       _Add.files: (Icons.file_upload_outlined, l.shelfImport),
       if (current != 0 && books.length > tree.booksIn(current).length)
@@ -205,7 +210,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
             if (narrow)
               IconButton(
                 key: const ValueKey('shelf-folders'),
-                icon: const Icon(Icons.folder_open_rounded),
+                icon: const ui.AnxLineIcon(ui.AnxGlyph.folders),
                 tooltip: l.shelfFolders,
                 onPressed: () => _browse(tree, current),
               )
@@ -224,7 +229,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.folder_open_rounded, size: 20),
+                      const ui.AnxLineIcon(ui.AnxGlyph.folders, size: 20),
                       const SizedBox(width: 7),
                       Flexible(
                         child: Text(
@@ -233,7 +238,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const Icon(Icons.expand_more, size: 18),
+                      const ui.AnxLineIcon(ui.AnxGlyph.down, size: 18),
                     ],
                   ),
                 ),
@@ -245,10 +250,18 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                 child: Container(
                   constraints: const BoxConstraints(maxWidth: 460),
                   child: Material(
-                    color: colors.surfaceContainerHigh.withAlpha(180),
-                    borderRadius: BorderRadius.circular(22),
+                    color:
+                        components?.panel ??
+                        colors.surfaceContainerHigh.withAlpha(180),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: searchRadius,
+                      side: BorderSide(
+                        color: components?.line ?? colors.outlineVariant,
+                        width: components?.ink == true ? 1.4 : .8,
+                      ),
+                    ),
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(22),
+                      borderRadius: searchRadius,
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(builder: (_) => const SearchPage()),
@@ -258,8 +271,8 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         child: Row(
                           children: [
-                            Icon(
-                              Icons.search,
+                            ui.AnxLineIcon(
+                              ui.AnxGlyph.search,
                               color: colors.onSurfaceVariant,
                               size: 20,
                             ),
@@ -279,8 +292,8 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
                                 key: const ValueKey('shelf-ai-settings'),
                                 tooltip: l.findSettingsWithAi,
                                 visualDensity: VisualDensity.compact,
-                                icon: Icon(
-                                  Icons.auto_awesome_rounded,
+                                icon: ui.AnxLineIcon(
+                                  ui.AnxGlyph.spark,
                                   size: 18,
                                   color: colors.primary,
                                 ),
@@ -305,7 +318,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
               key: const ValueKey('shelf-filter'),
               icon: Badge(
                 isLabelVisible: filtered,
-                child: const Icon(Icons.tune_rounded),
+                child: const ui.AnxLineIcon(ui.AnxGlyph.sliders),
               ),
               tooltip: l.shelfFilters,
               onPressed: () => showDialog<void>(
@@ -316,7 +329,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
             PopupMenuButton<_Add>(
               key: const ValueKey('shelf-add'),
               tooltip: l.shelfImport,
-              icon: const Icon(Icons.add_rounded),
+              icon: const ui.AnxLineIcon(ui.AnxGlyph.add),
               itemBuilder: (context) => [
                 for (final item in actions.entries)
                   PopupMenuItem(
@@ -362,7 +375,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
     return Row(
       children: [
         IconButton(
-          icon: const Icon(Icons.close),
+          icon: const ui.AnxLineIcon(ui.AnxGlyph.close),
           tooltip: l.commonCancel,
           onPressed: () => setState(() => _selected = null),
         ),
@@ -437,7 +450,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
               IconButton(
                 key: const ValueKey('select-books'),
                 tooltip: l.shelfSelect,
-                icon: const Icon(Icons.checklist_rounded),
+                icon: const ui.AnxLineIcon(ui.AnxGlyph.check),
                 onPressed: () => setState(() => _selected = {}),
               ),
           ],
@@ -622,7 +635,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage> {
           ),
         );
       }
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: SizedBox(width: 160, child: ReaderSkeleton()));
     }
     final filtered =
         ref.watch(readingStatusFilterProvider) != ReadingStatusFilter.none ||

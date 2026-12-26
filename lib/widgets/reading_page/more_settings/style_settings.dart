@@ -1,3 +1,6 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
+import 'package:anx_reader/widgets/common/reader_dropdown.dart';
+import 'package:anx_reader/widgets/common/reader_slider.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/text_alignment.dart';
@@ -41,14 +44,14 @@ class StyleSlider extends StatelessWidget {
       children: [
         IconAndText(icon: Icon(icon), text: label),
         Expanded(
-          child: Slider(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: ReaderSlider(
             value: value,
             onChanged: enabled ? onChanged : null,
             min: min,
             max: max,
             divisions: divisions,
-            label: labelFormatter(value),
+            label: label,
+            format: labelFormatter,
           ),
         ),
       ],
@@ -164,8 +167,7 @@ class _StyleSettingsState extends State<StyleSettings> {
                   text: L10n.of(context).readingPageTopMargin,
                 ),
           Expanded(
-            child: Slider(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: ReaderSlider(
               value: bookStyle.topMargin,
               onChanged: (double value) {
                 setState(() {
@@ -177,7 +179,10 @@ class _StyleSettingsState extends State<StyleSettings> {
               min: 0,
               max: 200,
               divisions: 10,
-              label: '${bookStyle.topMargin.round()} px',
+              label: Prefs().writingMode == WritingModeEnum.verticalRl
+                  ? L10n.of(context).readingPageRightMargin
+                  : L10n.of(context).readingPageTopMargin,
+              format: (value) => '${value.round()} px',
             ),
           ),
           Prefs().writingMode == WritingModeEnum.verticalRl
@@ -190,8 +195,7 @@ class _StyleSettingsState extends State<StyleSettings> {
                   text: L10n.of(context).readingPageBottomMargin,
                 ),
           Expanded(
-            child: Slider(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: ReaderSlider(
               value: bookStyle.bottomMargin,
               onChanged: (double value) {
                 setState(() {
@@ -203,7 +207,10 @@ class _StyleSettingsState extends State<StyleSettings> {
               min: 0,
               max: 200,
               divisions: 10,
-              label: '${bookStyle.bottomMargin.round()} px',
+              label: Prefs().writingMode == WritingModeEnum.verticalRl
+                  ? L10n.of(context).readingPageLeftMargin
+                  : L10n.of(context).readingPageBottomMargin,
+              format: (value) => '${value.round()} px',
             ),
           ),
         ],
@@ -253,70 +260,28 @@ class _StyleSettingsState extends State<StyleSettings> {
     }
 
     Widget textAlignment() {
-      final items = [
-        {
-          "icon": Icons.auto_awesome,
-          "text": L10n.of(context).textAlignmentAuto,
-          "value": TextAlignmentEnum.auto,
+      final l = L10n.of(context);
+      return ReaderDropdown<TextAlignmentEnum>(
+        label: l.textAlignment,
+        value: Prefs().textAlignment,
+        options: {
+          TextAlignmentEnum.auto: l.textAlignmentAuto,
+          TextAlignmentEnum.left: l.textAlignmentLeft,
+          TextAlignmentEnum.center: l.textAlignmentCenter,
+          TextAlignmentEnum.right: l.textAlignmentRight,
+          TextAlignmentEnum.justify: l.textAlignmentJustify,
         },
-        {
-          "icon": Icons.format_align_left,
-          "text": L10n.of(context).textAlignmentLeft,
-          "value": TextAlignmentEnum.left,
+        optionGlyphs: const {
+          TextAlignmentEnum.auto: ui.AnxGlyph.spark,
+          TextAlignmentEnum.left: ui.AnxGlyph.alignLeft,
+          TextAlignmentEnum.center: ui.AnxGlyph.alignCenter,
+          TextAlignmentEnum.right: ui.AnxGlyph.alignRight,
+          TextAlignmentEnum.justify: ui.AnxGlyph.alignJustify,
         },
-        {
-          "icon": Icons.format_align_center,
-          "text": L10n.of(context).textAlignmentCenter,
-          "value": TextAlignmentEnum.center,
+        onChanged: (value) {
+          setState(() => Prefs().textAlignment = value);
+          ReaderScope.of(context)?.player?.changeStyle(Prefs().bookStyle);
         },
-        {
-          "icon": Icons.format_align_right,
-          "text": L10n.of(context).textAlignmentRight,
-          "value": TextAlignmentEnum.right,
-        },
-        {
-          "icon": Icons.format_align_justify,
-          "text": L10n.of(context).textAlignmentJustify,
-          "value": TextAlignmentEnum.justify,
-        },
-      ];
-
-      return StatefulBuilder(
-        builder: (context, setState) => Row(
-          children: [
-            Icon(
-              Icons.format_align_left,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 12),
-            Text(L10n.of(context).textAlignment),
-            const Spacer(),
-            DropdownMenu<TextAlignmentEnum>(
-              width: 140,
-              initialSelection: Prefs().textAlignment,
-              inputDecorationTheme: InputDecorationTheme(
-                isDense: false,
-                border: InputBorder.none,
-              ),
-              dropdownMenuEntries: items.map((item) {
-                return DropdownMenuEntry<TextAlignmentEnum>(
-                  value: item["value"] as TextAlignmentEnum,
-                  label: item["text"] as String,
-                  leadingIcon: Icon(item["icon"] as IconData),
-                );
-              }).toList(),
-              onSelected: (value) {
-                if (value != null) {
-                  setState(() {
-                    Prefs().textAlignment = value;
-                    ReaderScope.of(context)?.player
-                        ?.changeStyle(Prefs().bookStyle);
-                  });
-                }
-              },
-            ),
-          ],
-        ),
       );
     }
 

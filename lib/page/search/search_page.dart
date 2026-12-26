@@ -1,3 +1,5 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
+
 import 'dart:async';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -247,7 +249,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           color: ai
               ? colors.primaryContainer.withValues(alpha: .4)
               : colors.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius:
+              ui.AnxTheme.maybeOf(context)?.corners(18) ??
+              BorderRadius.circular(18),
           clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
@@ -255,8 +259,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 if (i > 0) const Divider(height: 1, indent: 54, endIndent: 16),
                 ListTile(
                   dense: true,
-                  leading: Icon(
-                    entry.area?.icon ?? Icons.settings_outlined,
+                  leading: ui.AnxLineIcon(
+                    entry.area?.icon ?? ui.AnxGlyph.settings,
                     size: 21,
                     color: colors.primary,
                   ),

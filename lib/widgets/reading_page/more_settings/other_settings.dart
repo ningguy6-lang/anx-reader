@@ -1,3 +1,6 @@
+import 'package:anx_reader/widgets/common/reader_component_theme.dart';
+import 'package:anx_reader/widgets/common/reader_slider.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/dao/theme.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
@@ -22,7 +25,10 @@ class OtherSettings extends StatefulWidget {
 
 class _OtherSettingsState extends State<OtherSettings> {
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ReaderComponentTheme.ensure(context, Builder(builder: _controls));
+
+  Widget _controls(BuildContext context) {
     Widget screenTimeout() {
       return ListTile(
         contentPadding: EdgeInsets.zero,
@@ -38,10 +44,12 @@ class _OtherSettingsState extends State<OtherSettings> {
           children: [
             Text(L10n.of(context).commonMinutes(Prefs().awakeTime)),
             Expanded(
-              child: Slider(
+              child: ReaderSlider(
                 min: 0,
                 max: 60,
-                label: Prefs().awakeTime.toString(),
+                divisions: 60,
+                label: L10n.of(context).readingPageScreenTimeout,
+                format: (v) => L10n.of(context).commonMinutes(v.round()),
                 value: Prefs().awakeTime.toDouble(),
                 onChangeEnd: (value) => setState(() {
                   ReaderScope.of(context)?.page?.setAwakeTimer(value.toInt());
@@ -59,7 +67,9 @@ class _OtherSettingsState extends State<OtherSettings> {
     ListTile fullScreen() {
       return ListTile(
         contentPadding: EdgeInsets.zero,
-        trailing: Switch(
+        trailing: ui.AnxSwitch(
+          compact: true,
+          label: L10n.of(context).readingPageFullScreen,
           value: Prefs().hideStatusBar,
           onChanged: (bool? value) => setState(() {
             Prefs().saveHideStatusBar(value!);
@@ -75,150 +85,104 @@ class _OtherSettingsState extends State<OtherSettings> {
     }
 
     Widget pageTurningControl() {
-      int currentType = Prefs().pageTurningType;
-      ScrollController scrollController = ScrollController();
-      PageTurnMode currentMode = PageTurnMode.fromCode(Prefs().pageTurnMode);
+      final prefs = Prefs();
+      final currentMode = PageTurnMode.fromCode(prefs.pageTurnMode);
+      final config = prefs.customPageTurnConfig;
+      final l10n = L10n.of(context);
+      Widget cell(int index) => Expanded(
+        child: PageTurnDropdown(
+          value: PageTurningType.values[config[index]],
+          onChanged: (type) => setState(() {
+            config[index] = type.index;
+            prefs.customPageTurnConfig = config;
+          }),
+        ),
+      );
 
-      return StatefulBuilder(
-        builder:
-            (BuildContext context, void Function(void Function()) setState) {
-              void onTap(int index) {
-                setState(() {
-                  Prefs().pageTurningType = index;
-                  currentType = index;
-                });
-              }
-
-              void onModeChanged(Set<PageTurnMode> selected) {
-                setState(() {
-                  currentMode = selected.first;
-                  Prefs().pageTurnMode = selected.first.code;
-                });
-              }
-
-              void onCustomConfigChanged(int index, PageTurningType type) {
-                List<int> config = Prefs().customPageTurnConfig;
-                config[index] = type.index;
-                Prefs().customPageTurnConfig = config;
-              }
-
-              return ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.readingPagePageTurningMethod,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 10),
+          AnxSegmentedButton<PageTurnMode>(
+            showSelectedIcon: false,
+            segments: [
+              SegmentButtonItem(
+                value: PageTurnMode.simple,
+                label: l10n.pageTurnModeSimple,
+              ),
+              SegmentButtonItem(
+                value: PageTurnMode.custom,
+                label: l10n.pageTurnModeCustom,
+              ),
+            ],
+            selected: {currentMode},
+            onSelectionChanged: (value) =>
+                setState(() => prefs.pageTurnMode = value.first.code),
+          ),
+          const SizedBox(height: 12),
+          if (currentMode == PageTurnMode.simple) ...[
+            LayoutBuilder(
+              builder: (context, box) {
+                final columns = ((box.maxWidth + 8) / 90).floor().clamp(
+                  2,
+                  pageTurningTypes.length,
+                );
+                final size = (box.maxWidth - (columns - 1) * 8) / columns;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Text(
-                      L10n.of(context).readingPagePageTurningMethod,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const Spacer(),
-                    AnxSegmentedButton<PageTurnMode>(
-                      segments: [
-                        SegmentButtonItem(
-                          value: PageTurnMode.simple,
-                          label: L10n.of(context).pageTurnModeSimple,
+                    for (var i = 0; i < pageTurningTypes.length; i++)
+                      SizedBox.square(
+                        dimension: size,
+                        child: Directionality(
+                          textDirection: prefs.pageTurnStyle.isRightToLeft
+                              ? TextDirection.rtl
+                              : TextDirection.ltr,
+                          child: getPageTurningDiagram(
+                            context,
+                            pageTurningTypes[i],
+                            pageTurningIcons[i],
+                            prefs.pageTurningType == i,
+                            () => setState(() => prefs.pageTurningType = i),
+                            "${l10n.readingPagePageTurningMethod} ${i + 1}",
+                          ),
                         ),
-                        SegmentButtonItem(
-                          value: PageTurnMode.custom,
-                          label: L10n.of(context).pageTurnModeCustom,
-                        ),
-                      ],
-                      selected: {currentMode},
-                      onSelectionChanged: onModeChanged,
-                    ),
+                      ),
                   ],
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 12),
-                    if (currentMode == PageTurnMode.simple) ...[
-                      SizedBox(
-                        height: 120,
-                        child: ListView.builder(
-                          controller: scrollController,
-                          itemCount: pageTurningTypes.length,
-                          shrinkWrap: true,
-                          scrollDirection: Axis.horizontal,
-                          itemBuilder: (context, index) {
-                            return Padding(
-                              padding: const EdgeInsets.all(8.0),
-                              child: Directionality(
-                                textDirection:
-                                    Prefs().pageTurnStyle.isRightToLeft
-                                    ? TextDirection.rtl
-                                    : TextDirection.ltr,
-                                child: getPageTurningDiagram(
-                                  context,
-                                  pageTurningTypes[index],
-                                  pageTurningIcons[index],
-                                  currentType == index,
-                                  () => onTap(index),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ] else ...[
-                      Text(
-                        L10n.of(context).customPageTurnConfig,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      Column(
-                        children: [
-                          for (int row = 0; row < 3; row++)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8.0),
-                              child: Row(
-                                children: [
-                                  for (int col = 0; col < 3; col++)
-                                    Expanded(
-                                      child: Padding(
-                                        padding: EdgeInsets.only(
-                                          right: col < 2 ? 8.0 : 0,
-                                        ),
-                                        child: Builder(
-                                          builder: (context) {
-                                            int index = row * 3 + col;
-                                            List<int> config =
-                                                Prefs().customPageTurnConfig;
-                                            return PageTurnDropdown(
-                                              value: PageTurningType
-                                                  .values[config[index]],
-                                              onChanged: (type) {
-                                                if (type != null) {
-                                                  setState(() {
-                                                    onCustomConfigChanged(
-                                                      index,
-                                                      type,
-                                                    );
-                                                  });
-                                                }
-                                              },
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              );
-            },
+                );
+              },
+            ),
+          ] else ...[
+            Text(
+              L10n.of(context).customPageTurnConfig,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 8),
+            for (var row = 0; row < 3; row++) ...[
+              Row(
+                spacing: 8,
+                children: [
+                  for (var col = 0; col < 3; col++) cell(row * 3 + col),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
+          ],
+        ],
       );
     }
 
     Widget autoTranslateSelection() {
       return ListTile(
         contentPadding: EdgeInsets.zero,
-        trailing: Switch(
+        trailing: ui.AnxSwitch(
+          compact: true,
+          label: L10n.of(context).readingPageAutoTranslateSelection,
           value: Prefs().autoTranslateSelection,
           onChanged: (bool value) => setState(() {
             Prefs().autoTranslateSelection = value;
@@ -242,7 +206,9 @@ class _OtherSettingsState extends State<OtherSettings> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(L10n.of(context).readingPageAutoSummaryPreviousContent),
-            trailing: Switch(
+            trailing: ui.AnxSwitch(
+              compact: true,
+              label: L10n.of(context).readingPageAutoSummaryPreviousContent,
               value: Prefs().autoSummaryPreviousContent,
               onChanged: (bool value) => setState(() {
                 Prefs().autoSummaryPreviousContent = value;
@@ -264,7 +230,10 @@ class _OtherSettingsState extends State<OtherSettings> {
                         ),
                       ),
                       Expanded(
-                        child: Slider(
+                        child: ReaderSlider(
+                          label: L10n.of(context)
+                              .readingPageAutoSummaryPreviousContent,
+                          format: (v) => delayLabels[v.round()],
                           min: 0,
                           max: 5,
                           divisions: 5,
@@ -295,7 +264,9 @@ class _OtherSettingsState extends State<OtherSettings> {
     Widget autoMarkSelection() {
       return ListTile(
         contentPadding: EdgeInsets.zero,
-        trailing: Switch(
+        trailing: ui.AnxSwitch(
+          compact: true,
+          label: L10n.of(context).readingPageAutoMarkSelection,
           value: Prefs().autoMarkSelection,
           onChanged: (bool value) => setState(() {
             Prefs().autoMarkSelection = value;
@@ -311,7 +282,9 @@ class _OtherSettingsState extends State<OtherSettings> {
         contentPadding: EdgeInsets.zero,
         title: Text(L10n.of(context).readingPageAutoAdjustReadingTheme),
         subtitle: Text(L10n.of(context).readingPageAutoAdjustReadingThemeTips),
-        trailing: Switch(
+        trailing: ui.AnxSwitch(
+          compact: true,
+          label: L10n.of(context).readingPageAutoAdjustReadingTheme,
           value: Prefs().autoAdjustReadingTheme,
           onChanged: (bool value) async {
             final player = ReaderScope.of(context)?.player;
@@ -330,7 +303,9 @@ class _OtherSettingsState extends State<OtherSettings> {
       return ListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(L10n.of(context).readingPageVolumeKeyTurnPage),
-        trailing: Switch(
+        trailing: ui.AnxSwitch(
+          compact: true,
+          label: L10n.of(context).readingPageVolumeKeyTurnPage,
           value: Prefs().volumeKeyTurnPage,
           onChanged: (bool value) => setState(() {
             Prefs().volumeKeyTurnPage = value;
@@ -344,7 +319,9 @@ class _OtherSettingsState extends State<OtherSettings> {
         contentPadding: EdgeInsets.zero,
         title: Text(L10n.of(context).readingPageSwapPageTurnArea),
         subtitle: Text(L10n.of(context).readingPageSwapPageTurnAreaTips),
-        trailing: Switch(
+        trailing: ui.AnxSwitch(
+          compact: true,
+          label: L10n.of(context).readingPageSwapPageTurnArea,
           value: Prefs().swapPageTurnArea,
           onChanged: (bool value) => setState(() {
             Prefs().swapPageTurnArea = value;
@@ -358,7 +335,9 @@ class _OtherSettingsState extends State<OtherSettings> {
         contentPadding: EdgeInsets.zero,
         title: Text(L10n.of(context).readingPageShowMenuOnHover),
         subtitle: Text(L10n.of(context).readingPageShowMenuOnHoverTips),
-        trailing: Switch(
+        trailing: ui.AnxSwitch(
+          compact: true,
+          label: L10n.of(context).readingPageShowMenuOnHover,
           value: Prefs().showMenuOnHover,
           onChanged: (bool value) => setState(() {
             Prefs().showMenuOnHover = value;
@@ -374,7 +353,9 @@ class _OtherSettingsState extends State<OtherSettings> {
         subtitle: Text(
           L10n.of(context).readingPageKeyboardShortcutTurnPageTips,
         ),
-        trailing: Switch(
+        trailing: ui.AnxSwitch(
+          compact: true,
+          label: L10n.of(context).readingPageKeyboardShortcutTurnPage,
           value: Prefs().keyboardShortcutTurnPage,
           onChanged: (bool value) => setState(() {
             Prefs().keyboardShortcutTurnPage = value;

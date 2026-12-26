@@ -1,3 +1,5 @@
+import 'package:anx_reader/widgets/common/reader_slider.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -125,6 +127,10 @@ void main() {
       }
       for (final item in {
         '夜间模式': l.settingsAppearanceTheme,
+        '圆角': l.componentRadius,
+        '图标线宽': l.componentIconStrokeWidth,
+        'Liquid Glass': l.componentHighMaterial,
+        '动效': l.componentMotion,
         '字体大小': l.readingPageFontSize,
         '横向滚动': l.pageTurningStyle,
         '选中高亮': l.readingPageAutoMarkSelection,
@@ -214,7 +220,10 @@ void main() {
     final target = find.byKey(
       ValueKey('setting-match-${l.readingPageFontSize}'),
     );
-    final slider = find.descendant(of: target, matching: find.byType(Slider));
+    final slider = find.descendant(
+      of: target,
+      matching: find.byType(ReaderSlider),
+    );
     expect(slider, findsOneWidget);
     final before = Prefs().bookStyle.fontSize;
     await tester.drag(slider, const Offset(132, 0));

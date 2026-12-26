@@ -1,3 +1,6 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
+import 'package:anx_reader/widgets/common/reader_sheet.dart';
+import 'package:anx_reader/widgets/common/reader_slider.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
@@ -43,7 +46,7 @@ class _TtsWidgetState extends State<TtsWidget> {
             children: [
               Text(L10n.of(context).ttsVolume),
               Expanded(
-                child: Slider(
+                child: ReaderSlider(
                   value: TtsHandler().volume,
                   onChanged: (newVolume) {
                     setState(() {
@@ -53,7 +56,8 @@ class _TtsWidgetState extends State<TtsWidget> {
                   min: 0.0,
                   max: 1.0,
                   divisions: 10,
-                  label: TtsHandler().volume.toStringAsFixed(1),
+                  label: L10n.of(context).ttsVolume,
+                  format: (value) => value.toStringAsFixed(1),
                 ),
               ),
             ],
@@ -65,7 +69,7 @@ class _TtsWidgetState extends State<TtsWidget> {
             children: [
               Text(L10n.of(context).ttsPitch),
               Expanded(
-                child: Slider(
+                child: ReaderSlider(
                   value: TtsHandler().pitch,
                   onChanged: (newPitch) {
                     setState(() {
@@ -75,7 +79,8 @@ class _TtsWidgetState extends State<TtsWidget> {
                   min: 0.5,
                   max: 2.0,
                   divisions: 15,
-                  label: TtsHandler().pitch.toStringAsFixed(1),
+                  label: L10n.of(context).ttsPitch,
+                  format: (value) => value.toStringAsFixed(1),
                 ),
               ),
             ],
@@ -87,7 +92,7 @@ class _TtsWidgetState extends State<TtsWidget> {
             children: [
               Text(L10n.of(context).ttsRate),
               Expanded(
-                child: Slider(
+                child: ReaderSlider(
                   value: TtsHandler().rate,
                   onChanged: (newRate) {
                     setState(() {
@@ -97,7 +102,8 @@ class _TtsWidgetState extends State<TtsWidget> {
                   min: 0.0,
                   max: 2.0,
                   divisions: 10,
-                  label: TtsHandler().rate.toStringAsFixed(1),
+                  label: L10n.of(context).ttsRate,
+                  format: (value) => value.toStringAsFixed(1),
                 ),
               ),
             ],
@@ -112,48 +118,30 @@ class _TtsWidgetState extends State<TtsWidget> {
                 volume(),
                 pitch(),
                 rate(),
-                Row(
-                  children: [
-                    Text(L10n.of(context).ttsType),
-                    const Spacer(),
-                    GestureDetector(
-                      onTap: () {
-                        showModalBottomSheet(
-                          context: context,
-                          isScrollControlled: true,
-                          builder: (context) {
-                            return FractionallySizedBox(
-                              heightFactor: 0.7,
-                              child: Padding(
-                                padding: const EdgeInsets.only(top: 16.0),
-                                child: const NarrateSettings(),
-                              ),
-                            );
-                          },
-                        ).then((_) {
-                          // Refresh state if needed when sheet closes
-                          setState(() {});
-                        });
-                      },
-                      child: Row(
-                        children: [
-                          Text(
-                            _getTtsServiceLabel(context),
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.primary,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.arrow_forward_ios,
-                            size: 14,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                        ],
-                      ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(L10n.of(context).ttsType),
+                  subtitle: Text(
+                    _getTtsServiceLabel(context),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontWeight: FontWeight.bold,
                     ),
-                  ],
+                  ),
+                  trailing: ui.AnxLineIcon(
+                    Directionality.of(context) == TextDirection.rtl
+                        ? ui.AnxGlyph.left
+                        : ui.AnxGlyph.right,
+                  ),
+                  onTap: () async {
+                    await showReaderSheet<void>(
+                      context: context,
+                      initialHeight: .72,
+                      fill: true,
+                      builder: (context) => const NarrateSettings(),
+                    );
+                    if (mounted) setState(() {});
+                  },
                 ),
               ],
             ),
@@ -217,6 +205,7 @@ class _TtsWidgetState extends State<TtsWidget> {
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               widgetTitle(L10n.of(context).ttsNarrator, ReadingSettings.style),
               buttons(),

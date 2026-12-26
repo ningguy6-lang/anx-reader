@@ -78,6 +78,12 @@ void main() {
       controller.toggleTypeColor(type, oldColor);
       expect(container.read(provider).requireValue.visibleNotes, isEmpty);
 
+      final filtered = container.read(provider).requireValue;
+      for (var radius = 1; radius <= 12; radius++) {
+        Prefs().componentRadius = radius.toDouble();
+      }
+      expect(container.read(provider).requireValue, same(filtered));
+
       expect(Prefs().addAnnotationColor('#123456'), isTrue);
       expect(
         container.read(provider).requireValue.availableColors,

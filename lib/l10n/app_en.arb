@@ -1103,5 +1103,21 @@
   "annotationColorResetSuccess": "Preset colors reset to default",
   "annotationColorKeepAtLeastOne": "Keep at least one preset color",
   "annotationColorRemovePresetTitle": "Remove Preset Color",
-  "annotationColorRemovePresetConfirm": "Remove this color from quick presets? Existing highlights will not be affected."
+  "annotationColorRemovePresetConfirm": "Remove this color from quick presets? Existing highlights will not be affected.",
+  "bookDetailRating": "Book rating",
+  "componentShowActions": "Show actions",
+  "componentHideActions": "Hide actions",
+  "componentLoading": "Loading",
+  "aiNewChat": "New chat",
+  "aiSendMessage": "Send message",
+  "aiStopResponse": "Stop generating",
+  "componentAppearance": "Interface",
+  "componentHighMaterial": "Liquid Glass",
+  "componentHighMaterialDescription": "Advanced glass material. Turn off to use Soft Glass with less rendering work.",
+  "componentInkDescription": "Use high-contrast static controls. Glass and motion preferences are restored when turned off.",
+  "componentMotion": "Component animations",
+  "componentRadius": "Component corner radius",
+  "componentIconStrokeWidth": "Icon stroke width",
+  "componentDecrease": "Decrease",
+  "componentIncrease": "Increase"
 }

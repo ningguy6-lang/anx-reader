@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:core';
 
 import 'package:anx_reader/constants/note_annotations.dart';
+import 'package:anx_reader_ui/anx_ui.dart' show AnxIconStrokeTheme;
 import 'package:anx_reader/enums/ai_prompts.dart';
 import 'package:anx_reader/models/ai_provider.dart'
     show AiProvider, isCustomAiProfile;

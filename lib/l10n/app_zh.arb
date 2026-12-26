@@ -1102,5 +1102,21 @@
   "annotationColorResetSuccess": "已恢复默认预设颜色",
   "annotationColorKeepAtLeastOne": "至少保留一个预设颜色",
   "annotationColorRemovePresetTitle": "移除预设颜色",
-  "annotationColorRemovePresetConfirm": "从快捷栏移除该预设颜色？已有的标注不会受影响。"
+  "annotationColorRemovePresetConfirm": "从快捷栏移除该预设颜色？已有的标注不会受影响。",
+  "bookDetailRating": "书籍评分",
+  "componentShowActions": "展开操作",
+  "componentHideActions": "收起操作",
+  "componentLoading": "加载中",
+  "aiNewChat": "新对话",
+  "aiSendMessage": "发送消息",
+  "aiStopResponse": "停止生成",
+  "componentAppearance": "界面",
+  "componentHighMaterial": "高级材质 · Liquid Glass",
+  "componentHighMaterialDescription": "启用玻璃效果，关闭后使用渲染负担更低的 Soft Glass。",
+  "componentInkDescription": "使用高对比静态控件，关闭墨水屏后恢复原材质与动效偏好。",
+  "componentMotion": "组件动效",
+  "componentRadius": "组件圆角",
+  "componentIconStrokeWidth": "图标线条粗细",
+  "componentDecrease": "减小",
+  "componentIncrease": "增大"
 }

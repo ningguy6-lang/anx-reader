@@ -1,3 +1,4 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:flutter/material.dart';
@@ -37,13 +38,14 @@ class StatsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final theme = ui.AnxTheme.maybeOf(context);
     return Material(
-      color: colors.surfaceContainer,
+      color: theme?.panel ?? colors.surfaceContainer,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: theme?.corners(18) ?? BorderRadius.circular(18),
         side: Prefs().eInkMode
             ? BorderSide(color: colors.outline)
-            : BorderSide.none,
+            : BorderSide(color: theme?.line ?? Colors.transparent, width: .8),
       ),
       child: Padding(
         padding: padding ?? const EdgeInsets.all(18),

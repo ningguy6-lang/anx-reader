@@ -1,3 +1,6 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
+import 'package:anx_reader/widgets/common/reader_slider.dart';
+
 import 'dart:async';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -59,7 +62,7 @@ class _ProgressWidgetState extends State<ProgressWidget> {
             children: [
               IconButton(
                 tooltip: L10n.of(context).pageTurnActionPrev,
-                icon: const Icon(Icons.arrow_back),
+                icon: const ui.AnxLineIcon(ui.AnxGlyph.back),
                 onPressed: () {
                   setState(() {
                     player.prevChapter();
@@ -67,8 +70,9 @@ class _ProgressWidgetState extends State<ProgressWidget> {
                 },
               ),
               Expanded(
-                child: Slider(
-                  inactiveColor: Colors.grey.shade300,
+                child: ReaderSlider(
+                  label: L10n.of(context).readingPageReadingInfoBookProgress,
+                  format: (value) => '${(value * 100).toStringAsFixed(1)}%',
                   value: _readProgress,
                   onChanged: (value) {
                     setState(() {
@@ -94,7 +98,7 @@ class _ProgressWidgetState extends State<ProgressWidget> {
               ),
               IconButton(
                 tooltip: L10n.of(context).pageTurnActionNext,
-                icon: const Icon(Icons.arrow_forward),
+                icon: const ui.AnxLineIcon(ui.AnxGlyph.forward),
                 onPressed: () {
                   setState(() {
                     player.nextChapter();

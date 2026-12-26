@@ -168,6 +168,10 @@ List<SettingLink> settingsIndex(BuildContext context) {
         );
         add(l.settingsAppearanceThemeColor, '强调色 主色 换颜色 配色 color');
         add('OLED Dark Mode', '纯黑 黑底 oled 真黑');
+        add(l.componentHighMaterial, '玻璃 透明 材质 Liquid Glass Soft Glass');
+        add(l.componentMotion, '动效 减少动态效果 motion');
+        add(l.componentRadius, '圆角 弧度 corners radius');
+        add(l.componentIconStrokeWidth, '图标线宽 图标粗细 图标 线宽 粗细 icons stroke');
         add(l.eInkMode, '电纸书 墨水屏 电子纸 eink 水墨');
         add(
           '应用界面字体',

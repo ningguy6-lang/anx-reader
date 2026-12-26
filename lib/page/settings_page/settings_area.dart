@@ -14,25 +14,25 @@ import 'package:anx_reader/page/settings_page/voice.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:flutter/material.dart';
-import 'package:iconsx_plus/iconsx_plus.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 
 /// Both the settings menu and search open these same pages. Subtitles can
 /// include local values and are deliberately kept out of the search index.
 enum SettingsArea {
-  appearance(Icons.color_lens_outlined, AppearanceSetting()),
-  reading(Icons.book_rounded, ReadingSettings()),
-  sync(Icons.sync_outlined, SyncSetting()),
-  conversion(Icons.picture_as_pdf_outlined, ConversionSettings()),
-  narrate(EvaIcons.headphones, NarrateSettings()),
-  translate(Icons.translate_outlined, TranslateSetting()),
-  ai(Icons.auto_awesome, AISettings()),
-  privacy(Icons.lock_outline, AiPrivacySettings()),
-  voice(Icons.mic_none_rounded, VoiceSettings()),
-  storage(Icons.storage_outlined, StorageSettings()),
-  advanced(Icons.shield_outlined, AdvancedSetting());
+  appearance(ui.AnxGlyph.palette, AppearanceSetting()),
+  reading(ui.AnxGlyph.book, ReadingSettings()),
+  sync(ui.AnxGlyph.sync, SyncSetting()),
+  conversion(ui.AnxGlyph.document, ConversionSettings()),
+  narrate(ui.AnxGlyph.headphones, NarrateSettings()),
+  translate(ui.AnxGlyph.translate, TranslateSetting()),
+  ai(ui.AnxGlyph.spark, AISettings()),
+  privacy(ui.AnxGlyph.privacy, AiPrivacySettings()),
+  voice(ui.AnxGlyph.microphone, VoiceSettings()),
+  storage(ui.AnxGlyph.database, StorageSettings()),
+  advanced(ui.AnxGlyph.shield, AdvancedSetting());
 
   const SettingsArea(this.icon, this.page);
-  final IconData icon;
+  final ui.AnxGlyph icon;
   final Widget page;
 
   static Iterable<SettingsArea> get available => values.where(

@@ -1,5 +1,5 @@
-import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
+import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:flutter/material.dart';
 
@@ -47,7 +47,11 @@ class SettingsSection extends AbstractSettingsSection {
             end: 24,
           ),
           child: DefaultTextStyle(
-            style: TextStyle(color: Theme.of(context).primaryColor),
+            style: (Theme.of(context).textTheme.labelLarge ?? const TextStyle())
+                .copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
             child: title!,
           ),
         ),

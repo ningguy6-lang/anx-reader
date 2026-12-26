@@ -45,11 +45,16 @@ class BookNotesController extends _$BookNotesController {
   @override
   Future<BookNotesState> build(Book book) async {
     final prefs = Prefs();
+    var presets = prefs.annotationColors;
     void onPaletteChanged() {
+      // Appearance sliders also notify Prefs on every drag update.
+      final next = prefs.annotationColors;
+      if (listEquals(presets, next)) return;
+      presets = next;
       final current = state.value;
       if (current == null) return;
       final available = NoteFilterDefaults.availableColors(
-        presetColors: prefs.annotationColors,
+        presetColors: presets,
         notes: current.allNotes,
       );
       if (!listEquals(available, current.availableColors)) {

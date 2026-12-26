@@ -1,3 +1,4 @@
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +12,7 @@ Widget widgetTitle(String title, ReadingSettings? settings) {
             builder: (context) => IconButton(
               tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
               onPressed: () => showMoreSettings(context, settings),
-              icon: const Icon(Icons.settings),
+              icon: const ui.AnxLineIcon(ui.AnxGlyph.settings),
             ),
           ),
         );

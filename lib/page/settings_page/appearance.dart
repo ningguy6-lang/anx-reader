@@ -1,3 +1,6 @@
+import 'package:anx_reader/widgets/common/reader_component_theme.dart';
+import 'package:anx_reader/widgets/common/reader_slider.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -5,7 +8,7 @@ import 'package:anx_reader/models/font_model.dart';
 import 'package:anx_reader/page/settings_page/subpage/font_manager.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/widgets/settings/settings_title.dart';
-import 'package:anx_reader/widgets/settings/simple_dialog.dart';
+import 'package:anx_reader/widgets/common/reader_dialog.dart';
 import 'package:anx_reader/widgets/settings/theme_mode.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
@@ -42,20 +45,23 @@ class AppearanceSetting extends StatefulWidget {
 class _AppearanceSettingState extends State<AppearanceSetting> {
   @override
   Widget build(BuildContext context) {
-    final languageSubtitle = Prefs().locale == null
-        ? languageOptions[0].values.first
-        : languageOptions
-              .firstWhere(
-                (element) =>
-                    element.values.first ==
-                    Prefs().locale!.languageCode +
-                        (Prefs().locale!.countryCode != null
-                            ? "-${Prefs().locale!.countryCode}"
-                            : ""),
-                orElse: () => languageOptions[0],
-              )
-              .keys
-              .first;
+    // The navigator keeps this route alive when MaterialApp rebuilds.
+    // Subscribe here as well so controlled settings never use stale values.
+    return ListenableBuilder(
+      listenable: Prefs(),
+      builder: (context, _) => _buildSettings(context),
+    );
+  }
+
+  Widget _buildSettings(BuildContext context) {
+    final tag = Prefs().locale?.toLanguageTag();
+    final languageSubtitle =
+        languageOptions
+            .where((option) => option.values.first == tag)
+            .firstOrNull
+            ?.keys
+            .first ??
+        L10n.of(context).settingsSystemMode;
 
     return settingsSections(
       sections: [
@@ -70,14 +76,14 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
             ),
             SettingsTile.navigation(
               title: Text(L10n.of(context).settingsAppearanceThemeColor),
-              leading: const Icon(Icons.color_lens),
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.palette),
               onPressed: (context) async {
                 await showColorPickerDialog(context);
               },
             ),
             SettingsTile.switchTile(
               title: const Text("OLED Dark Mode"),
-              leading: const Icon(Icons.brightness_2),
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.moon),
               initialValue: Prefs().trueDarkMode,
               onToggle: (bool value) {
                 setState(() {
@@ -85,15 +91,125 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
                 });
               },
             ),
+          ],
+        ),
+        SettingsSection(
+          title: Text(L10n.of(context).componentAppearance),
+          tiles: [
             SettingsTile.switchTile(
+              key: const ValueKey('component-high-material'),
+              title: Text(L10n.of(context).componentHighMaterial),
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.spark),
+              description: Text(
+                L10n.of(context).componentHighMaterialDescription,
+              ),
+              initialValue: Prefs().componentHighMaterial && !Prefs().eInkMode,
+              enabled: !Prefs().eInkMode,
+              onToggle: (value) => Prefs().componentHighMaterial = value,
+            ),
+            SettingsTile.switchTile(
+              key: const ValueKey('component-eink'),
               title: Text(L10n.of(context).eInkMode),
               leading: const Icon(Icons.contrast),
+              description: Text(L10n.of(context).componentInkDescription),
               initialValue: Prefs().eInkMode,
-              onToggle: (bool value) {
-                setState(() {
-                  Prefs().eInkMode = value;
-                });
-              },
+              onToggle: (value) => Prefs().eInkMode = value,
+            ),
+            SettingsTile.switchTile(
+              key: const ValueKey('component-motion'),
+              title: Text(L10n.of(context).componentMotion),
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.animation),
+              initialValue:
+                  Prefs().componentMotion &&
+                  !Prefs().eInkMode &&
+                  !MediaQuery.disableAnimationsOf(context),
+              enabled:
+                  !Prefs().eInkMode && !MediaQuery.disableAnimationsOf(context),
+              onToggle: (value) => Prefs().componentMotion = value,
+            ),
+            CustomSettingsTile(
+              child: SettingFocus.mark(
+                context,
+                L10n.of(context).componentRadius,
+                ListTile(
+                  title: Text(L10n.of(context).componentRadius),
+                  subtitle: ReaderSlider(
+                    key: const ValueKey('component-radius-slider'),
+                    label: L10n.of(context).componentRadius,
+                    value: Prefs().componentRadius,
+                    min: 0,
+                    max: 32,
+                    divisions: 32,
+                    format: (value) => '${value.round()} px',
+                    // Preview the thumb locally; only rebuild the global
+                    // theme once the pointer is released or a step is chosen.
+                    onChangeEnd: (value) => Prefs().componentRadius = value,
+                  ),
+                ),
+              ),
+            ),
+            CustomSettingsTile(
+              child: SettingFocus.mark(
+                context,
+                L10n.of(context).componentIconStrokeWidth,
+                ListTile(
+                  title: Text(L10n.of(context).componentIconStrokeWidth),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ReaderSlider(
+                        key: const ValueKey('component-icon-stroke-slider'),
+                        label: L10n.of(context).componentIconStrokeWidth,
+                        value: Prefs().componentIconStrokeWidth,
+                        min: ui.AnxIconStrokeTheme.minWidth,
+                        max: ui.AnxIconStrokeTheme.maxWidth,
+                        divisions: ui.AnxIconStrokeTheme.divisions,
+                        format: (value) => value.toStringAsFixed(2),
+                        onChanged: (value) =>
+                            Prefs().componentIconStrokeWidth = value,
+                      ),
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          const Row(
+                            key: ValueKey('component-icon-stroke-preview'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ui.AnxLineIcon(ui.AnxGlyph.book),
+                              SizedBox(width: 12),
+                              ui.AnxLineIcon(ui.AnxGlyph.bookmark),
+                              SizedBox(width: 12),
+                              ui.AnxLineIcon(ui.AnxGlyph.headphones),
+                              SizedBox(width: 12),
+                              ui.AnxLineIcon(ui.AnxGlyph.settings),
+                            ],
+                          ),
+                          ReaderComponentTheme.ensure(
+                            context,
+                            ui.AnxButton(
+                              key: const ValueKey(
+                                'component-icon-stroke-reset',
+                              ),
+                              label: L10n.of(context).commonReset,
+                              glyph: ui.AnxGlyph.restore,
+                              style: ui.AnxButtonStyle.secondary,
+                              onTap:
+                                  Prefs().componentIconStrokeWidth ==
+                                      ui.AnxIconStrokeTheme.defaultWidth
+                                  ? null
+                                  : () => Prefs().componentIconStrokeWidth =
+                                        ui.AnxIconStrokeTheme.defaultWidth,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ],
         ),
@@ -102,7 +218,7 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
           tiles: [
             SettingsTile.navigation(
               title: Text(L10n.of(context).manageReaderFonts),
-              leading: const Icon(Icons.font_download_outlined),
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.heading),
               value: Text(
                 Prefs().appFont?.label ?? L10n.of(context).systemFont,
                 maxLines: 1,
@@ -122,15 +238,21 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
             SettingsTile.navigation(
               title: Text(L10n.of(context).settingsAppearanceLanguage),
               value: Text(languageSubtitle),
-              leading: const Icon(Icons.language),
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.globe),
               onPressed: (context) {
                 showLanguagePickerDialog(context);
               },
             ),
             SettingsTile.switchTile(
               title: Text(L10n.of(context).settingsAppearanceOpenBookAnimation),
-              leading: const Icon(Icons.animation),
-              initialValue: Prefs().openBookAnimation,
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.animation),
+              initialValue:
+                  Prefs().animateBooks &&
+                  !MediaQuery.disableAnimationsOf(context),
+              enabled:
+                  Prefs().componentMotion &&
+                  !Prefs().eInkMode &&
+                  !MediaQuery.disableAnimationsOf(context),
               onToggle: (bool value) {
                 setState(() {
                   Prefs().openBookAnimation = value;
@@ -139,7 +261,7 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
             ),
             SettingsTile.switchTile(
               title: Text(L10n.of(context).settingsAdvancedAutoHideBottomBar),
-              leading: const Icon(Icons.vertical_align_bottom),
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.jumpBottom),
               initialValue: Prefs().autoHideBottomBar,
               onToggle: (value) {
                 Prefs().autoHideBottomBar = value;
@@ -148,7 +270,7 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
             ),
             SettingsTile.switchTile(
               title: Text(L10n.of(context).reduceVibrationFeedback),
-              leading: const Icon(Icons.vibration),
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.vibration),
               initialValue: Prefs().reduceVibrationFeedback,
               onToggle: (bool value) {
                 setState(() {
@@ -158,7 +280,7 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
             ),
             SettingsTile.switchTile(
               title: Text(L10n.of(context).readingPageShowActionLabels),
-              leading: const Icon(Icons.subtitles_outlined),
+              leading: const ui.AnxLineIcon(ui.AnxGlyph.subtitles),
               initialValue: Prefs().showActionLabels,
               onToggle: (bool value) {
                 setState(() {
@@ -276,16 +398,36 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
   }
 }
 
-void showLanguagePickerDialog(BuildContext context) {
-  final title = L10n.of(context).settingsAppearanceLanguage;
-  final saveToPrefs = Prefs().saveLocaleToPrefs;
-
-  final children = languageOptions.map((e) {
-    final key = e.keys.first;
-    final value = e[key]!;
-    return dialogOption(key, value, saveToPrefs);
-  }).toList();
-  showSimpleDialog(title, saveToPrefs, children);
+Future<void> showLanguagePickerDialog(BuildContext context) async {
+  final l10n = L10n.of(context);
+  final current = Prefs().locale?.toLanguageTag() ?? 'System';
+  final choice = await showReaderDialog<String>(
+    context: context,
+    builder: (context) => ReaderDialog.options(
+      title: Text(l10n.settingsAppearanceLanguage),
+      actions: [
+        ReaderDialogAction(
+          label: l10n.commonCancel,
+          onPressed: () => Navigator.pop(context),
+        ),
+      ],
+      children: [
+        for (final option in languageOptions)
+          ui.AnxChoiceRow(
+            label: option.values.first == 'System'
+                ? l10n.settingsSystemMode
+                : option.keys.first,
+            radio: true,
+            wrapLabel: true,
+            selected: current == option.values.first,
+            onTap: () => Navigator.pop(context, option.values.first),
+          ),
+      ],
+    ),
+  );
+  if (choice != null && choice != current) {
+    await Prefs().saveLocaleToPrefs(choice);
+  }
 }
 
 Future<void> showColorPickerDialog(BuildContext context) async {
@@ -294,13 +436,14 @@ Future<void> showColorPickerDialog(BuildContext context) async {
 
   Color pickedColor = currentColor;
 
-  await showDialog<void>(
+  await showReaderDialog<void>(
     context: context,
     builder: (BuildContext context) {
-      return AlertDialog(
+      return ReaderDialog(
         title: Text(L10n.of(context).settingsAppearanceThemeColor),
         content: SingleChildScrollView(
           child: ColorPicker(
+            portraitOnly: true,
             pickerColor: pickedColor,
             onColorChanged: (color) {
               pickedColor = color;
@@ -311,16 +454,17 @@ Future<void> showColorPickerDialog(BuildContext context) async {
           ),
         ),
         actions: <Widget>[
-          TextButton(
-            child: Text(L10n.of(context).commonCancel),
+          ReaderDialogAction(
+            label: L10n.of(context).commonCancel,
             onPressed: () {
               Navigator.of(context).pop();
             },
           ),
-          TextButton(
-            child: Text(L10n.of(context).commonOk),
+          ReaderDialogAction(
+            primary: true,
+            label: L10n.of(context).commonOk,
             onPressed: () {
-              prefsProvider.saveThemeToPrefs(pickedColor.value);
+              prefsProvider.saveThemeToPrefs(pickedColor.toARGB32());
               Navigator.of(context).pop();
             },
           ),
