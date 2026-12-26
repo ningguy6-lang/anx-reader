@@ -64,14 +64,16 @@ const _analysisReminderKey = 'readingAnalysisApprovedScope';
 const _toolApprovalsKey = 'chatToolApprovals';
 const _aiPrivacyKey = 'aiPrivacy';
 const _ttsRoleModesKey = 'ttsRoleModes';
-const _localConsentKeys = {
+const _deviceOnlyPrefs = {
+  'customStoragePath',
+  'pendingStorageMigration',
   _ttsRoleModesKey,
   _aiPrivacyKey,
   _toolApprovalsKey,
   _analysisReminderKey,
 };
 const Set<String> _prefsImportSkipKeys = {
-  ..._localConsentKeys,
+  ..._deviceOnlyPrefs,
   'iapPurchaseStatus',
   'iapLastCheckTime',
 };

@@ -1,1 +1,45 @@
-{}
+{
+  "ar": [
+    "storageMigrationScheduled"
+  ],
+
+  "de": [
+    "storageMigrationScheduled"
+  ],
+
+  "es": [
+    "storageMigrationScheduled"
+  ],
+
+  "fr": [
+    "storageMigrationScheduled"
+  ],
+
+  "it": [
+    "storageMigrationScheduled"
+  ],
+
+  "ja": [
+    "storageMigrationScheduled"
+  ],
+
+  "ko": [
+    "storageMigrationScheduled"
+  ],
+
+  "pt": [
+    "storageMigrationScheduled"
+  ],
+
+  "ro": [
+    "storageMigrationScheduled"
+  ],
+
+  "ru": [
+    "storageMigrationScheduled"
+  ],
+
+  "tr": [
+    "storageMigrationScheduled"
+  ]
+}

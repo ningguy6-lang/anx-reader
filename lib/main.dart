@@ -18,11 +18,13 @@ import 'package:anx_reader/service/network/http_proxy_overrides.dart';
 import 'package:anx_reader/service/local_library/protection.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
 import 'package:anx_reader/utils/get_path/macos_migration.dart';
+import 'package:anx_reader/utils/get_path/storage_migration.dart';
 import 'package:anx_reader/utils/color_scheme.dart';
 import 'package:anx_reader/utils/error/common.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/window_position_validator.dart';
+import 'package:anx_reader/utils/windows_close_handoff.dart';
 import 'package:anx_reader/service/vault/session.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/book_notes.dart';
@@ -82,6 +84,7 @@ Future<void> main() async {
 
 Future<void> _prepareLibrary() async {
   try {
+    if (AnxPlatform.isWindows) await initialiseWindowsStorageSession();
     final library = await LibraryProtection.prepare();
     VaultSession.device.library = library;
     if (library.requiresUnlock) {
@@ -106,6 +109,26 @@ Future<void> _prepareLibrary() async {
 }
 
 Future<void> _startReader() async {
+  if (AnxPlatform.isWindows) {
+    final original = LibraryProtection.device!;
+    try {
+      if (await finishWindowsStorageMigration(original.databaseKey)) {
+        final library = await LibraryProtection.prepare();
+        if (library.requiresUnlock) {
+          await library.open(VaultSession.device.master);
+        } else {
+          await library.checkPlainDatabase();
+        }
+        VaultSession.device.library = library;
+        original.close();
+      }
+    } catch (_) {
+      original.close();
+      await windowManager.setPreventClose(false);
+      runApp(ProviderScope(child: LibraryOpenError(retry: _prepareLibrary)));
+      return;
+    }
+  }
   // A protected library already lives at the current location. Do not
   // create any of its directories while a staged rename is in progress.
   if (AnxPlatform.isMacOS && LibraryProtection.device?.configured != true) {
@@ -165,6 +188,7 @@ class MyApp extends ConsumerStatefulWidget {
 class _MyAppState extends ConsumerState<MyApp>
     with WidgetsBindingObserver, WindowListener {
   static const Locale _englishFallbackLocale = Locale('en');
+  final _windowsClose = WindowsCloseHandoff();
   final _voiceObserver = VoiceRouteObserver();
 
   @override
@@ -201,6 +225,40 @@ class _MyAppState extends ConsumerState<MyApp>
 
   @override
   Future<void> onWindowClose() async {
+    if (AnxPlatform.isWindows) {
+      await _windowsClose.run(
+        prepare: _releaseWindowResources,
+        handOff: () async {
+          AnxLog.info('onWindowClose: handing over to default close path');
+          await _shutdownStep('hand over to default close path', () async {
+            await windowManager.setPreventClose(false);
+            await windowManager.close();
+          }, const Duration(seconds: 2));
+        },
+        forceExit: () {
+          AnxLog.warning(
+            'onWindowClose: graceful exit timed out, forcing exit',
+          );
+          exit(0);
+        },
+      );
+      return;
+    }
+
+    await _releaseWindowResources();
+    final destroyed = await _shutdownStep(
+      'destroy window',
+      () => windowManager.destroy(),
+      const Duration(seconds: 3),
+    );
+    if (!destroyed) {
+      // 兜底：连窗口销毁都超时的话，直接结束进程，避免应用关不掉
+      AnxLog.warning('onWindowClose: forcing exit');
+      exit(0);
+    }
+  }
+
+  Future<void> _releaseWindowResources() async {
     // 关闭窗口时先立即隐藏窗口：原先要等 Server/WebView2/数据库全部释放完
     // 才真正关闭窗口，期间窗口会长时间「无响应」（实测十几秒）。
     // 现在每一步都带超时兜底，任何一步卡住都不再拖住关闭流程。
@@ -240,17 +298,6 @@ class _MyAppState extends ConsumerState<MyApp>
       const Duration(seconds: 3),
     );
     LibraryProtection.device?.close();
-
-    final destroyed = await _shutdownStep(
-      'destroy window',
-      () => windowManager.destroy(),
-      const Duration(seconds: 3),
-    );
-    if (!destroyed) {
-      // 兜底：连窗口销毁都超时的话，直接结束进程，避免应用关不掉
-      AnxLog.warning('onWindowClose: forcing exit');
-      exit(0);
-    }
   }
 
   /// 执行一步关闭清理：记录耗时、设置超时；返回是否在超时内完成。

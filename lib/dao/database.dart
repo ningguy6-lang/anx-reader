@@ -99,10 +99,37 @@ CREATE TABLE tb_groups (
 )
 ''';
 
+/// Coalesce first access from startup and the shelf. A restore can wait for
+/// the open in progress, close it, and then replace the file on disk.
+class DatabaseConnection {
+  DatabaseConnection(this._open);
+  final Future<Database> Function() _open;
+  Future<Database>? _current;
+  Future<void>? _closing;
+
+  Future<Database> get() {
+    final closing = _closing;
+    if (closing != null) return closing.then((_) => get());
+    return _current ??= Future<Database>.sync(_open)
+        .onError<Object>((error, stack) {
+          _current = null;
+          Error.throwWithStackTrace(error, stack);
+        });
+  }
+
+  Future<void> close() {
+    final current = _current;
+    if (current == null) return _closing ?? Future.value();
+    return _closing ??= current.then((db) => db.close()).whenComplete(() {
+      _current = null;
+      _closing = null;
+    });
+  }
+}
+
 class DBHelper {
   static final DBHelper _instance = DBHelper._internal();
-  static Database? _database;
-  static Future<Database>? _opening;
+  static final _connection = DatabaseConnection(_instance._open);
 
   factory DBHelper() {
     return _instance;
@@ -112,15 +139,9 @@ class DBHelper {
 
   Future<Database> get database => initDB();
 
-  Future<Database> initDB() => _opening ??= _open()
-      .then((db) {
-        _database = db;
-        return db;
-      })
-      .whenComplete(() => _opening = null);
+  Future<Database> initDB() => _connection.get();
 
   Future<Database> _open() async {
-    if (_database != null) return _database!;
     int dbVersion = currentDbVersion;
     final library = LibraryProtection.device;
     if (library != null &&
@@ -169,11 +190,7 @@ class DBHelper {
     }
   }
 
-  static Future<void> close() async {
-    await _opening;
-    await _database?.close();
-    _database = null;
-  }
+  static Future<void> close() => _connection.close();
 
   /// Checkpoint WAL to merge data into main database file
   /// Returns true if checkpoint was successful or not needed
@@ -267,7 +284,9 @@ class DBHelper {
         continue case2;
       case2:
       case 2:
-        // replave ' ' with '_' in db and cut file name to 25
+        // Fresh databases have no legacy files or styles to convert.
+        if (oldVersion == 0) continue case4;
+        // Replace spaces in the legacy file names.
         await db.execute(
           "UPDATE tb_books SET file_path = REPLACE(file_path, ' ', '_')",
         );

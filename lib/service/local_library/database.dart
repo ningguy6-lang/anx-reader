@@ -154,31 +154,34 @@ Future<Database> openLibraryDatabase(
     options: OpenDatabaseOptions(
       version: version,
       singleInstance: false,
-      onConfigure: (db) async {
-        final bytes = cipher.copyForDevice();
-        try {
-          _check((await db.rawQuery('PRAGMA cipher_version')).isNotEmpty);
-          await db.execute('PRAGMA key = ${_key(bytes)}');
-          await db.execute('PRAGMA temp_store = MEMORY');
-          _check(
-            (await db.rawQuery(
-              "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tb_books'",
-            )).isNotEmpty,
-          );
-          _check(
-            (await db.rawQuery('PRAGMA cipher_status')).single.values.single
-                    .toString() ==
-                '1',
-          );
-          _check(await db.getVersion() > 0);
-        } catch (_, stack) {
-          Error.throwWithStackTrace(StateError(_invalid), stack);
-        } finally {
-          bytes.fillRange(0, bytes.length, 0);
-        }
-      },
+      onConfigure: (db) => configureLibraryDatabase(db, cipher),
       onCreate: (_, _) async => throw StateError(_invalid),
       onUpgrade: upgrade,
     ),
   );
+}
+
+/// Used for both the live library and a sealed migration snapshot.
+Future<void> configureLibraryDatabase(Database db, VaultCipher cipher) async {
+  final bytes = cipher.copyForDevice();
+  try {
+    _check((await db.rawQuery('PRAGMA cipher_version')).isNotEmpty);
+    await db.execute('PRAGMA key = ${_key(bytes)}');
+    await db.execute('PRAGMA temp_store = MEMORY');
+    _check(
+      (await db.rawQuery(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tb_books'",
+      )).isNotEmpty,
+    );
+    _check(
+      (await db.rawQuery('PRAGMA cipher_status')).single.values.single
+              .toString() ==
+          '1',
+    );
+    _check(await db.getVersion() > 0);
+  } catch (_, stack) {
+    Error.throwWithStackTrace(StateError(_invalid), stack);
+  } finally {
+    bytes.fillRange(0, bytes.length, 0);
+  }
 }

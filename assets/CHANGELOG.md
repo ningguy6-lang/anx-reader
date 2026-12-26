@@ -1,3 +1,13 @@
+## Vault · Unreleased / 未发布
+
+- Broken PDF bookmarks no longer prevent opening the rest of the outline. Large tables of contents load faster.
+- Horizontal swipes stop on a page boundary with animations disabled. Unavailable battery readings no longer interrupt reading.
+- Windows uses native window closing after cleanup. Storage moves run at startup, verify the new library and keep the original, including protected books and backup history.
+
+- PDF 目录会跳过失效书签并保留有效子项，大型书籍生成目录更快。
+- 关闭动画时横滑会停在整页，电量不可用时仍可正常阅读。
+- Windows 退出前先释放资源。更换存储位置后，重启时校验并切换书库，保留原目录，支持加密书籍和备份历史。
+
 ## 1.15.0
 
 - WebDAV sync now accepts HTTP after confirmation. Library files are still encrypted on the device before upload.
