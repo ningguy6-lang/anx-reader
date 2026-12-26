@@ -1094,5 +1094,14 @@
   "syncVaultName": "Encrypted vault",
   "backupLocalName": "Local backup",
   "convertArea": "PDF to EPUB",
-  "readerStop": "Stop reading aloud"
+  "readerStop": "Stop reading aloud",
+  "pageCurl": "Page Curl",
+  "pageCover": "Cover",
+  "annotationColorPaletteTitle": "Annotation Color",
+  "annotationColorPresetsLabel": "Preset colors (tap to select, × to remove)",
+  "annotationColorAddPreset": "Save Preset",
+  "annotationColorResetSuccess": "Preset colors reset to default",
+  "annotationColorKeepAtLeastOne": "Keep at least one preset color",
+  "annotationColorRemovePresetTitle": "Remove Preset Color",
+  "annotationColorRemovePresetConfirm": "Remove this color from quick presets? Existing highlights will not be affected."
 }

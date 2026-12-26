@@ -88,9 +88,11 @@ mixin _AppearancePreferences on _PreferencesBase {
   }
 
   PageTurn get pageTurnStyle {
-    String? style = prefs.getString('pageTurnStyle');
-    if (style == null) return PageTurn.slide;
-    return PageTurn.values.firstWhere((element) => element.name == style);
+    final style = prefs.get('pageTurnStyle');
+    return PageTurn.values.firstWhere(
+      (element) => element.name == style,
+      orElse: () => PageTurn.slide,
+    );
   }
 
   final readingFontRevision = ValueNotifier(0);

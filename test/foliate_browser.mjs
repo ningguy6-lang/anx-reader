@@ -11,7 +11,7 @@ import { once } from 'node:events'
 const chrome = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const source = new URL('../assets/foliate-js/src/', import.meta.url)
 
-// Each test runs in an isolated, disposable profile. Serve reader JS only.
+// Each test runs in an isolated, disposable profile. Serve only the reader and its local rendering fixture.
 export function browserTest(name, exercise, options = {}) {
   test(name, { skip: !existsSync(chrome) }, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'anx-read-test-'))
@@ -47,6 +47,11 @@ export function browserTest(name, exercise, options = {}) {
           for await (const chunk of req) body += chunk
           res.end()
           server.emit('result', body)
+          return
+        }
+        if (req.url === '/test/page-turn-rendering.html') {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8')
+          res.end(await readFile(new URL('../test/page-turn-rendering.html', source)))
           return
         }
         if (/^\/src\/(?:\w+\/)*[\w.-]+\.(js|bcmap)$/.test(req.url)) {

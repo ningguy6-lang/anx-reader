@@ -1,9 +1,13 @@
 ## Vault · Unreleased / 未发布
 
+- Choose Page Curl or Cover for left-to-right, horizontal EPUBs. Single and double columns support forward and backward turns across chapters.
+- Pick a custom highlight color, save it as a preset or filter notes by color. Removing a preset keeps existing highlights.
 - Broken PDF bookmarks no longer prevent opening the rest of the outline. Large tables of contents load faster.
 - Horizontal swipes stop on a page boundary with animations disabled. Unavailable battery readings no longer interrupt reading.
 - Windows uses native window closing after cleanup. Storage moves run at startup, verify the new library and keep the original, including protected books and backup history.
 
+- 横排、从左向右阅读的 EPUB 新增仿真翻页和覆盖翻页，支持单栏、双栏及跨章往返。竖排书籍保留横向滚动。
+- 选中文字后可从调色盘自定义高亮、保存预设，在笔记中按颜色筛选。移除预设会保留已有标注。
 - PDF 目录会跳过失效书签并保留有效子项，大型书籍生成目录更快。
 - 关闭动画时横滑会停在整页，电量不可用时仍可正常阅读。
 - Windows 退出前先释放资源。更换存储位置后，重启时校验并切换书库，保留原目录，支持加密书籍和备份历史。

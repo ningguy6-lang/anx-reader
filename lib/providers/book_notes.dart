@@ -6,6 +6,7 @@ import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/models/book_notes_state.dart';
 import 'package:anx_reader/providers/bookmark.dart';
 import 'package:anx_reader/service/vault/session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -43,6 +44,23 @@ class BookNotesController extends _$BookNotesController {
 
   @override
   Future<BookNotesState> build(Book book) async {
+    final prefs = Prefs();
+    void onPaletteChanged() {
+      final current = state.value;
+      if (current == null) return;
+      final available = NoteFilterDefaults.availableColors(
+        presetColors: prefs.annotationColors,
+        notes: current.allNotes,
+      );
+      if (!listEquals(available, current.availableColors)) {
+        _emit(
+          _createState(book: book, notes: current.allNotes, previous: current),
+        );
+      }
+    }
+
+    prefs.addListener(onPaletteChanged);
+    ref.onDispose(() => prefs.removeListener(onPaletteChanged));
     final notes = await bookNoteDao.selectBookNotesByBookId(book.id);
     return _createState(book: book, notes: notes);
   }
@@ -110,7 +128,7 @@ class BookNotesController extends _$BookNotesController {
     final current = state.value;
     if (current == null) return;
     final updated = Set<String>.from(current.enabledTypeColors);
-    for (final color in notesColors) {
+    for (final color in current.availableColors) {
       final key = _filterKey(type, color);
       if (updated.contains(key)) {
         updated.remove(key);
@@ -137,7 +155,10 @@ class BookNotesController extends _$BookNotesController {
   void resetFilters() {
     final current = state.value;
     if (current == null) return;
-    final defaults = NoteFilterDefaults.initialTypeColorSelection();
+    final defaults = NoteFilterDefaults.initialTypeColorSelection(
+      presetColors: Prefs().annotationColors,
+      notes: current.allNotes,
+    );
     _emit(
       _recomputeVisible(
         current.copyWith(enabledTypeColors: defaults, showBookmarks: true),
@@ -241,9 +262,24 @@ class BookNotesController extends _$BookNotesController {
     required List<BookNote> notes,
     BookNotesState? previous,
   }) {
-    final enabledTypeColors =
-        previous?.enabledTypeColors ??
-        NoteFilterDefaults.initialTypeColorSelection();
+    final availableColors = NoteFilterDefaults.availableColors(
+      presetColors: Prefs().annotationColors,
+      notes: notes,
+    );
+    final previousColors =
+        previous?.availableColors.toSet() ?? const <String>{};
+    // Keep explicit choices for existing colors, but don't hide notes just
+    // because they use a color that only became available after the list opened.
+    final enabledTypeColors = {
+      for (final type in notesType)
+        for (final color in availableColors)
+          if (!previousColors.contains(color) ||
+              (previous?.enabledTypeColors.contains(
+                    _filterKey(type.type, color),
+                  ) ??
+                  false))
+            _filterKey(type.type, color),
+    };
     final showBookmarks = previous?.showBookmarks ?? true;
     final viewSort = previous?.viewSortMode ?? _viewSortFromPrefs();
     final exportSort = previous?.exportSortMode ?? _exportSortFromPrefs();
@@ -263,6 +299,7 @@ class BookNotesController extends _$BookNotesController {
       exportSortMode: exportSort,
       showBookmarks: showBookmarks,
       enabledTypeColors: enabledTypeColors,
+      availableColors: availableColors,
       selectedNoteIds: validSelection,
     );
   }
@@ -272,7 +309,8 @@ class BookNotesController extends _$BookNotesController {
   }
 }
 
-String _filterKey(String type, String color) => '$type#${color.toUpperCase()}';
+String _filterKey(String type, String color) =>
+    '$type#${normalizeAnnotationColor(color)}';
 
 List<BookNote> _filterAndSort(
   List<BookNote> notes,

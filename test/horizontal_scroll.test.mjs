@@ -71,12 +71,14 @@ browserTest('horizontal reading starts at the right, scrolls, crosses chapters a
     - target.getBoundingClientRect().right
   const originalInset = rightInset()
   check(renderer.start > 520, 'chapter anchor was not applied')
-  for (const mode of ['scroll', 'slide', 'horizontalScroll']) {
+  for (const mode of ['scroll', 'slide', 'cover', 'curl', 'noAnimation', 'horizontalScroll']) {
     window.changeStyle({pageTurnStyle:mode})
     await wait(330)
     check(doc() === lastDoc, 'mode switch reloaded the chapter')
     const rtl = mode === 'horizontalScroll'
-    check(renderer.vertical === rtl && renderer.scrolled === (mode !== 'slide'), 'incorrect flow: ' + mode)
+    check(renderer.vertical === rtl && renderer.scrolled === (rtl || mode === 'scroll'), 'incorrect flow: ' + mode)
+    const layered = ['slide','cover','curl'].includes(mode)
+    check(renderer.getAttribute('page-turn-mode') === (layered ? mode : 'native'), 'incorrect turn layer: ' + mode)
     const {mapRect, origin, size} = renderer.getTranslationWindow()
     const rect = mapRect(target.getBoundingClientRect())
     check(rect.left < origin + size && rect.right >= origin,

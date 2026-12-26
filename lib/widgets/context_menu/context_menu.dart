@@ -3,6 +3,8 @@ import 'package:anx_reader/utils/toast/common.dart';
 import 'dart:math' as math;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/constants/note_annotations.dart';
+import 'package:anx_reader/widgets/context_menu/annotation_color_picker_dialog.dart';
 import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/widgets/common/axis_flex.dart';
 import 'package:anx_reader/widgets/context_menu/excerpt_menu.dart';
@@ -325,10 +327,25 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
   bool _failed = false;
 
   ReaderHandle? _reader;
+  bool _pickingColor = false;
+  late final bool Function() _currentSelection;
+
   @override
   void initState() {
     super.initState();
     _reader = ReaderScope.of(context);
+    final active = _reader?.capture();
+    final player = _reader?.player;
+    final generation = player?.selectionGeneration;
+    final selected = widget.note;
+    _currentSelection = () =>
+        mounted &&
+        (active?.call() ?? true) &&
+        identical(_reader?.player, player) &&
+        generation == player?.selectionGeneration &&
+        selected.bookId == widget.note.bookId &&
+        selected.cfi == widget.note.cfi &&
+        selected.id == widget.note.id;
     WidgetsBinding.instance.addObserver(this);
     final initial = _resolveMenuPlacement(
       axis: widget.axis,
@@ -357,7 +374,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _reader?.player?.setSelectionClearLocked(false);
+    if (_currentSelection()) _reader?.player?.setSelectionClearLocked(false);
     super.dispose();
   }
 
@@ -504,13 +521,45 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
     );
   }
 
+  Future<void> _pickColor() async {
+    if (_pickingColor || _busy || !_currentSelection()) return;
+    final player = _reader?.player;
+    final generation = player?.selectionGeneration;
+    player?.setSelectionClearLocked(true);
+    setState(() => _pickingColor = true);
+    try {
+      final result = await showAnnotationColorPickerDialog(
+        context: context,
+        initialColor: annotationHexToColor(_color ?? _note.color),
+      );
+      if (result == null || !_currentSelection()) return;
+      if (result.saveAsPreset) Prefs().addAnnotationColor(result.hexColor);
+      await _commit(color: result.hexColor);
+    } finally {
+      if (_currentSelection()) {
+        player?.setSelectionClearLocked(
+          _showReaderNoteMenu || _showSearchMenu,
+          keepOverlay: true,
+        );
+        setState(() => _pickingColor = false);
+        _scheduleRecalculate();
+      } else if (player != null &&
+          player.mounted &&
+          player.selectionGeneration == generation) {
+        // A nested reader may have deactivated this selection without
+        // replacing its overlay. Never clear a newer selection.
+        player.removeOverlay();
+      }
+    }
+  }
+
   Future<void> _commit({
     String? color,
     String? type,
     String? thought,
     bool delete = false,
   }) async {
-    if (_busy) return;
+    if (_busy || !_currentSelection()) return;
     if (_editing && thought == null && !delete) {
       setState(() {
         _color = color ?? _color;
@@ -527,7 +576,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
       if (delete) {
         await widget.notes.deleteBookNoteById(_note.id!, expected: _note);
         VaultSession.device.schedule();
-        if (!mounted) return;
+        if (!_currentSelection()) return;
         player?.removeAnnotation(_note.cfi);
       } else {
         final saved = await widget.notes.commit(
@@ -537,7 +586,7 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
           thought: thought == _note.readerNote ? null : thought,
         );
         VaultSession.device.schedule();
-        if (!mounted) return;
+        if (!_currentSelection()) return;
         _note = saved;
         if (color != null || _color != null) {
           Prefs().annotationColor = saved.color;
@@ -562,125 +611,134 @@ class _ReaderSelectionMenuState extends State<ReaderSelectionMenu>
     return Positioned(
       left: _position.dx,
       top: _position.dy,
-      child: PointerInterceptor(
-        child: Stack(
-          children: [
-            GestureDetector(
-              onTap: _busy ? null : widget.onClose,
-              child: IgnorePointer(
-                ignoring: _waitingForFirstMeasurement || _busy,
-                child: Opacity(
-                  opacity: _waitingForFirstMeasurement ? 0 : 1,
-                  child: Container(
-                    key: _menuKey,
-                    color: Colors.transparent,
-                    constraints: _menuConstraints,
-                    child: AxisFlex(
-                      axis: flipAxis(widget.axis),
-                      reverse: _reverse,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AxisFlex(
-                          key: const ValueKey('selection-actions'),
-                          axis: flipAxis(widget.axis),
-                          reverse: _reverse,
-                          children: [
+      child: Offstage(
+        offstage: _pickingColor,
+        child: PointerInterceptor(
+          child: Stack(
+            children: [
+              GestureDetector(
+                onTap: _busy ? null : widget.onClose,
+                child: IgnorePointer(
+                  ignoring: _waitingForFirstMeasurement || _busy,
+                  child: Opacity(
+                    opacity: _waitingForFirstMeasurement ? 0 : 1,
+                    child: Container(
+                      key: _menuKey,
+                      color: Colors.transparent,
+                      constraints: _menuConstraints,
+                      child: AxisFlex(
+                        axis: flipAxis(widget.axis),
+                        reverse: _reverse,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AxisFlex(
+                            key: const ValueKey('selection-actions'),
+                            axis: flipAxis(widget.axis),
+                            reverse: _reverse,
+                            children: [
+                              AxisFlex(
+                                axis: widget.axis,
+                                children: [
+                                  ExcerptMenu(
+                                    annoCfi: widget.annoCfi,
+                                    annoContent: widget.annoContent,
+                                    type: _type ?? _note.type,
+                                    color: _color ?? _note.color,
+                                    onDelete: _note.id == null
+                                        ? null
+                                        : () => _commit(delete: true),
+                                    onType: (type) => _commit(type: type),
+                                    onColor: (color) => _commit(color: color),
+                                    onPickColor: _pickColor,
+                                    onClose: widget.onClose,
+                                    footnote: widget.footnote,
+                                    pdf: widget.pdf,
+                                    decoration: widget.decoration,
+                                    toggleTranslationMenu:
+                                        _toggleTranslationMenu,
+
+                                    toggleSearchMenu: _toggleSearchMenu,
+                                    onEdit: () {
+                                      _editing = true;
+                                      _toggleReaderNoteMenu(show: true);
+                                    },
+                                    axis: widget.axis,
+                                    reverse: _reverse,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          if (_failed)
+                            Material(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .errorContainer,
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Text('批注未保存，请检查存储空间或重新加载最新笔记。'),
+                              ),
+                            ),
+                          if (_showReaderNoteMenu) ...[
+                            const SizedBox.square(dimension: 10),
                             AxisFlex(
                               axis: widget.axis,
                               children: [
-                                ExcerptMenu(
-                                  annoCfi: widget.annoCfi,
-                                  annoContent: widget.annoContent,
-                                  type: _type ?? _note.type,
-                                  color: _color ?? _note.color,
-                                  onDelete: _note.id == null
-                                      ? null
-                                      : () => _commit(delete: true),
-                                  onType: (type) => _commit(type: type),
-                                  onColor: (color) => _commit(color: color),
-                                  onClose: widget.onClose,
-                                  footnote: widget.footnote,
-                                  pdf: widget.pdf,
+                                ReaderNoteMenu(
+                                  initialText: _note.readerNote ?? '',
+                                  busy: _busy,
+                                  styleChanged: _type != null || _color != null,
+                                  onChanged: () => _editing = true,
                                   decoration: widget.decoration,
-                                  toggleTranslationMenu: _toggleTranslationMenu,
-
-                                  toggleSearchMenu: _toggleSearchMenu,
-                                  onEdit: () {
-                                    _editing = true;
-                                    _toggleReaderNoteMenu(show: true);
-                                  },
                                   axis: widget.axis,
-                                  reverse: _reverse,
+
+                                  onSizeChanged: _handleReaderNoteSizeChanged,
+                                  onSave: (text) => _commit(thought: text),
                                 ),
                               ],
                             ),
                           ],
-                        ),
-                        if (_failed)
-                          Material(
-                            color: Theme.of(context).colorScheme.errorContainer,
-                            child: const Padding(
-                              padding: EdgeInsets.all(6),
-                              child: Text('批注未保存，请检查存储空间或重新加载最新笔记。'),
-                            ),
-                          ),
-                        if (_showReaderNoteMenu) ...[
-                          const SizedBox.square(dimension: 10),
-                          AxisFlex(
-                            axis: widget.axis,
-                            children: [
-                              ReaderNoteMenu(
-                                initialText: _note.readerNote ?? '',
-                                busy: _busy,
-                                styleChanged: _type != null || _color != null,
-                                onChanged: () => _editing = true,
+                          if (_showTranslationMenu) ...[
+                            const SizedBox.square(dimension: 10),
+                            Flexible(
+                              key: const ValueKey(
+                                'selection-translation-panel',
+                              ),
+                              child: TranslationMenu(
+                                content: widget.annoContent,
                                 decoration: widget.decoration,
                                 axis: widget.axis,
-
-                                onSizeChanged: _handleReaderNoteSizeChanged,
-                                onSave: (text) => _commit(thought: text),
+                                contextText: widget.contextText,
+                                onModalChanged: (open) {
+                                  _reader?.player?.setSelectionClearLocked(
+                                    open || _showReaderNoteMenu,
+                                    keepOverlay: true,
+                                  );
+                                },
                               ),
-                            ],
-                          ),
-                        ],
-                        if (_showTranslationMenu) ...[
-                          const SizedBox.square(dimension: 10),
-                          Flexible(
-                            key: const ValueKey('selection-translation-panel'),
-                            child: TranslationMenu(
-                              content: widget.annoContent,
-                              decoration: widget.decoration,
+                            ),
+                          ],
+                          if (_showSearchMenu) ...[
+                            const SizedBox.square(dimension: 10),
+                            AxisFlex(
                               axis: widget.axis,
-                              contextText: widget.contextText,
-                              onModalChanged: (open) {
-                                _reader?.player?.setSelectionClearLocked(
-                                  open || _showReaderNoteMenu,
-                                  keepOverlay: true,
-                                );
-                              },
+                              children: [
+                                SearchMenu(
+                                  query: _searchQuery,
+                                  decoration: widget.decoration,
+                                  axis: widget.axis,
+                                ),
+                              ],
                             ),
-                          ),
+                          ],
                         ],
-                        if (_showSearchMenu) ...[
-                          const SizedBox.square(dimension: 10),
-                          AxisFlex(
-                            axis: widget.axis,
-                            children: [
-                              SearchMenu(
-                                query: _searchQuery,
-                                decoration: widget.decoration,
-                                axis: widget.axis,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

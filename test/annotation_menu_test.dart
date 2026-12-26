@@ -2,6 +2,7 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/book_note.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart' show navigatorKey;
+import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/widgets/context_menu/context_menu.dart';
 import 'package:flutter/material.dart';
@@ -60,6 +61,7 @@ void main() {
     String language = "zh",
     bool labels = true,
     bool pdf = false,
+    ReaderHandle? handle,
   }) async {
     closed = 0;
     SharedPreferences.setMockInitialValues({'showActionLabels': labels});
@@ -71,6 +73,9 @@ void main() {
         locale: Locale(language),
         localizationsDelegates: L10n.localizationsDelegates,
         supportedLocales: L10n.supportedLocales,
+        builder: (context, child) => handle == null
+            ? child!
+            : ReaderScope(handle: handle, child: child!),
         home: Scaffold(
           body: Stack(
             children: [
@@ -187,6 +192,51 @@ void main() {
       expect(store.row.type, 'underline');
     },
   );
+  testWidgets(
+    'applying a custom color preserves the note and cancel has no side effect',
+    (tester) async {
+      await show(tester);
+      final l = L10n.of(tester.element(find.byIcon(Icons.palette_outlined)));
+      await tap(tester, Icons.palette_outlined);
+      await tester.tap(find.text(l.commonCancel));
+      await tester.pumpAndSettle();
+      expect(store.writes, 0);
+      expect(closed, 0);
+      await tap(tester, Icons.palette_outlined);
+      final input = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.ensureVisible(input);
+      await tester.enterText(input, '2C55E1');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l.annotationColorAddPreset));
+      await tester.pumpAndSettle();
+      expect(store.row.readerNote, 'old');
+      expect(store.row.color, '2C55E1');
+      expect(Prefs().annotationColors, contains('2C55E1'));
+      expect(store.writes, 1);
+      expect(closed, 1);
+    },
+  );
+
+  testWidgets(
+    'a nested reader invalidates the pending palette even after returning',
+    (tester) async {
+      final routes = ReaderRoutes();
+      await show(tester, handle: routes.push(2));
+      final l = L10n.of(tester.element(find.byIcon(Icons.palette_outlined)));
+      await tap(tester, Icons.palette_outlined);
+      final next = routes.push(3);
+      routes.pop(next);
+      await tester.tap(find.text(l.commonApply));
+      await tester.pumpAndSettle();
+      expect(store.writes, 0);
+      expect(closed, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('recolor applies only color and waits for success', (
     tester,
   ) async {

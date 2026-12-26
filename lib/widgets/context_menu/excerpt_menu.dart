@@ -22,7 +22,7 @@ class ExcerptMenu extends StatefulWidget {
   final String annoCfi;
   final String annoContent;
   final String? color, type;
-  final VoidCallback? onEdit, onDelete;
+  final VoidCallback? onEdit, onDelete, onPickColor;
   final ValueChanged<String>? onColor, onType;
   final Function() onClose;
   final bool footnote, pdf;
@@ -39,6 +39,7 @@ class ExcerptMenu extends StatefulWidget {
     this.color,
     this.type,
     this.onEdit,
+    this.onPickColor,
     this.onDelete,
     this.onColor,
     this.onType,
@@ -90,14 +91,12 @@ class ExcerptMenuState extends State<ExcerptMenu> {
   }
 
   Widget colorButton(String color) {
+    final index = notesColors.indexOf(color);
+    final names = L10n.of(context).colorNames.split(',');
     return iconButton(
-      label:
-          L10n.of(context).colorNames
-              .split(',')
-              .elementAtOrNull(notesColors.indexOf(color)) ??
-          color,
-      selected: widget.color == color,
-      icon: Icon(Icons.circle, color: Color(int.parse('0x88$color'))),
+      label: index >= 0 && index < names.length ? names[index] : '#$color',
+      selected: normalizeAnnotationColor(widget.color ?? '') == color,
+      icon: Icon(Icons.circle, color: annotationHexToColor(color, alpha: 0x88)),
       onPressed: () {
         widget.onColor?.call(color);
       },
@@ -113,7 +112,7 @@ class ExcerptMenuState extends State<ExcerptMenu> {
       icon: Icon(
         icon,
         color: widget.type == type
-            ? Color(int.parse('0xff${widget.color}'))
+            ? annotationHexToColor(widget.color ?? '')
             : null,
       ),
       onPressed: () {
@@ -127,6 +126,8 @@ class ExcerptMenuState extends State<ExcerptMenu> {
     final handle = ReaderScope.of(context);
     final stillHere = handle?.capture();
     final l = L10n.of(context);
+    final colors = Prefs().annotationColors;
+    final selected = normalizeAnnotationColor(widget.color ?? '', fallback: '');
     Widget annotationMenu = Container(
       padding: const EdgeInsets.all(6),
       decoration: widget.decoration,
@@ -141,7 +142,15 @@ class ExcerptMenuState extends State<ExcerptMenu> {
               icon: deleteIcon(),
             ),
           for (final type in notesType) typeButton(type.type, type.icon),
-          for (String color in notesColors) colorButton(color),
+          if (widget.onPickColor != null)
+            iconButton(
+              label: l.annotationColorPaletteTitle,
+              icon: const Icon(Icons.palette_outlined),
+              onPressed: widget.onPickColor!,
+            ),
+          for (final color in colors) colorButton(color),
+          if (selected.isNotEmpty && !colors.contains(selected))
+            colorButton(selected),
         ],
       ),
     );

@@ -19,7 +19,9 @@ enum PageTurn {
   noAnimation,
   slide,
   scroll,
-  horizontalScroll;
+  horizontalScroll,
+  curl,
+  cover;
 
   bool get isScrolling => this == scroll || this == horizontalScroll;
   bool get isRightToLeft => this == horizontalScroll;
@@ -32,10 +34,46 @@ enum PageTurn {
         return L10n.of(context).slide;
       case PageTurn.scroll:
         return L10n.of(context).scroll;
+      case PageTurn.curl:
+        return L10n.of(context).pageCurl;
+      case PageTurn.cover:
+        return L10n.of(context).pageCover;
       case PageTurn.horizontalScroll:
         return L10n.of(context).horizontalScroll;
     }
   }
+}
+
+class PageTurnStyleMenu extends StatelessWidget {
+  const PageTurnStyleMenu({super.key, required this.onSelected});
+  final ValueChanged<PageTurn> onSelected;
+
+  @override
+  Widget build(BuildContext context) => DropdownMenu<PageTurn>(
+    label: Text(L10n.of(context).readingPagePageTurningMethod),
+    initialSelection: Prefs().pageTurnStyle,
+    expandedInsets: const EdgeInsets.only(right: 5),
+    inputDecorationTheme: InputDecorationTheme(
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(50)),
+    ),
+    onSelected: (PageTurn? value) {
+      if (value != null) {
+        Prefs().pageTurnStyle = value;
+        onSelected(value);
+      }
+    },
+    dropdownMenuEntries: PageTurn.values
+        .map(
+          (e) => DropdownMenuEntry(
+            value: e,
+            label: e.getLabel(context),
+            trailingIcon: e.isRightToLeft
+                ? const Icon(Icons.west, size: 18)
+                : null,
+          ),
+        )
+        .toList(),
+  );
 }
 
 class StyleWidget extends StatefulWidget {
@@ -118,32 +156,9 @@ class StyleWidgetState extends State<StyleWidget> {
     return Row(
       children: [
         Expanded(
-          child: DropdownMenu<PageTurn>(
-            label: Text(L10n.of(context).readingPagePageTurningMethod),
-            initialSelection: Prefs().pageTurnStyle,
-            expandedInsets: const EdgeInsets.only(right: 5),
-            inputDecorationTheme: InputDecorationTheme(
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(50),
-              ),
-            ),
-            onSelected: (PageTurn? value) {
-              if (value != null) {
-                Prefs().pageTurnStyle = value;
-                widget.epubPlayerKey.currentState?.changePageTurnStyle(value);
-              }
-            },
-            dropdownMenuEntries: PageTurn.values
-                .map(
-                  (e) => DropdownMenuEntry(
-                    value: e,
-                    label: e.getLabel(context),
-                    trailingIcon: e.isRightToLeft
-                        ? const Icon(Icons.west, size: 18)
-                        : null,
-                  ),
-                )
-                .toList(),
+          child: PageTurnStyleMenu(
+            onSelected: (value) =>
+                widget.epubPlayerKey.currentState?.changePageTurnStyle(value),
           ),
         ),
         const SizedBox(width: 5),

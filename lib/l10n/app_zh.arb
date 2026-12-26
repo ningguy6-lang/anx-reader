@@ -1093,5 +1093,14 @@
   "syncVaultName": "加密保险库",
   "backupLocalName": "本地备份",
   "convertArea": "PDF 转 EPUB",
-  "readerStop": "停止朗读"
+  "readerStop": "停止朗读",
+  "pageCurl": "仿真翻页",
+  "pageCover": "覆盖翻页",
+  "annotationColorPaletteTitle": "标注调色盘",
+  "annotationColorPresetsLabel": "预设颜色（点击选择，点 × 移除）",
+  "annotationColorAddPreset": "存为预设",
+  "annotationColorResetSuccess": "已恢复默认预设颜色",
+  "annotationColorKeepAtLeastOne": "至少保留一个预设颜色",
+  "annotationColorRemovePresetTitle": "移除预设颜色",
+  "annotationColorRemovePresetConfirm": "从快捷栏移除该预设颜色？已有的标注不会受影响。"
 }

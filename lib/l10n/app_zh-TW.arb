@@ -1086,5 +1086,14 @@
   "notesJsonImportInvalid": "註解 JSON 格式無效",
   "settingsSyncWebdavUrlHint": "請輸入可寫入的目錄網址。應用程式會在其中建立 anx/ 資料夾。",
   "settingsAdvancedTrustUserCertificates": "信任使用者或自訂 CA 憑證",
-  "settingsAdvancedTrustUserCertificatesDesc": "允許使用自訂或自簽憑證的 HTTPS 連線。預設關閉。請勿在不受信任的網路中開啟。"
+  "settingsAdvancedTrustUserCertificatesDesc": "允許使用自訂或自簽憑證的 HTTPS 連線。預設關閉。請勿在不受信任的網路中開啟。",
+  "pageCurl": "仿真翻頁",
+  "pageCover": "覆蓋翻頁",
+  "annotationColorPaletteTitle": "標註調色盤",
+  "annotationColorPresetsLabel": "預設顏色（點擊選擇，點 × 移除）",
+  "annotationColorAddPreset": "存為預設",
+  "annotationColorResetSuccess": "已恢復預設顏色",
+  "annotationColorKeepAtLeastOne": "至少保留一個預設顏色",
+  "annotationColorRemovePresetTitle": "移除預設顏色",
+  "annotationColorRemovePresetConfirm": "從快捷列移除此預設顏色？已有的標註不會受影響。"
 }

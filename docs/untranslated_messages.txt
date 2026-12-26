@@ -1,45 +1,144 @@
 {
   "ar": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "de": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "es": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "fr": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "it": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "ja": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "ko": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "pt": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "ro": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "ru": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ],
 
   "tr": [
-    "storageMigrationScheduled"
+    "storageMigrationScheduled",
+    "pageCurl",
+    "pageCover",
+    "annotationColorPaletteTitle",
+    "annotationColorPresetsLabel",
+    "annotationColorAddPreset",
+    "annotationColorResetSuccess",
+    "annotationColorKeepAtLeastOne",
+    "annotationColorRemovePresetTitle",
+    "annotationColorRemovePresetConfirm"
   ]
 }
