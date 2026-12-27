@@ -37,7 +37,7 @@ void main() {
     const Locale('zh', 'CN'): '覆盖翻页',
     const Locale('zh', 'TW'): '覆蓋翻頁',
     const Locale('zh'): '覆盖翻页',
-    const Locale('zh', 'LZH'): '覆盖翻页',
+    const Locale('zh', 'LZH'): '覆頁',
     const Locale('ar'): 'تغطية الصفحة',
     const Locale('de'): 'Überdecken',
     const Locale('es'): 'Cubrir',
@@ -81,6 +81,14 @@ void main() {
           (widget) => widget is ui.AnxChoiceRow && widget.label == entry.value,
         );
         expect(cover, findsOneWidget);
+        if (entry.key == const Locale('zh', 'LZH')) {
+          expect(
+            find.byWidgetPredicate(
+              (widget) => widget is ui.AnxChoiceRow && widget.label == '卷頁',
+            ),
+            findsOneWidget,
+          );
+        }
         await tester.ensureVisible(cover);
         await tester.tap(cover);
         await tester.pumpAndSettle();
