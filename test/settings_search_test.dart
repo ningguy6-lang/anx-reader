@@ -21,6 +21,7 @@ import 'package:anx_reader/utils/platform_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -272,6 +273,8 @@ void main() {
     'AI receives only the submitted query and controlled names, returns real links',
     (tester) async {
       final requests = <http.Request>[];
+      // Linux and Windows read the plugin store instead of the native channel.
+      FlutterSecureStorage.setMockInitialValues({});
       const channel = MethodChannel('anx/voice-device');
       final messenger = tester.binding.defaultBinaryMessenger;
       final vaultCalls = <String>[];
@@ -320,6 +323,7 @@ void main() {
           );
           expect(Prefs().showVoiceAssistant, wasVisible);
           expect(vaultCalls, everyElement('contains'));
+          expect(await const FlutterSecureStorage().readAll(), isEmpty);
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
           await type(tester, '夜间模式');
