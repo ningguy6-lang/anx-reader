@@ -1,5 +1,6 @@
 ## Vault · Unreleased / 未发布
 
+- In Reader Style, switch between Chinese, Original and Custom typography. Horizontal Chinese prose now defaults to a serif face and a two-character indent. Footnote numbers keep their links without the blue underline or white box.
 - Choose a provider and model together in AI settings. Chat and cover generation have separate defaults. Prompts, tool approvals and advanced options each have a dedicated entry.
 - AI privacy now shows four permissions at a glance. Choose Selection only for questions and translation, or expand a category to set uses and check individual books. Existing book lists are preserved.
 - Choose Liquid Glass or Soft Glass in Appearance. Adjust motion, corner radius and icon stroke width. E-ink mode keeps its high contrast and turns motion off.
@@ -10,6 +11,7 @@
 - Horizontal swipes stop on a page boundary with animations disabled. Unavailable battery readings no longer interrupt reading.
 - Windows uses native window closing after cleanup. Storage moves run at startup, verify the new library and keep the original, including protected books and backup history.
 
+- 阅读页的「样式」可切换「中文优化」「原书」「自定义」。横排中文正文默认优先使用宋体，首行缩进两字。注号改为可点击的小上标，去掉蓝色下划线和白底。已指定的字体和主题保持不变。
 - AI 设置改为单列。对话和生图分别选择供应商和模型，保存后生效。提示词、工具与授权、高级设置各有独立入口。
 - AI 隐私页改为四行权限总览，新增「仅选文」快捷选择。点开分类可调整用途、直接勾选适用图书，原有权限和图书名单保留。
 - 在「外观」里切换玻璃样式、调整动效、圆角和图标线条粗细。墨水屏模式保持高对比度并关闭动效。

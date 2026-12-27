@@ -2,6 +2,7 @@ import { PageTurnController, shouldCommitCurl } from './page-curl.js'
 import { flatTurnPlan } from './flat-turn.js'
 import { sampleWallpaper, wallpaperFoldColor } from './turn-paper.js'
 import { chapterPreviewPage, loadSectionInOrder } from './chapter-curl.js'
+import { prepareTypography } from './typography.js'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -195,7 +196,16 @@ const setStylesImportant = (el, styles) => {
 
 class View {
   #destroyed = false
-  #observer = new ResizeObserver(() => this.expand())
+  #resizeFrame = null
+  #observer = new ResizeObserver(() => {
+    // A vertical inset in horizontal prose can rewrap when the iframe grows.
+    // Resize outside the observer's delivery cycle so the next size is seen.
+    if (this.#destroyed || this.#resizeFrame != null) return
+    this.#resizeFrame = requestAnimationFrame(() => {
+      this.#resizeFrame = null
+      if (!this.#destroyed) this.expand()
+    })
+  })
   #element = document.createElement('div')
   #iframe = document.createElement('iframe')
   #contentRange = document.createRange()
@@ -265,6 +275,7 @@ class View {
       this.#element.style.padding = '0'
     }
     this.#vertical = direction.vertical
+    doc.documentElement.toggleAttribute('data-anx-vertical', direction.vertical)
     this.#rtl = direction.rtl
     this.#writingMode = direction.writingMode
     return direction
@@ -291,10 +302,9 @@ class View {
         try {
           const doc = this.document
           if (!doc?.body || this.#destroyed) throw new Error('Section document unavailable')
-          afterLoad?.(doc)
-
-          // Firefox needs a visible frame for computed style.
+          // Firefox needs a visible frame to read publisher styles as well as direction.
           this.#iframe.style.display = 'block'
+          afterLoad?.(doc)
           const direction = this.updateDirection()
           this.#iframe.style.display = 'none'
 
@@ -484,6 +494,7 @@ class View {
   destroy() {
     this.#destroyed = true
     this.#observer.disconnect()
+    if (this.#resizeFrame != null) cancelAnimationFrame(this.#resizeFrame)
   }
 }
 
@@ -752,6 +763,7 @@ export class Paginator extends HTMLElement {
   }
   open(book) {
     this.bookDir = book.dir
+    this.bookLanguage = book.metadata?.language
     this.sections = book.sections
   }
   #applyBackground() {
@@ -1163,6 +1175,7 @@ export class Paginator extends HTMLElement {
   }
   #installStyleElements(doc) {
     if (!doc.head) return
+    prepareTypography(doc, this.bookLanguage)
     const before = doc.createElement('style')
     const after = doc.createElement('style')
     doc.head.prepend(before)

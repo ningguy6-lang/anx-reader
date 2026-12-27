@@ -231,6 +231,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
         sideMargin: ${style.sideMargin},
         letterSpacing: ${style.letterSpacing},
         textIndent: ${style.indent},
+        autoIndent: ${style.autoIndent},
+        chineseTypography: ${Prefs().chineseTypography},
         maxColumnCount: ${style.maxColumnCount},
         columnThreshold: ${style.columnThreshold},
         writingMode: '${Prefs().writingMode.code}',

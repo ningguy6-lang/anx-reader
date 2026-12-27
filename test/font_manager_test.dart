@@ -150,11 +150,11 @@ void main() {
       _picked(_bold),
     ])).fonts;
     final prefs = Prefs();
-    expect(prefs.readingFontFor(1), FontModel.book);
+    expect(prefs.readingFontFor(1), FontModel.automatic);
     final revision = prefs.readingFontRevision.value;
     await prefs.setFontFor(FontScope.app, faces.last);
     expect(prefs.readingFontRevision.value, revision);
-    expect(prefs.readingFontFor(1), FontModel.book);
+    expect(prefs.readingFontFor(1), FontModel.automatic);
     await prefs.setFontFor(FontScope.reading, faces.first);
     await prefs.setFontFor(FontScope.book, faces.last, bookId: 1);
     await prefs.setFontFor(FontScope.book, FontModel.book, bookId: 3);
@@ -184,7 +184,7 @@ void main() {
     await prefs.forgetFont(faces.last.path);
     expect(prefs.prefs.containsKey('readingFont.book.1'), isFalse);
     await prefs.forgetFont(faces.first.path);
-    expect(prefs.readingFontFor(1), FontModel.book);
+    expect(prefs.readingFontFor(1), FontModel.automatic);
     expect(prefs.readingFontFor(4), FontModel.system);
     await expectLater(
       prefs.setFontFor(FontScope.book, faces.first),
@@ -229,6 +229,13 @@ void main() {
     }, _LocalHttp());
     await prefs.setFontFor(FontScope.book, null, bookId: 45);
     expect(style(45)['fontName'], 'system');
+    await prefs.setFontFor(FontScope.reading, FontModel.automatic);
+    await prefs.setFontFor(FontScope.book, FontModel.book, bookId: 45);
+    await prefs.initPrefs();
+    expect(style(12)['fontName'], 'auto');
+    expect(style(12)['fontPath'], '');
+    expect(style(45)['fontName'], 'book');
+    expect(style(45)['fontPath'], '');
   });
 
   testWidgets(
@@ -272,7 +279,7 @@ void main() {
         () => find.byType(LinearProgressIndicator).evaluate().isEmpty,
       );
       final face = Prefs().bookFont(42)!;
-      expect(Prefs().font, FontModel.book);
+      expect(Prefs().font, FontModel.automatic);
       expect(Prefs().appFont, isNull);
       expect(FontLibrary.fileOf(face).existsSync(), isTrue);
       await tester.enterText(find.byType(TextField), face.label);
@@ -286,7 +293,7 @@ void main() {
       );
       expect(FontLibrary.fileOf(face).existsSync(), isFalse);
       expect(_bold.existsSync(), isTrue);
-      expect(Prefs().readingFontFor(42), FontModel.book);
+      expect(Prefs().readingFontFor(42), FontModel.automatic);
     },
   );
 
@@ -325,6 +332,10 @@ void main() {
       }
 
       Finder choice(String path) => find.byKey(ValueKey('font-choice-$path'));
+      await tap(choice('book'));
+      expect(Prefs().font, FontModel.book);
+      await tap(choice('auto'));
+      expect(Prefs().font, FontModel.automatic);
       await tap(choice('system'));
       expect(Prefs().font, FontModel.system);
       await tap(find.text('单本阅读'));

@@ -10,6 +10,7 @@ import 'package:anx_reader/models/book_style.dart';
 import 'package:anx_reader/page/reader_handle.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/custom_css_editor.dart';
+import 'package:anx_reader/widgets/reading_page/widgets/typography_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
 
@@ -69,42 +70,28 @@ class StyleSettings extends StatefulWidget {
 class _StyleSettingsState extends State<StyleSettings> {
   @override
   Widget build(BuildContext context) {
-    Widget useBookStylesSwitch() {
-      return SwitchListTile(
-        title: Text(L10n.of(context).useBookStyles),
-        subtitle: Text(
-          L10n.of(context).useBookStylesDescription,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        value: Prefs().useBookStyles,
-        onChanged: (bool value) {
-          setState(() {
-            Prefs().useBookStyles = value;
-            ReaderScope.of(context)?.player?.changeStyle(Prefs().bookStyle);
-          });
-        },
-      );
-    }
-
     Widget textIndent(BookStyle bookStyle, StateSetter setState) {
       bool enabled = !Prefs().useBookStyles;
+      final chinese = Prefs().chineseTypography;
       return StyleSlider(
         icon: Icons.format_indent_increase,
         label: L10n.of(context).readingPageIndent,
-        value: bookStyle.indent,
+        value: chinese && bookStyle.autoIndent ? -1 : bookStyle.indent,
         onChanged: (double value) {
           setState(() {
-            bookStyle.indent = value;
+            bookStyle.indent = value == -1 ? null : value;
             ReaderScope.of(context)?.player?.changeStyle(bookStyle);
             Prefs().saveBookStyleToPrefs(bookStyle);
           });
         },
-        min: -0.5,
+        min: chinese ? -1 : -0.5,
         max: 8,
-        divisions: 17,
-        labelFormatter: (value) => value < 0
-            ? L10n.of(context).readingPageIndentNoChange
-            : value.toStringAsFixed(1),
+        divisions: chinese ? 18 : 17,
+        labelFormatter: (value) {
+          if (value == -1) return L10n.of(context).readingPageAuto;
+          if (value < 0) return L10n.of(context).readingPageIndentNoChange;
+          return value.toStringAsFixed(1);
+        },
         enabled: enabled,
       );
     }
@@ -329,10 +316,11 @@ class _StyleSettingsState extends State<StyleSettings> {
       padding: const EdgeInsets.all(8.0),
       child: Column(
         children: [
-          SettingFocus.mark(
-            context,
-            L10n.of(context).useBookStyles,
-            useBookStylesSwitch(),
+          TypographySelector(
+            onChanged: () {
+              setState(() {});
+              ReaderScope.of(context)?.player?.changeStyle(null);
+            },
           ),
           const Divider(),
           sliders(),

@@ -77,6 +77,8 @@ String generateUrl(
     'spacing': bookStyle.lineHeight,
     'paragraphSpacing': bookStyle.paragraphSpacing,
     'textIndent': bookStyle.indent,
+    'autoIndent': bookStyle.autoIndent,
+    'chineseTypography': Prefs().chineseTypography,
     'fontColor': '#$textColor',
     'backgroundColor': '#$backgroundColor',
     'topMargin': Prefs().readingInfo.header.reserve(bookStyle.topMargin),

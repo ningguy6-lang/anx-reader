@@ -1,19 +1,30 @@
-const getTypes = el => new Set(el?.getAttributeNS?.('http://www.idpf.org/2007/ops', 'type')?.split(' '))
-const getRoles = el => new Set(el?.getAttribute?.('role')?.split(' '))
+const getTypes = el => new Set((el?.getAttributeNS?.('http://www.idpf.org/2007/ops', 'type')
+    ?? el?.getAttribute?.('epub:type'))?.split(/\s+/))
+const getRoles = el => new Set(el?.getAttribute?.('role')?.split(/\s+/))
 
 const isSuper = el => {
     const { verticalAlign } = getComputedStyle(el)
-    return verticalAlign === 'super' || /^\d/.test(verticalAlign)
+    return verticalAlign === 'super' || parseFloat(verticalAlign) > 0
 }
 
 const refTypes = ['biblioref', 'glossref', 'noteref']
 const refRoles = ['doc-biblioref', 'doc-glossref', 'doc-noteref']
-const isFootnoteReference = a => {
+const linksToNote = a => {
+    const href = a.getAttribute('href')
+    if (!href?.startsWith('#')) return false
+    const target = a.ownerDocument.getElementById(href.slice(1))
+    return ['footnote', 'endnote', 'note'].includes(getReferencedType(target))
+}
+
+export const isFootnoteReference = a => {
     const types = getTypes(a)
     const roles = getRoles(a)
+    const backlink = types.has('backlink') || roles.has('doc-backlink')
     return {
-        yes: refRoles.some(r => roles.has(r)) || refTypes.some(t => types.has(t)),
-        maybe: () => !types.has('backlink') && !roles.has('doc-backlink')
+        backlink,
+        yes: !backlink && (refRoles.some(r => roles.has(r))
+            || refTypes.some(t => types.has(t)) || linksToNote(a)),
+        maybe: () => !backlink
             && (isSuper(a) || a.children.length === 1 && isSuper(a.children[0])
                 || isSuper(a.parentElement)),
     }

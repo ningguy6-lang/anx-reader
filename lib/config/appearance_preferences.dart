@@ -109,7 +109,7 @@ mixin _AppearancePreferences on _PreferencesBase {
     }
   }
 
-  FontModel get font => _storedFont('font') ?? FontModel.book;
+  FontModel get font => _storedFont('font') ?? FontModel.automatic;
   FontModel? bookFont(int bookId) => _storedFont('$_bookFontPrefix$bookId');
   FontModel readingFontFor(int? bookId) =>
       (bookId == null ? null : bookFont(bookId)) ?? font;
@@ -285,14 +285,23 @@ mixin _AppearancePreferences on _PreferencesBase {
     return prefs.getBool('openBookAnimation') ?? true;
   }
 
-  set useBookStyles(bool status) {
-    prefs.setBool('useBookStyles', status);
+  ReadingTypography get readingTypography {
+    final stored = prefs.get('readingTypography');
+    return ReadingTypography.values.firstWhere(
+      (mode) => mode.name == stored,
+      orElse: () => prefs.get('useBookStyles') == true
+          ? ReadingTypography.original
+          : ReadingTypography.chinese,
+    );
+  }
+
+  set readingTypography(ReadingTypography mode) {
+    prefs.setString('readingTypography', mode.name);
     notifyListeners();
   }
 
-  bool get useBookStyles {
-    return prefs.getBool('useBookStyles') ?? false;
-  }
+  bool get useBookStyles => readingTypography == ReadingTypography.original;
+  bool get chineseTypography => readingTypography == ReadingTypography.chinese;
 
   set readingInfo(ReadingInfoModel info) {
     prefs.setString('readingInfo', jsonEncode(info.toJson()));

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+enum ReadingTypography { chinese, original, custom }
+
 class BookStyle {
   static const minFont = 0.8, minLine = 1.15, maxScale = 3.0;
   static double scale(num value, double min, double fallback) =>
@@ -17,7 +19,12 @@ class BookStyle {
   double sideMargin;
   double topMargin;
   double bottomMargin;
-  double indent;
+  // A manually chosen zero must remain distinct from automatic indentation.
+  double? _indent;
+  double get indent => _indent ?? 0;
+  set indent(double? value) => _indent = value;
+  bool get autoIndent => _indent == null;
+
   int maxColumnCount;
   double headingFontSize;
   double columnThreshold;
@@ -33,7 +40,7 @@ class BookStyle {
     this.sideMargin = 6.0,
     this.topMargin = 90.0,
     this.bottomMargin = 50.0,
-    this.indent = 0,
+    this._indent,
     this.maxColumnCount = 0,
     this.headingFontSize = 1.0,
     this.columnThreshold = 720.0,
@@ -69,7 +76,7 @@ class BookStyle {
       sideMargin: sideMargin ?? this.sideMargin,
       topMargin: topMargin ?? this.topMargin,
       bottomMargin: bottomMargin ?? this.bottomMargin,
-      indent: indent ?? this.indent,
+      indent: indent ?? _indent,
       maxColumnCount: maxColumnCount ?? this.maxColumnCount,
       headingFontSize: headingFontSize ?? this.headingFontSize,
       columnThreshold: columnThreshold ?? this.columnThreshold,
@@ -89,36 +96,21 @@ class BookStyle {
       'topMargin': topMargin,
       'bottomMargin': bottomMargin,
       'indent': indent,
+      'autoIndent': autoIndent,
       'maxColumnCount': maxColumnCount,
       'headingFontSize': headingFontSize,
       'columnThreshold': columnThreshold,
     };
   }
 
-  String toJson() {
-    return '''
-    {
-      "fontSize": $fontSize,
-      "fontFamily": "$fontFamily",
-      "fontWeight": $fontWeight,
-      "lineHeight": $lineHeight,
-      "letterSpacing": $letterSpacing,
-      "wordSpacing": $wordSpacing,
-      "paragraphSpacing": $paragraphSpacing,
-      "sideMargin": $sideMargin,
-      "topMargin": $topMargin,
-      "bottomMargin": $bottomMargin,
-      "indent": $indent,
-      "maxColumnCount": $maxColumnCount,
-      "headingFontSize": $headingFontSize,
-      "columnThreshold": $columnThreshold
-    }
-    ''';
-  }
+  String toJson() => jsonEncode(toMap());
 
   factory BookStyle.fromJson(String json) {
     Map<String, dynamic> data = jsonDecode(json);
     final fontsSize = double.tryParse(data['fontSize'].toString()) ?? 1.4;
+    final indent = double.tryParse(data['indent'].toString()) ?? 0.0;
+    // Older profiles only stored a number, with zero as the default.
+    final autoIndent = data['autoIndent'] as bool? ?? (indent == 0);
     double paragraphSpacing = data['paragraphSpacing'] is String
         ? double.parse(data['paragraphSpacing'])
         : data['paragraphSpacing'];
@@ -153,11 +145,7 @@ class BookStyle {
       bottomMargin: data['bottomMargin'] is String
           ? double.parse(data['bottomMargin'])
           : data['bottomMargin'],
-      indent: data['indent'] == null
-          ? 0
-          : data['indent'] is String
-          ? double.parse(data['indent'])
-          : data['indent'],
+      indent: autoIndent ? null : indent,
       maxColumnCount: data['maxColumnCount'] == null
           ? 0
           : data['maxColumnCount'] is String

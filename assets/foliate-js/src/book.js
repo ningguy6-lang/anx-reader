@@ -5,6 +5,7 @@ import './view.js'
 import { buildTOCWithProgress } from './progress.js'
 import { TTS } from './tts.js'
 import { FootnoteHandler } from './footnotes.js'
+import { chineseStyles, linkStyles } from './typography.js'
 import { Overlayer } from './overlayer.js'
 import { collapse, compare, fromRange, toRange } from './epubcfi.js'
 import { configure, ZipReader, BlobReader, TextWriter, BlobWriter } from './vendor/zip.js'
@@ -986,33 +987,16 @@ const getView = async file => {
   return view
 }
 
-// Resolve link contrast against the reader background, including custom themes.
-const linkStyle = (background, image) => {
-  const match = /^#([0-9a-f]{6})$/i.exec(background)
-  const backing = !match || (image && image !== 'none')
-  const luminance = hex => {
-    const channels = hex.match(/../g).map(c => {
-      const x = parseInt(c, 16) / 255
-      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
-    })
-    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
-  }
-  const y = luminance(match?.[1] ?? 'ffffff')
-  const candidate = y < 0.18 ? '7ab8ff' : '1a5fb4'
-  const link = luminance(candidate)
-  const contrast = (Math.max(y, link) + 0.05) / (Math.min(y, link) + 0.05)
-  const color = contrast >= 4.5 ? '#' + candidate : y < 0.18 ? '#fff' : '#000'
-  return 'color:' + color + ' !important;text-decoration:underline !important;' +
-    (backing ? 'background-color:#' + (match?.[1] ?? 'ffffff') + ' !important;' : '')
-}
 const getCSS = ({ fontSize,
-  fontName,
+  fontName = 'auto',
   fontPath,
   fontWeight,
   letterSpacing,
   spacing,
-  textIndent,
-  paragraphSpacing,
+  textIndent = 0,
+  autoIndent = textIndent === 0,
+  chineseTypography = true,
+  paragraphSpacing = 1,
   fontColor,
   backgroundColor,
   justify,
@@ -1030,7 +1014,7 @@ const getCSS = ({ fontSize,
 
   fontSize = Math.min(3, Math.max(0.8, Number.isFinite(+fontSize) ? +fontSize : 1.4))
   spacing = Math.min(3, Math.max(1.15, Number.isFinite(+spacing) ? +spacing : 1.8))
-  const fontFamily = fontName === 'book' ? '' :
+  const fontFamily = fontName === 'auto' || fontName === 'book' ? '' :
     fontName === 'system' ? 'font-family: system-ui !important;' :
       `font-family: ${fontName} !important;`
 
@@ -1044,11 +1028,11 @@ const getCSS = ({ fontSize,
   // Some CSS selectors are inspired by https://github.com/readest/foliate-js
   return `
     @namespace epub "http://www.idpf.org/2007/ops";
-    @font-face {
+    ${fontPath ? `@font-face {
       font-family: ${fontName};
       src: url('${fontPath}');
       font-display: swap;
-    }
+    }` : ''}
 
     html {
         ${writingModeCSS}
@@ -1086,16 +1070,13 @@ const getCSS = ({ fontSize,
         // width: initial !important;
     }
 
-    a:link, a:visited {
-        ${linkStyle(backgroundColor, backgroundImage)}
-    }
-    
+    ${linkStyles(backgroundColor, backgroundImage, useBookStyles)}
+
     a > img {
         font-size: ${fontSize}em !important;
     }
 
     * {
-        // line-height: ${spacing}em !important;
         ${fontFamily}
     }
 
@@ -1126,7 +1107,7 @@ const getCSS = ({ fontSize,
     }
     `}
 
-    p, li, blockquote, dd, div:not(:has(*:not(b, a, em, i, strong, u, span))), font {
+    p, li, blockquote, dd, div:where(:not(:has(*:not(b, a, em, i, strong, u, span)))), font {
         color: ${fontColor} !important;
         ${useBookStyles ? '' : `line-height: ${spacing} !important;`}
         ${useBookStyles ? '' : `font-weight: ${fontWeight} !important;`}
@@ -1243,6 +1224,9 @@ const getCSS = ({ fontSize,
         display: none;
     }
     
+    ${chineseTypography && !useBookStyles ? chineseStyles({
+      fontName, textIndent, autoIndent, paragraphSpacing, textAlign,
+    }) : ''}
     ${customCSSEnabled && customCSS ? customCSS : ''}
 `}
 
@@ -1329,85 +1313,50 @@ const readingFeaturesDocHandler = (doc) => {
 
 
 const footnoteDialog = document.getElementById('footnote-dialog')
+const footnoteContent = footnoteDialog.querySelector('main')
 footnoteDialog.style.display = 'none'
-footnoteDialog.addEventListener('click', () => {
-  // display none
+
+const discardFootnote = () => {
   footnoteDialog.style.display = 'none'
-  callFlutter("onFootnoteClose")
-})
+  footnoteContent.firstElementChild?.close?.()
+  footnoteContent.replaceChildren()
+  globalThis.footnoteSelection = null
+}
 
-const replaceFootnote = (view) => {
+// The reader uses an ordinary floating panel so a tap on the page dismisses
+// it without blocking text selection or turning a page.
+window.isFootNoteOpen = () => footnoteDialog.style.display === 'block'
+window.closeFootNote = () => {
+  if (!window.isFootNoteOpen()) return
+  discardFootnote()
+  callFlutter('onFootnoteClose')
+}
+footnoteDialog.addEventListener('click', window.closeFootNote)
+
+const styleFootnote = renderer => {
+  renderer.setStyles(getCSS({ ...style, justify: true, hyphenate: true, backgroundImage: 'none' }))
+  footnoteDialog.style.backgroundColor = style.backgroundColor.slice(0, 7) + 'f5'
+}
+
+const replaceFootnote = view => {
   clearSelection()
-  footnoteDialog.querySelector('main').replaceChildren(view)
-
-  view.addEventListener('load', (e) => {
+  discardFootnote()
+  footnoteContent.append(view)
+  view.addEventListener('load', e => {
+    if (view.parentElement !== footnoteContent) return
     const { doc, index } = e.detail
     globalThis.footnoteSelection = () => handleSelection(view, doc, index)
     setSelectionHandler(view, doc, index)
-    // convertChineseHandler(convertChineseMode, doc)
     readingFeaturesDocHandler(doc)
     doc.__isFootNote = true
-
-
-    setTimeout(() => {
-      const dialog = document.getElementById('footnote-dialog')
-      const content = document.querySelector("#footnote-dialog > main > foliate-view")
-        .shadowRoot.querySelector("foliate-paginator")
-        .shadowRoot.querySelector("#container > div > iframe")
-
-      dialog.style.display = 'block'
-
-      // dialog.style.width = 'auto'
-      // dialog.style.height = 'auto'
-
-      // const contentWidth = content.clientWidth
-      // const contentHeight = content.clientHeight
-
-      // const squareSize = contentWidth * contentHeight
-
-      // dialog.style.height = 100 + 'px'
-      // dialog.style.width = squareSize / 100 + 'px'
-
-      // if (squareSize > window.innerWidth * 100 * 0.8) {
-      //   dialog.style.width = window.innerWidth * 0.8 + 'px'
-      //   dialog.style.height = squareSize / (window.innerWidth * 3.0) + 'px'
-      // }
-
-      //dialog.style.width = `${Math.min(Math.max(contentWidth, 200), window.innerWidth * 0.8)}px`
-      //dialog.style.height = `${Math.min(Math.max(contentHeight, 100), window.innerHeight * 0.8)}px`
-    }, 0)
   })
-
   const { renderer } = view
   renderer.setAttribute('flow', 'scrolled')
   renderer.setAttribute('gap', '5%')
-  renderer.setAttribute('top-margin', '0px')
-  renderer.setAttribute('bottom-margin', '0px')
-  const footNoteStyle = {
-    fontSize: style.fontSize,
-    fontName: style.fontName,
-    fontPath: style.fontPath,
-    letterSpacing: style.letterSpacing,
-    spacing: style.spacing,
-    textIndent: style.textIndent,
-    fontColor: style.fontColor,
-    backgroundColor: 'transparent',
-    justify: true,
-    textAlign: style.textAlign,
-    hyphenate: true,
-    customCSS: style.customCSS,
-    customCSSEnabled: style.customCSSEnabled,
-    writingMode: style.writingMode,
-    useBookStyles: style.useBookStyles,
-    headingFontSize: style.headingFontSize,
-  }
-  renderer.setStyles(getCSS(footNoteStyle))
-  // set background color of dialog
-  // if #rrggbbaa, replace aa to ee
-  footnoteDialog.style.backgroundColor = style.backgroundColor.slice(0, 7) + '33'
+  renderer.setAttribute('top-margin', '8px')
+  renderer.setAttribute('bottom-margin', '8px')
+  styleFootnote(renderer)
 }
-footnoteDialog.addEventListener('click', e =>
-  e.target === footnoteDialog ? footnoteDialog.close() : null)
 
 class Reader {
   annotations = new Map()
@@ -1432,7 +1381,7 @@ class Reader {
     })
     this.#footnoteHandler.addEventListener('render', e => {
       const { view } = e.detail
-      footnoteDialog.showModal()
+      if (view.parentElement === footnoteContent) footnoteDialog.style.display = 'block'
     })
     this.#originalContent = null
   }
@@ -2008,29 +1957,8 @@ const setStyle = (oldStyle) => {
   style.pageTurnStyle !== 'noAnimation' ? reader.view.renderer.setAttribute('animated', 'true')
     : reader.view.renderer.removeAttribute('animated')
 
-  const newStyle = {
-    fontSize: style.fontSize,
-    fontName: style.fontName,
-    fontPath: style.fontPath,
-    fontWeight: style.fontWeight,
-    letterSpacing: style.letterSpacing,
-    spacing: style.spacing,
-    paragraphSpacing: style.paragraphSpacing,
-    textIndent: style.textIndent,
-    fontColor: style.fontColor,
-    backgroundColor: style.backgroundColor,
-    justify: style.justify,
-    textAlign: style.textAlign,
-    hyphenate: style.hyphenate,
-    writingMode: style.writingMode,
-    backgroundImage: style.backgroundImage,
-    flow: flow !== 'paginated',
-    customCSS: style.customCSS,
-    customCSSEnabled: style.customCSSEnabled,
-    useBookStyles: style.useBookStyles,
-    headingFontSize: style.headingFontSize
-  }
-  reader.view.renderer.setStyles?.(getCSS(newStyle))
+  reader.view.renderer.setStyles?.(getCSS(style))
+  if (window.isFootNoteOpen()) styleFootnote(footnoteContent.firstElementChild.renderer)
 
   if (!style.useBookStyles && style.fontColor) {
     fixHeadingColor(style.fontColor)
@@ -2380,14 +2308,6 @@ window.getChapterContentByHref = async (href, opts) =>
 
 // window.convertChinese = (mode) => reader.convertChinese(mode)
 
-
-window.isFootNoteOpen = () => footnoteDialog.getAttribute('style').includes('display: block')
-
-window.closeFootNote = () => {
-  // set zindex to 0
-  footnoteDialog.style.display = 'none'
-  callFlutter("onFootnoteClose")
-}
 
 window.readingFeatures = (rules) => {
   readingRules = { ...readingRules, ...rules }

@@ -258,7 +258,11 @@ List<SettingLink> settingsIndex(BuildContext context) {
         add(l.codeHighlightTheme, '代码高亮 代码主题 code highlight');
         add(l.readingPageHeaderSettings, '页眉 顶部 进度 电量 时间 章节 标题 阅读信息 header');
         add(l.readingPageFooterSettings, '页脚 底部 进度 电量 时间 页码 阅读信息 footer');
-        add(l.useBookStyles, '原书样式 原版排版 原始格式 出版社样式 自带样式 原书排版');
+        add(
+          l.readingTypography,
+          '${l.typographyChinese} ${l.typographyOriginal} ${l.useBookStyles} 中文排版 原书样式 原版排版 原始格式 出版社样式 自带样式 原书排版 宋体 注号',
+          page: layout,
+        );
         add(l.readingPageIndent, '首行缩进 段首 空两格 indent');
         add(
           l.readingPageSideMargin,

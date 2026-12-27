@@ -14,6 +14,7 @@ import 'package:anx_reader/dao/theme.dart';
 import 'package:anx_reader/models/read_theme.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/widgets/reading_page/widgets/bgimg_selector.dart';
+import 'package:anx_reader/widgets/reading_page/widgets/typography_selector.dart';
 import 'package:flutter/material.dart';
 
 import 'theme_editor.dart';
@@ -213,6 +214,11 @@ class StyleWidgetState extends State<StyleWidget> {
       padding: const EdgeInsets.all(3.0),
       child: Column(
         children: [
+          TypographySelector(
+            onChanged: () =>
+                widget.epubPlayerKey.currentState?.changeStyle(null),
+          ),
+          const SizedBox(height: 6),
           SettingFocus.mark(
             context,
             L10n.of(context).readingPageFontSize,

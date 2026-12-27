@@ -1,4 +1,3 @@
-import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/theme.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
@@ -45,27 +44,15 @@ class _ReadingLayoutPageState extends State<ReadingLayoutPage> {
       appBar: AppBar(title: Text(l.readingPageStyle)),
       body: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Column(
-          children: [
-            SwitchListTile(
-              title: Text(l.useBookStyles),
-              subtitle: Text(l.useBookStylesDescription),
-              value: Prefs().useBookStyles,
-              onChanged: (value) =>
-                  setState(() => Prefs().useBookStyles = value),
-            ),
-            const SizedBox(height: 16),
-            FutureBuilder(
-              future: _themes,
-              builder: (context, snapshot) => StyleWidget(
-                showTitle: false,
-                themes: snapshot.data ?? const [],
-                epubPlayerKey: epubPlayerKey,
-                setCurrentPage: _open,
-                hideAppBarAndBottomBar: () {},
-              ),
-            ),
-          ],
+        child: FutureBuilder(
+          future: _themes,
+          builder: (context, snapshot) => StyleWidget(
+            showTitle: false,
+            themes: snapshot.data ?? const [],
+            epubPlayerKey: epubPlayerKey,
+            setCurrentPage: _open,
+            hideAppBarAndBottomBar: () {},
+          ),
         ),
       ),
     );

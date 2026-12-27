@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:anx_reader/enums/ai_prompts.dart';
 import 'package:anx_reader/page/settings_page/more_settings_page.dart';
@@ -13,6 +15,10 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/widgets/reading_page/style_widget.dart';
 import 'package:anx_reader/widgets/reading_page/theme_editor.dart';
 import 'package:anx_reader/models/book_style.dart';
+import 'package:anx_reader/service/book_player/book_player_server.dart';
+import 'package:anx_reader/utils/webView/generate_url.dart';
+import 'package:anx_reader/widgets/common/reader_slider.dart';
+import 'package:anx_reader/widgets/reading_page/more_settings/style_settings.dart';
 import 'package:anx_reader/page/settings_page/appearance.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:flutter/material.dart';
@@ -162,6 +168,87 @@ void main() {
     expect(style.lineHeight, BookStyle.minLine);
     expect(style.fontSize, BookStyle.minFont);
   });
+  test('old typography, explicit zero and reader startup agree', () async {
+    final legacy = BookStyle(fontSize: 1.7).toMap()..remove('autoIndent');
+    SharedPreferences.setMockInitialValues({
+      'useBookStyles': true,
+      'readStyle': jsonEncode(legacy),
+    });
+    final prefs = Prefs();
+    await prefs.initPrefs();
+    expect(prefs.readingTypography, ReadingTypography.original);
+    await Server().start();
+    addTearDown(Server().stop);
+    Map<String, dynamic> initialStyle() => jsonDecode(
+      Uri.parse(generateUrl('/test.epub', '')).queryParameters['style']!,
+    );
+    expect(initialStyle()['useBookStyles'], isTrue);
+    expect(initialStyle()['chineseTypography'], isFalse);
+    prefs.readingTypography = ReadingTypography.chinese;
+    await prefs.initPrefs();
+    expect(initialStyle()['chineseTypography'], isTrue);
+    expect(initialStyle()['fontSize'], 1.7);
+    expect(initialStyle()['autoIndent'], isTrue);
+    final manual = prefs.bookStyle.copyWith(indent: 0);
+    await prefs.saveBookStyleToPrefs(manual.copyWith(fontSize: 1.8));
+    expect(initialStyle()['textIndent'], 0);
+    expect(initialStyle()['autoIndent'], isFalse);
+    prefs.readingTypography = ReadingTypography.custom;
+    expect(initialStyle()['useBookStyles'], isFalse);
+    expect(initialStyle()['chineseTypography'], isFalse);
+    legacy['indent'] = '1.5';
+    expect(BookStyle.fromJson(jsonEncode(legacy)).autoIndent, isFalse);
+  });
+  testWidgets(
+    'typography switches preserve zoom and support flush paragraphs',
+    (t) async {
+      final prefs = Prefs();
+      expect(prefs.readingTypography, ReadingTypography.chinese);
+      await prefs.saveBookStyleToPrefs(BookStyle(fontSize: 1.7));
+      await t.pumpWidget(
+        shell(
+          SingleChildScrollView(
+            child: StyleWidget(
+              themes: [entry(1), entry(2)],
+              epubPlayerKey: GlobalKey<EpubPlayerState>(),
+              setCurrentPage: (_) {},
+              hideAppBarAndBottomBar: () {},
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      ReaderSlider slider() =>
+          t.widget<ReaderSlider>(find.byType(ReaderSlider).first);
+      expect(slider().value, 1.7);
+      await t.tap(find.text('原书'));
+      await t.pumpAndSettle();
+      expect(prefs.useBookStyles, isTrue);
+      expect(slider().onChanged, isNull);
+      await t.tap(find.text('自定义'));
+      await t.pumpAndSettle();
+      expect(prefs.readingTypography, ReadingTypography.custom);
+      expect(slider().onChanged, isNotNull);
+      expect(slider().value, 1.7);
+      await t.pumpWidget(
+        shell(const SingleChildScrollView(child: StyleSettings())),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('中文优化'));
+      await t.pumpAndSettle();
+      expect(prefs.chineseTypography, isTrue);
+      expect(slider().value, -1);
+      slider().onChanged!(0);
+      await t.pumpAndSettle();
+      expect(slider().value, 0);
+      expect(prefs.bookStyle.autoIndent, isFalse);
+      slider().onChanged!(-1);
+      await t.pumpAndSettle();
+      expect(prefs.bookStyle.autoIndent, isTrue);
+      expect(prefs.bookStyle.fontSize, 1.7);
+      expect(t.takeException(), isNull);
+    },
+  );
   testWidgets('cancel color does not change draft or original', (t) async {
     final initial = entry(3);
     await t.pumpWidget(shell(ThemeEditor(initial)));

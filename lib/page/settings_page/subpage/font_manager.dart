@@ -214,6 +214,7 @@ class _FontManagerPageState extends ConsumerState<FontManagerPage> {
     final options =
         <FontModel?>[
               if (_scope == FontScope.book) null,
+              if (_scope == FontScope.reading) FontModel.automatic,
               if (_scope != FontScope.app) FontModel.book,
               FontModel.system,
               ..._recent.where(all.contains),
@@ -453,6 +454,11 @@ class _FontSample extends StatelessWidget {
                 return const SizedBox(
                   height: 32,
                   child: Center(child: LinearProgressIndicator()),
+                );
+              }
+              if (face == FontModel.automatic) {
+                return Text(
+                  Prefs().chineseTypography ? '横排中文正文优先使用宋体' : '保留书中的原始字体',
                 );
               }
               return Text(

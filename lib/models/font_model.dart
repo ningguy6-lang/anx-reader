@@ -14,6 +14,7 @@ class FontModel {
     required this.path,
   });
 
+  static const automatic = FontModel(label: '跟随排版', name: 'auto', path: 'auto');
   static const book = FontModel(label: '跟随原书', name: 'book', path: 'book');
   static const system = FontModel(
     label: '系统字体',
@@ -34,7 +35,7 @@ class FontModel {
   final String name;
   final String path;
 
-  bool get isLocal => name != 'book' && name != 'system';
+  bool get isLocal => name != 'auto' && name != 'book' && name != 'system';
   String get readerPath {
     if (!isLocal) return '';
     final encoded = Uri.encodeComponent(path).replaceAll("'", '%27');
@@ -50,6 +51,7 @@ class FontModel {
 
   factory FontModel.fromJson(String encoded) {
     final json = jsonDecode(encoded) as Map<String, dynamic>;
+    if (json['name'] == 'auto') return automatic;
     if (json['name'] == 'book') return book;
     if (json['name'] == 'system') return system;
     return FontModel.local(json['label'] as String, json['path'] as String);

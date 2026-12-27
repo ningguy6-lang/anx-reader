@@ -232,6 +232,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('search opens the typography selector without an open book', (
+    tester,
+  ) async {
+    await open(tester, settingsOnly: true);
+    final l = L10n.of(tester.element(input));
+    await type(tester, l.typographyChinese);
+    await tester.tap(find.widgetWithText(ListTile, l.readingTypography));
+    await tester.pumpAndSettle();
+    final selector = find.byKey(
+      ValueKey('setting-match-${l.readingTypography}'),
+    );
+    expect(selector, findsOneWidget);
+    await tester.tap(
+      find.descendant(of: selector, matching: find.text(l.typographyOriginal)),
+    );
+    await tester.pumpAndSettle();
+    expect(Prefs().useBookStyles, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'English app still matches translated labels without reading library data',
     (tester) async {
