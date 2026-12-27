@@ -1,4 +1,6 @@
-## Vault · Unreleased / 未发布
+## 1.15.0
+
+Vault · 6360
 
 - In Reader Style, switch between Chinese, Original and Custom typography. Horizontal Chinese prose now defaults to a serif face and a two-character indent. Footnote numbers keep their links without the blue underline or white box.
 - Choose a provider and model together in AI settings. Chat and cover generation have separate defaults. Prompts, tool approvals and advanced options each have a dedicated entry.
@@ -22,7 +24,7 @@
 - 关闭动画时横滑会停在整页，电量不可用时仍可正常阅读。
 - Windows 退出前先释放资源。更换存储位置后，重启时校验并切换书库，保留原目录，支持加密书籍和备份历史。
 
-## 1.15.0
+## Vault · 6359
 
 - WebDAV sync now accepts HTTP after confirmation. Library files are still encrypted on the device before upload.
 - Sync errors identify the affected local record, cloud file or WebDAV request so you can check the right place.
@@ -36,6 +38,8 @@
 - Configure custom OpenAI and Claude endpoints, transcribe speech and analyze reading statistics.
 - Convert PDFs into separate EPUB books with a configured conversion service.
 
+- 确认后可使用 HTTP 连接 WebDAV。书库文件仍在本机加密后上传。
+- 同步出错时会指明受影响的本机记录、云端文件或 WebDAV 请求，方便排查。
 - 朗读可连续播放多个小节，到书末自动停止。关闭「自动播放下一章」后会在当前节末停止。
 - 朗读新增豆包 2.0、MiniMax 和 ElevenLabs，共十个预设音色。
 - 加密书库可同步到 WebDAV、S3、兼容的对象存储或 Azure Blob。
