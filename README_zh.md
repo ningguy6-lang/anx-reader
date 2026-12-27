@@ -4,9 +4,19 @@
 
 Anx Reader Vault 基于 [Anx Reader](https://github.com/Anxcye/anx-reader) 开发，支持 EPUB、MOBI、AZW3、FB2、TXT、PDF 等格式。你可以在本地管理书籍、做笔记，也可以把书库加密同步到自己的云存储。AI 和语音服务按需配置。
 
-**测试版 6359** · [Android 已签名 APK](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6359/Anx-Reader-Vault-Android.apk) · [Windows x64 安装版](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6359/Anx-Reader-Vault-Windows-x64-Setup.exe) · [Windows 便携版](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6359/Anx-Reader-Vault-Windows-x64.zip) · [全部平台下载与校验值](https://github.com/ningguy6-lang/anx-reader/releases/tag/vault-1.15.0-6359)
+## [测试版 6360 下载](https://github.com/ningguy6-lang/anx-reader/releases/tag/vault-1.15.0-6360)
 
-安装包版本为 **1.15.0+6359**。iOS 包需自行签名。[查看版本记录](assets/CHANGELOG.md) · [MIT 许可](LICENSE)
+**1.15.0+6360**　新增中文正文排版、脚注上标、仿真翻页与覆盖翻页，简化 AI 设置和隐私选项。
+
+| 平台 | 安装包 |
+| --- | --- |
+| Android | [通用 APK（已签名）](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6360/Anx-Reader-Vault-Android.apk) |
+| Windows x64 | [安装版 EXE](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6360/Anx-Reader-Vault-Windows-x64-Setup.exe) · [便携版 ZIP](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6360/Anx-Reader-Vault-Windows-x64.zip)（未签名） |
+| macOS（Apple 芯片和 Intel） | [磁盘映像 DMG](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6360/Anx-Reader-Vault-macOS.dmg)（未经 Apple 公证） |
+| Linux x86_64 | [AppImage](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6360/Anx-Reader-Vault-Linux-x86_64.AppImage) · [tar.gz](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6360/Anx-Reader-Vault-Linux-x86_64.tar.gz) |
+| iOS 15.2 及以上 | [未签名 IPA](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6360/Anx-Reader-Vault-iOS-unsigned.ipa)（需自行签名） |
+
+[安装与升级说明](https://github.com/ningguy6-lang/anx-reader/releases/tag/vault-1.15.0-6360) · [SHA-256 校验值](https://github.com/ningguy6-lang/anx-reader/releases/download/vault-1.15.0-6360/SHA256SUMS.txt) · [版本记录](assets/CHANGELOG.md) · [MIT 许可](LICENSE)
 
 > **Mac 测试版升级提醒**　已有云端书库请沿用原书库密码。当前钥匙串版本的自动备份可在验证后接入主密码。更早测试版使用的独立钥匙串和旧备份目录将保留在原处，需要时请先在对应版本恢复并导出。[升级说明](docs/vault-storage.md#mac-版升级)
 
