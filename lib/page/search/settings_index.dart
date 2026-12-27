@@ -2,6 +2,9 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/font_model.dart';
 import 'package:anx_reader/page/iap_page.dart';
+import 'package:anx_reader/page/settings_page/ai.dart' show advancedAiLabel;
+import 'package:anx_reader/page/settings_page/ai/tools.dart'
+    show toolApprovalsLabel;
 import 'package:anx_reader/page/settings_page/ai_provider_list_page.dart';
 import 'package:anx_reader/page/settings_page/ai_privacy.dart';
 import 'package:anx_reader/service/ai/privacy.dart';
@@ -397,40 +400,43 @@ List<SettingLink> settingsIndex(BuildContext context) {
           'AI服务 AI供应商 配置模型 默认模型 切换模型 聊天模型 添加供应商 大模型 模型列表 自定义接口 请求地址 url API key apikey 密钥 秘钥 轮换 连接测试 DeepSeek OpenAI Claude Gemini GPT 豆包 智谱 Zhipu GLM ${l.settingsAiServices}',
           page: providers,
         );
+        final zh = l.localeName.startsWith('zh');
+        add(
+          zh ? '默认对话模型' : 'Default chat model',
+          '默认模型 默认服务 切换模型 选择AI 选择供应商 对话模型 获取模型 拉取模型 模型名称 模型列表 模型ID chat model',
+          anchor: l.settingsAiProviderModel,
+        );
+        add(
+          '${l.settingsAi} · ${l.settingsAiProviderSetDefault}',
+          '默认模型 默认服务 切换模型 选择AI',
+          page: providers,
+        );
+        add(
+          'AI ${advancedAiLabel(l)}',
+          'AI高级设置 接口 参数 限流 缓存 advanced settings',
+          anchor: advancedAiLabel(l),
+        );
         for (final (name, aliases) in [
-          (l.settingsAiProviderSetDefault, '默认模型 默认服务 切换模型 选择AI'),
-          (l.settingsAiProviderModel, '获取模型 拉取模型 模型名称 模型列表 模型ID'),
           (l.settingsAiProviderUrl, '自定义地址 完整请求地址 代理地址 接口URL baseurl endpoint'),
           (
             l.settingsAiProviderApiKeys,
             'API密钥 apikey APIkey轮换 添加密钥 多密钥 令牌 token',
           ),
           (l.settingsAiProviderTestConnection, '测试连通性 测试模型 测试连接'),
+          (
+            l.settingsAiProviderProtocol,
+            '接口类型 协议类型 Completions Responses Messages 自定义OpenAI 自定义Claude 自定义接口 兼容协议 自定义供应商 Anthropic',
+          ),
         ]) {
-          add(
-            '${l.settingsAi} · $name',
-            '$name $aliases',
-            page: providers,
-            hint: '选择供应商后配置',
-          );
+          add('${l.settingsAi} · $name', '$name $aliases', anchor: name);
         }
-        add(
-          '${l.settingsAi} · ${l.settingsAiProviderProtocol}',
-          '接口类型 协议类型 Completions Responses Messages 自定义OpenAI 自定义Claude 自定义接口 兼容协议 自定义供应商 Anthropic',
-          anchor: l.settingsAiProviderProtocol,
-        );
         add(
           l.aiWebSearch,
           '联网搜索 网页搜索 联网问答 网络检索 web search',
           page: providers,
           hint: '选择供应商后配置',
         );
-        add(
-          l.settingsAiProviderReasoningEffort,
-          '思考 深度思考 推理强度 reasoning',
-          page: providers,
-          hint: '选择供应商后配置',
-        );
+        add(l.settingsAiProviderReasoningEffort, '思考强度 思考 深度思考 推理强度 reasoning');
         add(l.settingsAiRpm, '每分钟 请求次数 速率限制 限流 频率 rpm');
         add('阅读统计分析发送提醒', 'AI分析 授权 数据提醒 恢复提醒 阅读报告');
         add(
@@ -454,7 +460,11 @@ List<SettingLink> settingsIndex(BuildContext context) {
             anchor: name,
           );
         }
-        add(l.settingsAiUserPrompts, '自定义提示词 快捷提示词 我的指令 用户提示词 快捷提问 prompts');
+        add(
+          l.settingsAiUserPrompts,
+          '我的提示词 自定义提示词 快捷提示词 我的指令 用户提示词 快捷提问 prompts',
+        );
+        add(toolApprovalsLabel(l), 'AI工具 默认批准 撤销授权 取消批准 工具与授权 tool approvals');
         add(
           l.settingsAiTools,
           '工具调用 智能体 工具权限 工具授权 默认批准 撤销授权 agent tools approvals',

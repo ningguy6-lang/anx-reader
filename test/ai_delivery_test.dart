@@ -208,6 +208,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      await tap('ai-manage-tools');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('settings-tool-approvals')),
         340,

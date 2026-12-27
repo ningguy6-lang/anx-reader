@@ -1,5 +1,6 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/service/ai/model_gateway.dart';
+import 'package:anx_reader/service/ai/model_reasoning.dart';
 import 'package:anx_reader/service/ai/custom_ai_keys.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/service/ai/ai_services.dart';
@@ -8,7 +9,49 @@ import 'package:uuid/uuid.dart';
 
 part 'ai_providers.g.dart';
 
-typedef ImageModelSelection = ({AiProvider account, String model});
+typedef AiModelSelection = ({AiProvider account, String model});
+typedef ImageModelSelection = AiModelSelection;
+
+/// Snapshot the destination when opening the settings picker. A profile can
+/// be edited, disabled or deleted while the model list is in flight.
+class DefaultModelEdit {
+  DefaultModelEdit._(this._registry, this.forImage)
+    : _previous = _registry.getSelectedProvider(),
+      _previousId = Prefs().selectedAiService,
+      _image = Prefs().defaultImageModel,
+      providers = List.unmodifiable(_registry._selectable());
+
+  final AiProviders _registry;
+  final bool forImage;
+  final AiProvider? _previous;
+  final String _previousId;
+  final ({String providerId, String model})? _image;
+  final List<AiProvider> providers;
+
+  String initialModel(AiProvider account) => forImage
+      ? _image?.providerId == account.id
+            ? _image!.model
+            : ''
+      : account.model;
+
+  bool isCurrent(AiProvider account) =>
+      providers.contains(account) &&
+      _registry._matches(account) &&
+      (forImage
+          ? Prefs().defaultImageModel == _image
+          : Prefs().selectedAiService == _previousId &&
+                _registry.getSelectedProvider() == _previous);
+
+  Future<bool> save(AiModelSelection choice) async {
+    final account = choice.account;
+    final model = choice.model.trim();
+    if (model.isEmpty || !isCurrent(account)) return false;
+    if (forImage) {
+      return _registry.setDefaultImageModel((account: account, model: model));
+    }
+    return _registry._saveChatChoice(account, model, () => isCurrent(account));
+  }
+}
 
 @Riverpod(keepAlive: true)
 class AiProviders extends _$AiProviders {
@@ -91,6 +134,51 @@ class AiProviders extends _$AiProviders {
     return ModelGateway.resolve(providers: state);
   }
 
+  bool _matches(AiProvider account) =>
+      ref.mounted &&
+      ModelGateway.resolve(providers: state, id: account.id) == account;
+
+  Iterable<AiProvider> _selectable() {
+    final seen = <String>{};
+    final ambiguous = <String>{
+      for (final p in state)
+        if (!seen.add(p.id)) p.id,
+    };
+    return state.where((p) => p.enabled && !ambiguous.contains(p.id));
+  }
+
+  DefaultModelEdit editDefault({required bool forImage}) =>
+      DefaultModelEdit._(this, forImage);
+
+  Future<bool> _saveChatChoice(
+    AiProvider account,
+    String model,
+    bool Function() isCurrent,
+  ) async {
+    final before = state;
+    final updated = model == account.model
+        ? null
+        : [
+            for (final item in before)
+              if (item.id == account.id)
+                account.chooseModel(model).copyWith(updatedAt: DateTime.now())
+              else
+                item,
+          ];
+    final saved = await Prefs().saveChatChoice(
+      providerId: account.id,
+      updated: updated,
+      isCurrent: () => isCurrent() && identical(state, before),
+    );
+    if (!saved || !ref.mounted || !identical(state, before)) return false;
+    if (updated != null) {
+      state = updated;
+    } else {
+      ref.notifyListeners();
+    }
+    return true;
+  }
+
   ImageModelSelection? getDefaultImageModel() {
     final value = Prefs().defaultImageModel;
     if (value == null) return null;
@@ -168,8 +256,7 @@ class AiProviders extends _$AiProviders {
     // Editing a gateway (including a format switch in chat) keeps its place.
     state = [
       if (!state.any((p) => p.id == updated.id)) updated,
-      for (final p in state)
-        p.id == updated.id ? updated : p,
+      for (final p in state) p.id == updated.id ? updated : p,
     ];
     Prefs().saveAiProviders(state);
   }

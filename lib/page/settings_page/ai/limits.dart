@@ -72,8 +72,11 @@ class AiLimitSettings extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
+    final zh = l.chinese;
+    final prefs = Prefs();
+    final reminderOff = prefs.readingAnalysisApprovedScope != null;
     return AiGroup(
-      title: l.chinese ? '请求与缓存' : 'Requests and cache',
+      title: zh ? '请求与数据' : 'Requests and data',
       children: [
         AiRow(
           l.settingsAiRpm,
@@ -95,6 +98,25 @@ class AiLimitSettings extends StatelessWidget {
           description: l.chinese
               ? '最多保留 $maximum 条'
               : 'Keep up to $maximum entries',
+        ),
+        AiRow(
+          zh ? '阅读统计分析发送提醒' : 'Reading analysis reminder',
+          anchor: '阅读统计分析发送提醒',
+          key: const ValueKey('ai-reminder'),
+          icon: Icons.notifications_none_rounded,
+          description: reminderOff
+              ? (zh
+                    ? '已对上次确认的模型和数据范围关闭'
+                    : 'Off for the last approved recipient and data')
+              : (zh
+                    ? '发送前确认数据和接收方'
+                    : 'Review data and recipient before sending'),
+          trailing: reminderOff
+              ? TextButton(
+                  onPressed: () => prefs.setReadingAnalysisApprovedScope(null),
+                  child: Text(zh ? '恢复提醒' : 'Restore'),
+                )
+              : null,
         ),
       ],
     );

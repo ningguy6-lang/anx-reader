@@ -21,12 +21,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'ai_delivery_test.dart' show alice, bob;
 
 class _CacheCount extends AiCacheCount {
-  int clears = 0;
+  int _clears = 0;
   @override
   Future<int> build() async => 12;
   @override
   Future<void> clearCache() async {
-    clears++;
+    _clears++;
     state = const AsyncData(0);
   }
 }
@@ -106,18 +106,31 @@ void main() {
       final registry = container.read(aiProvidersProvider.notifier);
       expect(
         tester.getTopLeft(control('ai-manage-tools')).dx,
-        greaterThan(tester.getTopRight(control('ai-chat-model')).dx),
+        tester.getTopLeft(control('ai-chat-model')).dx,
       );
+      expect(
+        tester.getTopLeft(control('ai-manage-tools')).dy,
+        greaterThan(tester.getBottomLeft(control('ai-chat-model')).dy),
+      );
+      expect(control('ai-settings-protocol'), findsNothing);
+      await press(tester, control('ai-chat-model'));
       await press(tester, control('ai-default-service'));
-      await press(tester, find.text('B · model-b'));
+      await press(tester, control('ai-choice-B'));
+      expect(registry.getSelectedProvider()?.id, alice.id);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'model-b',
+      );
+      await press(tester, find.text('保存'));
       expect(registry.getSelectedProvider()?.id, bob.id);
-      expect(find.text('model-b'), findsOneWidget);
+      expect(find.text('B · model-b'), findsOneWidget);
       await press(tester, control('ai-chat-model'));
       await tester.enterText(find.byType(TextField), 'other-model');
       await press(tester, find.text('保存'));
       expect(registry.getSelectedProvider()?.model, 'other-model');
       expect(registry.getProviderById(alice.id)?.model, alice.model);
       expect(prefs.defaultImageModel, isNull);
+      await press(tester, control('ai-advanced'));
       await press(tester, control('ai-settings-protocol'));
       expect(find.text('Messages'), findsOneWidget);
       await press(tester, control('protocol-responses'));
@@ -153,6 +166,7 @@ void main() {
     'rate and cache changes commit on save and clearing has its own confirmation',
     (tester) async {
       await open(tester);
+      await press(tester, control('ai-advanced'));
       await press(tester, control('ai-rpm'));
       await tester.enterText(control('ai-rpm-input'), '25');
       await press(tester, find.text('取消'));
@@ -169,10 +183,10 @@ void main() {
       final l = L10n.of(tester.element(control('ai-cache-slider')));
       await press(tester, find.text(l.settingsAiCacheClear));
       await press(tester, find.text('取消').last);
-      expect(cache.clears, 0);
+      expect(cache._clears, 0);
       await press(tester, find.text(l.settingsAiCacheClear));
       await press(tester, find.text(l.settingsAiCacheClear).last);
-      expect(cache.clears, 1);
+      expect(cache._clears, 1);
       tester.widget<Slider>(control('ai-cache-slider')).onChanged!(230);
       await tester.pumpAndSettle();
       await press(tester, find.text('保存'));
@@ -185,7 +199,7 @@ void main() {
     'prompt editors distinguish customized templates from enabled shortcuts',
     (tester) async {
       await open(tester);
-      await press(tester, control('ai-templates'));
+      await press(tester, control('ai-prompts'));
       for (final id in AiPrompts.values) {
         expect(control('ai-template-${id.name}'), findsOneWidget);
       }
@@ -194,8 +208,7 @@ void main() {
       await press(tester, find.text('保存'));
       expect(prefs.getAiPrompt(AiPrompts.summaryTheChapter), '总结主要观点');
       expect(find.text('已修改'), findsOneWidget);
-      await back(tester);
-      await press(tester, control('ai-personal-prompts'));
+      await press(tester, find.text('我的提示词'));
       await press(tester, control('ai-add-prompt'));
       await tester.enterText(control('ai-prompt-name'), '阅读提问');
       await tester.enterText(control('ai-prompt-content'), '本段的论据充分吗？');
@@ -208,7 +221,7 @@ void main() {
       );
       expect(prefs.userPrompts.single.enabled, isFalse);
       await back(tester);
-      expect(find.text('已启用 0 项'), findsOneWidget);
+      expect(find.textContaining('已启用 0 项'), findsOneWidget);
     },
   );
 
@@ -254,6 +267,7 @@ void main() {
       await press(tester, find.text('保存'));
       expect(registry.getSelectedProvider()?.currentApiKey, 'edited');
       expect(control('ai-setup-service'), findsNothing);
+      await press(tester, control('ai-advanced'));
       expect(control('ai-test-service'), findsOneWidget);
     },
   );
@@ -274,9 +288,11 @@ void main() {
       await back(tester);
       expect(registry.getSelectedProvider(), isNull);
       expect(control('ai-test-service'), findsNothing);
-      await press(tester, control('ai-default-service'));
-      expect(find.text('A · model-a'), findsNothing);
-      await press(tester, find.text('B · model-b'));
+      await press(tester, control('ai-chat-model'));
+      expect(control('ai-choice-A'), findsNothing);
+      await press(tester, control('ai-choice-B'));
+      expect(registry.getSelectedProvider(), isNull);
+      await press(tester, find.text('保存'));
       expect(registry.getSelectedProvider()?.id, bob.id);
     },
   );
@@ -292,6 +308,7 @@ void main() {
     ]);
     await open(tester);
     final registry = container.read(aiProvidersProvider.notifier);
+    await press(tester, control('ai-advanced'));
     await press(tester, control('ai-settings-effort'));
     await press(tester, control('effort-high'));
     expect(
@@ -299,9 +316,11 @@ void main() {
       AiReasoningEffort.high,
     );
     for (final model in ['gpt-4o-mini', 'gpt-6.3-astra']) {
+      await back(tester);
       await press(tester, control('ai-chat-model'));
       await tester.enterText(find.byType(TextField), model);
       await press(tester, find.text('保存'));
+      await press(tester, control('ai-advanced'));
       if (model == 'gpt-4o-mini') {
         expect(control('ai-settings-effort'), findsNothing);
       } else {
@@ -445,12 +464,17 @@ void main() {
         for (final key in [
           'ai-manage-tools',
           'ai-display',
-          'ai-templates',
-          'ai-edit-service',
+          'ai-prompts',
+          'ai-advanced',
           'ai-manage-providers',
         ]) {
           expect(control(key), findsOneWidget, reason: key);
           await press(tester, control(key));
+          if (key == 'ai-advanced') {
+            await press(tester, control('ai-edit-service'));
+            expect(find.byType(AiProviderDetailPage), findsOneWidget);
+            await back(tester);
+          }
           if (key == 'ai-manage-tools') {
             for (final tool in AiToolRegistry.definitions) {
               expect(control('ai-tool-${tool.id}'), findsOneWidget);

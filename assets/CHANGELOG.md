@@ -1,5 +1,6 @@
 ## Vault · Unreleased / 未发布
 
+- Choose a provider and model together in AI settings. Chat and cover generation have separate defaults. Prompts, tool approvals and advanced options each have a dedicated entry.
 - AI privacy now shows four permissions at a glance. Choose Selection only for questions and translation, or expand a category to set uses and check individual books. Existing book lists are preserved.
 - Choose Liquid Glass or Soft Glass in Appearance. Adjust motion, corner radius and icon stroke width. E-ink mode keeps its high contrast and turns motion off.
 - The shelf, reader, notes and AI panel share new controls. Swipe either way on a note for actions or long-press to select it.
@@ -9,6 +10,7 @@
 - Horizontal swipes stop on a page boundary with animations disabled. Unavailable battery readings no longer interrupt reading.
 - Windows uses native window closing after cleanup. Storage moves run at startup, verify the new library and keep the original, including protected books and backup history.
 
+- AI 设置改为单列。对话和生图分别选择供应商和模型，保存后生效。提示词、工具与授权、高级设置各有独立入口。
 - AI 隐私页改为四行权限总览，新增「仅选文」快捷选择。点开分类可调整用途、直接勾选适用图书，原有权限和图书名单保留。
 - 在「外观」里切换玻璃样式、调整动效、圆角和图标线条粗细。墨水屏模式保持高对比度并关闭动效。
 - 书架、阅读器、笔记和 AI 面板采用统一控件。左右滑动笔记可展开操作，长按仍可多选。

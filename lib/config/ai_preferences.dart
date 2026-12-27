@@ -135,7 +135,7 @@ mixin _AiPreferences on _PreferencesBase {
     notifyListeners();
   }
 
-  void saveAiProviders(List<dynamic> providers) {
+  String _encodeAiProviders(List<dynamic> providers) {
     final jsonList = providers.map((p) {
       final raw = p is Map<String, dynamic>
           ? p
@@ -146,8 +146,44 @@ mixin _AiPreferences on _PreferencesBase {
       }
       return raw;
     }).toList();
-    prefs.setString('aiProviders', jsonEncode(jsonList));
+    return jsonEncode(jsonList);
+  }
+
+  void saveAiProviders(List<dynamic> providers) {
+    prefs.setString('aiProviders', _encodeAiProviders(providers));
     notifyListeners();
+  }
+
+  bool _savingChatChoice = false;
+
+  /// Write the model before selecting its destination. Keep the existing
+  /// keys and never persist device credentials with the provider list.
+  Future<bool> saveChatChoice({
+    required String providerId,
+    required List<AiProvider>? updated,
+    required bool Function() isCurrent,
+  }) async {
+    if (_savingChatChoice || !isCurrent()) return false;
+    _savingChatChoice = true;
+    try {
+      final previous = prefs.getString('aiProviders');
+      final encoded = updated == null ? null : _encodeAiProviders(updated);
+      if (encoded != null && !await _storeText('aiProviders', encoded)) {
+        return false;
+      }
+      if (isCurrent() &&
+          (providerId == selectedAiService ||
+              await _storeText('selectedAiService', providerId))) {
+        return true;
+      }
+      // Restore only our own write. A newer edit takes precedence.
+      if (encoded != null && prefs.getString('aiProviders') == encoded) {
+        await _storeText('aiProviders', previous);
+      }
+      return false;
+    } finally {
+      _savingChatChoice = false;
+    }
   }
 
   List<dynamic> getAiProviders() {

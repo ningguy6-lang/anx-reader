@@ -4,345 +4,271 @@ import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_detail_page.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/ai_services.dart';
-import 'package:anx_reader/service/ai/model_gateway.dart';
 import 'package:anx_reader/service/ai/model_reasoning.dart';
 import 'package:anx_reader/widgets/ai/model_picker_dialog.dart';
 import 'package:anx_reader/widgets/ai/protocol_picker.dart';
 import 'package:anx_reader/widgets/ai/provider_picker.dart';
 import 'package:anx_reader/widgets/ai/thinking.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'surface.dart';
 
-class AiModelSettings extends ConsumerWidget {
-  const AiModelSettings({super.key});
+class AiModelSettings extends StatelessWidget {
+  const AiModelSettings({required this.registry, super.key});
+  final AiProviders registry;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final zh = l.chinese;
+    final active = registry.getSelectedProvider();
+    final image = registry.getDefaultImageModel();
+    final savedImage = Prefs().defaultImageModel;
+    void manage() => openAiProviderSettings(context);
+
+    void failed() {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            zh
+                ? '未能保存，请检查供应商设置后重试。'
+                : 'Could not save. Check the provider and try again.',
+          ),
+        ),
+      );
+    }
+
+    Future<void> clearImage() async {
+      if (!await confirmAiChange(
+            context,
+            zh ? '取消默认生图模型？' : 'Clear the default image model?',
+            l.commonConfirm,
+          ) ||
+          !context.mounted ||
+          Prefs().defaultImageModel != savedImage) {
+        return;
+      }
+      if (!await registry.setDefaultImageModel(null)) failed();
+    }
+
+    Future<void> pick({required bool forImage}) async {
+      final edit = registry.editDefault(forImage: forImage);
+      final choice = await showDefaultModelPicker(
+        context: context,
+        edit: edit,
+        initial: forImage ? image?.account : active,
+        onManage: manage,
+        onClear: forImage && savedImage != null ? clearImage : null,
+      );
+      if (!context.mounted || choice == null) return;
+      if (!await edit.save(choice)) failed();
+    }
+
+    Widget? setup(AiProvider? provider, {bool forImage = false}) {
+      if (provider == null || (forImage && provider.id == active?.id)) {
+        return null;
+      }
+      final needsKey = !provider.hasValidKey;
+      if (!needsKey && (provider.model.isEmpty || provider.canSend)) {
+        return null;
+      }
+      return TextButton.icon(
+        key: ValueKey(forImage ? 'ai-setup-image' : 'ai-setup-service'),
+        onPressed: () => openAiProviderSettings(
+          context,
+          providerId: provider.id,
+          showApiKeys: needsKey,
+        ),
+        icon: Icon(needsKey ? Icons.key_rounded : Icons.link_rounded, size: 17),
+        label: Text(
+          needsKey ? (zh ? '配置密钥' : 'Set up key') : (zh ? '检查地址' : 'Check URL'),
+        ),
+      );
+    }
+
+    String summary(AiProvider provider, String model) => [
+      provider.title,
+      model.trim().isEmpty ? l.settingsAiProviderSelectModel : model,
+    ].join(' · ');
+
+    return AiGroup(
+      title: zh ? '默认模型' : 'Default models',
+      inset: 62,
+      action: SettingFocus.mark(
+        context,
+        l.settingsAiProviders,
+        TextButton.icon(
+          key: const ValueKey('ai-manage-providers'),
+          onPressed: manage,
+          icon: const ui.AnxLineIcon(ui.AnxGlyph.database, size: 17),
+          label: Text(zh ? '管理供应商' : 'Manage providers'),
+        ),
+      ),
+      children: [
+        AiSettingLink(
+          key: const ValueKey('ai-chat-model'),
+          glyph: ui.AnxGlyph.message,
+          model: true,
+          label: zh ? '对话模型' : 'Chat model',
+          anchor: l.settingsAiProviderModel,
+          detail: active == null
+              ? (zh ? '选择供应商和模型' : 'Choose a provider and model')
+              : summary(active, active.model),
+          onTap: () => pick(forImage: false),
+          action: setup(active),
+        ),
+        AiSettingLink(
+          key: const ValueKey('ai-image-model'),
+          glyph: ui.AnxGlyph.picture,
+          model: true,
+          label: l.aiDefaultImageModel,
+          detail: image != null
+              ? summary(image.account, image.model)
+              : savedImage != null
+              ? (zh ? '服务不可用，请重新选择' : 'Service unavailable. Choose again.')
+              : (zh ? '未设置 · 用于生成图书封面' : 'Not set · Used for book covers'),
+          onTap: () => pick(forImage: true),
+          action: setup(image?.account, forImage: true),
+        ),
+      ],
+    );
+  }
+}
+
+class AiConnectionSettings extends ConsumerWidget {
+  const AiConnectionSettings({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = L10n.of(context);
     final zh = l.chinese;
-    final providers = ref.watch(aiProvidersProvider);
+    ref.watch(aiProvidersProvider);
     final registry = ref.read(aiProvidersProvider.notifier);
     final active = registry.getSelectedProvider();
-    final image = registry.getDefaultImageModel();
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final choose = zh ? '选择供应商' : 'Choose provider';
-    final manage = zh ? '管理供应商' : 'Manage providers';
-
-    void manageProviders() => openAiProviderSettings(context);
-    void edit({AiProtocol? format, bool keys = false}) =>
-        openAiProviderSettings(
-          context,
-          providerId: active?.id,
-          initialProtocol: format,
-          showApiKeys: keys,
-        );
+    final title = zh ? '对话服务' : 'Chat service';
+    final focus = SettingFocus.of(context);
+    if (active == null) {
+      return AiGroup(
+        title: title,
+        children: [
+          AiRow(
+            l.settingsAiProviders,
+            key: const ValueKey('ai-edit-service'),
+            icon: Icons.dns_outlined,
+            anchor:
+                {
+                  l.settingsAiProviderProtocol,
+                  l.settingsAiProviderUrl,
+                  l.settingsAiProviderApiKeys,
+                  l.settingsAiProviderReasoningEffort,
+                  l.settingsAiProviderTestConnection,
+                }.contains(focus)
+                ? focus
+                : null,
+            description: zh
+                ? '请先选择默认对话服务'
+                : 'Choose a default chat service first',
+            onTap: () => openAiProviderSettings(context),
+          ),
+        ],
+      );
+    }
 
     bool current() =>
         context.mounted && registry.getSelectedProvider() == active;
-    Future<void> selectModel(
-      AiProvider account, {
-      bool forImage = false,
-    }) async {
-      bool valid() =>
-          context.mounted &&
-          (forImage
-              ? ModelGateway.resolve(
-                      providers: ref.read(aiProvidersProvider),
-                      id: account.id,
-                    ) ==
-                    account
-              : current());
-      final model = await showModelPickerDialog(
-        context: context,
-        provider: account,
-        currentModel: forImage && image?.account.id == account.id
-            ? image!.model
-            : account.model,
-        confirmLabel: forImage ? l.aiSetDefaultImageModel : l.commonSave,
-        isCurrent: valid,
+    void edit({AiProtocol? format, bool keys = false}) {
+      if (!current()) return;
+      openAiProviderSettings(
+        context,
+        providerId: active.id,
+        initialProtocol: format,
+        showApiKeys: keys,
       );
-      if (model == null || !valid()) return;
-      if (!forImage) {
-        if (model != account.model) {
-          registry.updateProvider(account.chooseModel(model));
-        }
-        return;
-      }
-      final ok = await registry.setDefaultImageModel((
-        account: account,
-        model: model,
-      ));
-      if (!ok && context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l.commonError)));
-      }
     }
 
-    final service = AiProviderPicker(
-      key: const ValueKey('ai-default-service'),
-      tooltip: choose,
-      selected: active,
-      providers: providers,
-      onManage: manageProviders,
-      onSelected: (id) {
-        if (!current() || id == active?.id) return;
-        final next = registry.getProviderById(id);
-        if (next?.enabled == true) registry.setSelectedProvider(id);
-      },
-      child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(14, 14, 4, 14),
-        child: Row(
-          children: [
-            if (active != null)
-              AiServiceIcon(active, size: 42)
-            else
-              CircleAvatar(
-                backgroundColor: colors.primaryContainer,
-                child: const Icon(Icons.hub_outlined),
-              ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          active?.title ?? choose,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(Icons.expand_more_rounded, size: 20),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    active == null
-                        ? (zh ? '尚未选择默认服务' : 'No default service')
-                        : Uri.tryParse(active.url)?.host ?? '',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 1,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    final accountRow = Material(
-      color: colors.primary.withValues(alpha: .055),
-      child: LayoutBuilder(
-        builder: (context, size) {
-          final showLabel =
-              size.maxWidth >= 420 &&
-              MediaQuery.textScalerOf(context).scale(14) < 18;
-          return Padding(
-            padding: const EdgeInsetsDirectional.only(end: 6),
-            child: Row(
-              children: [
-                Expanded(child: service),
-                if (active != null) ...[
-                  if (active.canSend)
-                    if (showLabel)
-                      TextButton.icon(
-                        key: const ValueKey('ai-test-service'),
-                        icon: const Icon(Icons.network_check_rounded, size: 19),
-                        onPressed: () => showAiConnectionTest(context, active),
-                        label: Text(l.settingsAiProviderTestConnection),
-                      )
-                    else
-                      IconButton(
-                        key: const ValueKey('ai-test-service'),
-                        tooltip: l.settingsAiProviderTestConnection,
-                        onPressed: () => showAiConnectionTest(context, active),
-                        icon: const Icon(Icons.network_check_rounded, size: 21),
-                      ),
-                  IconButton(
-                    key: const ValueKey('ai-edit-service'),
-                    tooltip: zh ? '编辑地址和密钥' : 'Edit endpoint and keys',
-                    onPressed: () => edit(),
-                    icon: const Icon(Icons.tune_rounded, size: 21),
-                  ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
-    );
-
-    final savedImage = Prefs().defaultImageModel;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final endpoint = Uri.tryParse(active.url)?.host ?? '';
+    return AiGroup(
+      title: title,
       children: [
-        AiGroup(
-          title: zh ? '默认对话模型' : 'Default chat model',
-          action: SettingFocus.mark(
-            context,
-            l.settingsAiProviders,
-            TextButton.icon(
-              key: const ValueKey('ai-manage-providers'),
-              onPressed: manageProviders,
-              icon: const Icon(Icons.dns_outlined, size: 18),
-              label: Text(manage),
-            ),
+        AiRow(
+          zh ? '服务地址与密钥' : 'Endpoint and keys',
+          key: const ValueKey('ai-edit-service'),
+          icon: Icons.dns_outlined,
+          anchor: focus == l.settingsAiProviderApiKeys
+              ? focus
+              : l.settingsAiProviderUrl,
+          description: [
+            active.title,
+            if (endpoint.isNotEmpty) endpoint,
+          ].join(' · '),
+          onTap: () => edit(
+            keys: focus == l.settingsAiProviderApiKeys || !active.hasValidKey,
           ),
-          children: [
-            accountRow,
-            if (active == null)
-              AiRow(
-                l.settingsAiProvidersAdd,
-                icon: Icons.add,
-                onTap: manageProviders,
-              )
-            else ...[
-              if (!active.hasValidKey ||
-                  !active.canSend && active.model.isNotEmpty)
-                AiRow(
-                  !active.hasValidKey
-                      ? (zh ? '配置 API 密钥' : 'Set up API key')
-                      : l.settingsAiProviderUrl,
-                  key: const ValueKey('ai-setup-service'),
-                  icon: Icons.key_outlined,
-                  onTap: () => edit(keys: !active.hasValidKey),
-                ),
-              AiRow(
-                zh ? '对话模型' : 'Chat model',
-                key: const ValueKey('ai-chat-model'),
-                icon: Icons.forum_outlined,
-                description: active.model.isEmpty
-                    ? l.settingsAiProviderSelectModel
-                    : active.model,
-                onTap: () => selectModel(active),
-              ),
-              AiProtocolPicker(
-                key: const ValueKey('ai-settings-protocol'),
-                selected: active.protocol,
-                fixed:
-                    active.id == zhipuPreset.id ||
-                    active.protocol == AiProtocol.gemini,
-                onSelected: (next) {
-                  if (current()) edit(format: next);
-                },
-                builder: (control) => AiRow(
-                  zh ? '接口类型' : 'API format',
-                  icon: Icons.swap_horiz_rounded,
-                  anchor: l.settingsAiProviderProtocol,
-                  trailing: control,
-                ),
-              ),
-              if (active.levels.isNotEmpty)
-                ThinkingControl(
-                  custom: isCustomAiProfile(active.id),
-                  model: active.model,
-                  levels: active.levels,
-                  selected: active.effort,
-                  settingsBuilder: (value, pick) => AiRow(
-                    l.thinkingTitle,
-                    icon: Icons.psychology_alt_outlined,
-                    key: const ValueKey('ai-settings-effort'),
-                    anchor: l.settingsAiProviderReasoningEffort,
-                    onTap: pick,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            value,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: colors.primary,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          color: colors.outline,
-                          size: 21,
-                        ),
-                      ],
-                    ),
-                  ),
-                  onChanged: (effort) {
-                    if (current()) {
-                      registry.updateProvider(active.chooseEffort(effort));
-                    }
-                  },
-                ),
-            ],
-          ],
         ),
-        AiGroup(
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: AiProviderPicker(
-                    providers: providers,
-                    selected: image?.account.copyWith(model: image.model),
-                    tooltip: l.aiDefaultImageModel,
-                    onSelected: (id) {
-                      final provider = registry.getProviderById(id);
-                      if (provider?.enabled == true) {
-                        selectModel(provider!, forImage: true);
-                      }
-                    },
-                    onManage: manageProviders,
-                    child: AiRow(
-                      l.aiDefaultImageModel,
-                      icon: Icons.image_outlined,
-                      description: image != null
-                          ? '${image.account.title} · ${image.model}'
-                          : savedImage != null
-                          ? (zh
-                                ? '服务不可用，请重新选择'
-                                : 'Service unavailable. Choose again.')
-                          : (zh
-                                ? '未设置 · 用于生成图书封面'
-                                : 'Not set · Used for book covers'),
-                      trailing: const Icon(Icons.unfold_more_rounded, size: 20),
-                    ),
-                  ),
-                ),
-                if (savedImage != null)
-                  IconButton(
-                    tooltip: zh ? '取消默认生图模型' : 'Clear image model',
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    onPressed: () async {
-                      if (await confirmAiChange(
-                            context,
-                            zh ? '取消默认生图模型？' : 'Clear the default image model?',
-                            l.commonConfirm,
-                          ) &&
-                          context.mounted &&
-                          Prefs().defaultImageModel == savedImage) {
-                        final ok = await registry.setDefaultImageModel(null);
-                        if (!ok && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(l.commonError)),
-                          );
-                        }
-                      }
-                    },
-                  ),
-              ],
+        AiProtocolPicker(
+          key: const ValueKey('ai-settings-protocol'),
+          selected: active.protocol,
+          fixed:
+              active.id == zhipuPreset.id ||
+              active.protocol == AiProtocol.gemini,
+          onSelected: (format) => edit(format: format),
+          builder: (control) => AiRow(
+            zh ? '接口类型' : 'API format',
+            icon: Icons.swap_horiz_rounded,
+            anchor: l.settingsAiProviderProtocol,
+            trailing: control,
+          ),
+        ),
+        if (active.levels.isNotEmpty)
+          ThinkingControl(
+            custom: isCustomAiProfile(active.id),
+            model: active.model,
+            levels: active.levels,
+            selected: active.effort,
+            settingsBuilder: (value, pick) => AiRow(
+              l.thinkingTitle,
+              icon: Icons.psychology_alt_outlined,
+              key: const ValueKey('ai-settings-effort'),
+              anchor: l.settingsAiProviderReasoningEffort,
+              onTap: pick,
+              description: value,
             ),
-          ],
-        ),
+            onChanged: (effort) {
+              if (current()) {
+                registry.updateProvider(active.chooseEffort(effort));
+              }
+            },
+          )
+        else if (focus == l.settingsAiProviderReasoningEffort)
+          AiRow(
+            l.thinkingTitle,
+            anchor: focus,
+            icon: Icons.psychology_alt_outlined,
+            description: zh ? '当前模型不支持调整思考强度' : 'Not available for this model',
+          ),
+        if (active.canSend)
+          AiRow(
+            l.settingsAiProviderTestConnection,
+            key: const ValueKey('ai-test-service'),
+            icon: Icons.network_check_rounded,
+            description: active.model,
+            onTap: () {
+              if (current()) showAiConnectionTest(context, active);
+            },
+          )
+        else if (focus == l.settingsAiProviderTestConnection)
+          AiRow(
+            l.settingsAiProviderTestConnection,
+            icon: Icons.network_check_rounded,
+            description: zh
+                ? '请先配置服务地址、模型和密钥'
+                : 'Set up an endpoint, model and key first',
+            onTap: () => edit(keys: !active.hasValidKey),
+          ),
       ],
     );
   }

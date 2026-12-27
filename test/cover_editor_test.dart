@@ -234,7 +234,7 @@ void main() {
         expect(find.byType(AISettings), findsOneWidget);
         await press(tester, '默认生图模型');
         await tester.pumpAndSettle();
-        await press(tester, '我的 GPT · chat-only');
+        await press(tester, '我的 GPT');
         await tester.pumpAndSettle();
         expect(Prefs().defaultImageModel, isNull);
         final requests = <http.Request>[];
@@ -298,8 +298,13 @@ void main() {
       for (final cancel in [true, false]) {
         await press(tester, '默认生图模型');
         await tester.pumpAndSettle();
-        await press(tester, '豆包 · text-only');
+        await tester.tap(find.byKey(const ValueKey('ai-default-service')));
         await tester.pumpAndSettle();
+        final choice = find.byKey(ValueKey('ai-choice-${ark.id}'));
+        expect(choice.hitTestable(), findsOneWidget);
+        await tester.tap(choice);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, isEmpty);
         await tester.enterText(
           find.byWidgetPredicate(
             (w) => w is TextField && w.decoration?.labelText == '输入模型名称',

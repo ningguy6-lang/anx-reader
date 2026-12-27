@@ -1,6 +1,7 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:flutter/material.dart';
 
 Future<void> openAiSection(BuildContext context, String title, Widget body) =>
@@ -116,6 +117,138 @@ class AiGroup extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// A compact entry for the AI overview. A long model or a large text scale
+/// moves the detail under the label without shrinking the hit target.
+class AiSettingLink extends StatelessWidget {
+  const AiSettingLink({
+    required this.glyph,
+    required this.label,
+    required this.detail,
+    required this.onTap,
+    this.action,
+    this.anchor,
+    this.model = false,
+    super.key,
+  });
+
+  final ui.AnxGlyph glyph;
+  final String label, detail;
+  final VoidCallback onTap;
+  final Widget? action;
+  final String? anchor;
+  final bool model;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ui.AnxTheme.of(context);
+    final text = Theme.of(context).textTheme;
+    final heading = Text(
+      label,
+      style: text.titleSmall?.copyWith(
+        fontWeight: FontWeight.w600,
+        fontSize: 15,
+      ),
+    );
+    final value = Text(
+      detail,
+      maxLines: model ? 3 : 2,
+      overflow: TextOverflow.ellipsis,
+      style: text.bodyMedium?.copyWith(color: s.secondary),
+    );
+    return SettingFocus.mark(
+      context,
+      anchor ?? label,
+      LayoutBuilder(
+        builder: (context, box) {
+          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          final stack = model || box.maxWidth < 510 * scale;
+          final wrapAction = action != null && box.maxWidth < 440 * scale;
+          final item = InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(
+                16,
+                14,
+                wrapAction ? 16 : 12,
+                14,
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: s.ink ? s.panel : s.tint(.09),
+                      borderRadius: s.corners(11),
+                    ),
+                    child: ui.AnxLineIcon(glyph, size: 20, color: s.accent),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: stack
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              heading,
+                              const SizedBox(height: 3),
+                              value,
+                            ],
+                          )
+                        : Row(
+                            children: [
+                              Expanded(child: heading),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                flex: 2,
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: value,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                  const SizedBox(width: 10),
+                  ui.AnxLineIcon(
+                    Directionality.of(context) == TextDirection.rtl
+                        ? ui.AnxGlyph.left
+                        : ui.AnxGlyph.right,
+                    color: s.secondary,
+                    size: 17,
+                  ),
+                ],
+              ),
+            ),
+          );
+          if (action == null) return item;
+          if (wrapAction) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                item,
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 14, 10),
+                  child: action!,
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: item),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 4, end: 14),
+                child: action!,
+              ),
+            ],
+          );
+        },
       ),
     );
   }

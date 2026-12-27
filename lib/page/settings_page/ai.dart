@@ -2,11 +2,15 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/ai_chat_display_mode.dart';
 import 'package:anx_reader/enums/ai_prompts.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/page/settings_page/ai_privacy.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/providers/user_prompts.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:anx_reader/widgets/ai/thinking.dart';
+import 'package:anx_reader/widgets/common/reader_component_theme.dart';
+import 'package:anx_reader/widgets/common/reader_tab_view.dart';
 import 'package:anx_reader/widgets/settings/setting_focus.dart';
+import 'package:anx_reader_ui/anx_ui.dart' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -29,10 +33,11 @@ Future<void> openDefaultImageSettings(BuildContext context) {
 class AISettings extends ConsumerWidget {
   const AISettings({super.key});
 
-  /// Search and the chat composer can open an individual tool or template.
-  /// Render the right pane directly so Back goes to the original entry point.
+  /// A direct link from search or chat opens its destination in place so
+  /// Back always returns to the original query, task or draft.
   Widget? _target(String label, L10n l) {
     if (label == l.settingsAiTools ||
+        label == toolApprovalsLabel(l) ||
         AiToolRegistry.definitions.any(
           (tool) => tool.displayName(l) == label,
         )) {
@@ -45,6 +50,19 @@ class AISettings extends ConsumerWidget {
     }
     if (label == l.settingsAiUserPrompts) return const AiPersonalPromptsPane();
     if (label == l.settingsAiChatDisplay) return const AiDisplayPane();
+    if ({
+      l.settingsAiRpm,
+      l.settingsAiCache,
+      l.settingsAiProviderProtocol,
+      l.settingsAiProviderReasoningEffort,
+      l.settingsAiProviderTestConnection,
+      l.settingsAiProviderUrl,
+      l.settingsAiProviderApiKeys,
+      '阅读统计分析发送提醒',
+      advancedAiLabel(l),
+    }.contains(label)) {
+      return const _AdvancedPane();
+    }
     return null;
   }
 
@@ -61,99 +79,139 @@ class AISettings extends ConsumerWidget {
     final userPrompts = ref.watch(userPromptsProvider);
     final enabled = userPrompts.where((p) => p.enabled).length;
     final prefs = Prefs();
+    return ReaderComponentTheme.ensure(
+      context,
+      ListenableBuilder(
+        listenable: prefs,
+        builder: (context, _) {
+          final mode = prefs.aiChatDisplayMode;
+          final layout = [
+            modeLabel(l, mode),
+            if (mode != AiChatDisplayMode.popup)
+              positionLabel(l, prefs.aiPanelPosition),
+            '${prefs.aiChatFontSize.round()} pt',
+          ].join(' · ');
+          final registry = ref.read(aiProvidersProvider.notifier);
+          final current = registry.getSelectedProvider();
+          final approvals = current == null
+              ? 0
+              : prefs.approvedChatTools(current).length;
+          final available = prefs.availableAiToolIds.length;
+          final tools = [
+            zh ? '$available 项可用' : '$available available',
+            if (approvals > 0) zh ? '$approvals 项已批准' : '$approvals approved',
+          ].join(' · ');
+          final prompts = zh ? '提示词' : 'Prompts';
+          return AiPane(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AiModelSettings(registry: registry),
+                const SizedBox(height: 8),
+                AiGroup(
+                  inset: 62,
+                  children: [
+                    AiSettingLink(
+                      key: const ValueKey('ai-display'),
+                      glyph: ui.AnxGlyph.split,
+                      label: zh ? '对话显示' : l.settingsAiChatDisplay,
+                      detail: layout,
+                      onTap: () => openAiSection(
+                        context,
+                        l.settingsAiChatDisplay,
+                        const AiDisplayPane(),
+                      ),
+                    ),
+                    AiSettingLink(
+                      key: const ValueKey('ai-prompts'),
+                      glyph: ui.AnxGlyph.edit,
+                      label: prompts,
+                      detail: userPrompts.isEmpty
+                          ? (zh ? '内置与自定义' : 'Built-in and personal')
+                          : (zh
+                                ? '内置 · 已启用 $enabled 项自定义提示词'
+                                : 'Built-in · $enabled personal enabled'),
+                      onTap: () => openAiSection(
+                        context,
+                        prompts,
+                        ReaderTabView(
+                          labels: [
+                            zh ? '内置提示词' : 'Built-in',
+                            zh ? '我的提示词' : 'Personal',
+                          ],
+                          children: const [
+                            AiTemplatesPane(),
+                            AiPersonalPromptsPane(),
+                          ],
+                        ),
+                      ),
+                    ),
+                    AiSettingLink(
+                      key: const ValueKey('ai-privacy'),
+                      glyph: ui.AnxGlyph.privacy,
+                      label: l.privacyTitle,
+                      detail: l.privacySummary(prefs.aiPrivacy),
+                      onTap: () => openAiPrivacy(context),
+                    ),
+                    AiSettingLink(
+                      key: const ValueKey('ai-manage-tools'),
+                      glyph: ui.AnxGlyph.wrench,
+                      label: zh ? '工具与授权' : 'Tools and approvals',
+                      detail: tools,
+                      onTap: () => openAiSection(
+                        context,
+                        l.settingsAiTools,
+                        const AiToolsPane(),
+                      ),
+                    ),
+                    AiSettingLink(
+                      key: const ValueKey('ai-advanced'),
+                      glyph: ui.AnxGlyph.sliders,
+                      label: advancedAiLabel(l),
+                      detail: zh
+                          ? '接口、思考强度、限流与缓存'
+                          : 'Connection, reasoning, limits and cache',
+                      onTap: () => openAiSection(
+                        context,
+                        advancedAiLabel(l),
+                        const _AdvancedPane(),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+String advancedAiLabel(L10n l) => l.chinese ? '高级设置' : 'Advanced';
+
+class _AdvancedPane extends StatelessWidget {
+  const _AdvancedPane();
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = Prefs();
+    final l = L10n.of(context);
     return ListenableBuilder(
       listenable: prefs,
-      builder: (context, _) {
-        final mode = prefs.aiChatDisplayMode;
-        final layout = [
-          modeLabel(l, mode),
-          if (mode != AiChatDisplayMode.popup)
-            positionLabel(l, prefs.aiPanelPosition),
-          '${prefs.aiChatFontSize.round()} pt',
-        ].join(' · ');
-        final reading = AiGroup(
-          title: zh ? '阅读与提示词' : 'Reading and prompts',
-          children: [
-            AiRow(
-              l.settingsAiChatDisplay,
-              key: const ValueKey('ai-display'),
-              icon: Icons.view_sidebar_outlined,
-              description: layout,
-              onTap: () => openAiSection(
-                context,
-                l.settingsAiChatDisplay,
-                const AiDisplayPane(),
-              ),
-            ),
-            AiRow(
-              zh ? '内置提示词' : 'Built-in prompts',
-              key: const ValueKey('ai-templates'),
-              icon: Icons.article_outlined,
-              description: zh
-                  ? '摘要、翻译、思维导图与阅读分析'
-                  : 'Summaries, translations, mind maps and analysis',
-              onTap: () => openAiSection(
-                context,
-                l.settingsAiPrompt,
-                const AiTemplatesPane(),
-              ),
-            ),
-            AiRow(
-              l.settingsAiUserPrompts,
-              key: const ValueKey('ai-personal-prompts'),
-              icon: Icons.bolt_rounded,
-              description: userPrompts.isEmpty
-                  ? (zh ? '添加常用的快捷任务' : 'Add your own shortcuts')
-                  : (zh ? '已启用 $enabled 项' : '$enabled enabled'),
-              onTap: () => openAiSection(
-                context,
-                l.settingsAiUserPrompts,
-                const AiPersonalPromptsPane(),
-              ),
-            ),
-          ],
-        );
-        final access = AiPermissionSettings(
-          chat: ref.read(aiProvidersProvider.notifier).getSelectedProvider(),
-        );
-        return AiPane(
-          maxWidth: 940,
-          child: LayoutBuilder(
-            builder: (context, size) {
-              final wide =
-                  size.maxWidth >= 680 &&
-                  MediaQuery.textScalerOf(context).scale(14) < 18;
-              Widget column(List<Widget> children) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: children,
-              );
-              final limits = AiLimitSettings(
-                rpm: prefs.aiRpm,
-                maximum: prefs.maxAiCacheCount,
-              );
-              if (!wide) {
-                return column([
-                  const AiModelSettings(),
-                  reading,
-                  access,
-                  limits,
-                ]);
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 11,
-                    child: column([const AiModelSettings(), reading]),
-                  ),
-                  const SizedBox(width: 20),
-                  Expanded(flex: 10, child: column([access, limits])),
-                ],
-              );
-            },
+      builder: (context, _) => AiPane(
+        child: SettingFocus.mark(
+          context,
+          advancedAiLabel(l),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const AiConnectionSettings(),
+              AiLimitSettings(rpm: prefs.aiRpm, maximum: prefs.maxAiCacheCount),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

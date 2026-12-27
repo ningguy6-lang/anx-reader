@@ -1,6 +1,5 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
-import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/page/settings_page/ai_privacy.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
@@ -12,43 +11,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'surface.dart';
 
-class AiPermissionSettings extends ConsumerWidget {
-  const AiPermissionSettings({super.key, required this.chat});
-  final AiProvider? chat;
+String toolApprovalsLabel(L10n l) =>
+    l.chinese ? '默认批准的工具' : 'Default tool approvals';
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+class AiToolsPane extends ConsumerWidget {
+  const AiToolsPane({super.key});
+
+  Widget _approvals(BuildContext context, WidgetRef ref) {
     final prefs = Prefs();
     final l = L10n.of(context);
     final zh = l.chinese;
-    final provider = chat;
+    final provider = ref
+        .read(aiProvidersProvider.notifier)
+        .getSelectedProvider();
     final approved = provider == null
         ? 0
         : prefs.approvedChatTools(provider).length;
-    final count = prefs.availableAiToolIds.length;
-    final total = AiToolRegistry.definitions.length;
-    final reminderOff = prefs.readingAnalysisApprovedScope != null;
     return AiGroup(
-      title: zh ? '隐私与工具' : 'Privacy and tools',
       children: [
         AiRow(
-          l.privacyTitle,
-          icon: Icons.shield_outlined,
-          description: l.privacySummary(prefs.aiPrivacy),
-          onTap: () => openAiPrivacy(context),
-        ),
-        AiRow(
-          l.settingsAiTools,
-          key: const ValueKey('ai-manage-tools'),
-          icon: Icons.build_outlined,
-          description: zh
-              ? '$total 项中有 $count 项可用'
-              : '$count of $total available',
-          onTap: () =>
-              openAiSection(context, l.settingsAiTools, const AiToolsPane()),
-        ),
-        AiRow(
-          zh ? '默认批准的工具' : 'Default tool approvals',
+          toolApprovalsLabel(l),
           key: const ValueKey('settings-tool-approvals'),
           icon: Icons.verified_user_outlined,
           description: provider == null || !provider.canSend
@@ -86,34 +68,13 @@ class AiPermissionSettings extends ConsumerWidget {
               ),
             ),
           ),
-        AiRow(
-          zh ? '阅读统计分析发送提醒' : 'Reading analysis reminder',
-          anchor: '阅读统计分析发送提醒',
-          icon: Icons.notifications_none_rounded,
-          description: reminderOff
-              ? (zh
-                    ? '已对上次确认的模型和数据范围关闭'
-                    : 'Off for the last approved recipient and data')
-              : (zh
-                    ? '发送前确认数据和接收方'
-                    : 'Review data and recipient before sending'),
-          trailing: reminderOff
-              ? TextButton(
-                  onPressed: () => prefs.setReadingAnalysisApprovedScope(null),
-                  child: Text(zh ? '恢复提醒' : 'Restore'),
-                )
-              : null,
-        ),
       ],
     );
   }
-}
-
-class AiToolsPane extends StatelessWidget {
-  const AiToolsPane({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(aiProvidersProvider);
     final prefs = Prefs();
     final l = L10n.of(context);
     final zh = l.chinese;
@@ -185,6 +146,7 @@ class AiToolsPane extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              _approvals(context, ref),
               SettingFocus.mark(
                 context,
                 l.settingsAiTools,
